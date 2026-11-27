@@ -1,0 +1,211 @@
+# Actions and integrations: design proposal
+
+Status: **accepted** (owner, 2026-11-27); the recommended answer to every decision below was taken. Written 2026-11-27.
+
+## Goal
+
+Owner's requirements:
+- Knobs and buttons trigger actions that come from **modules**.
+- Some modules are built in: keystrokes and macros, launching apps, system volume, and similar.
+- Others are integrations that plug in through an **API**. An integration receives button presses and knob turns, and **sends state back** for Lighthouse to show on the screen and the LEDs.
+
+The motivating example (context only, not to be built yet) is a Home Assistant integration. Turning a knob dims a chosen light, pressing the knob toggles it, and the screen shows the light's real brightness.
+
+## Concepts
+
+| Term | Meaning | Example |
+|---|---|---|
+| **Module** | A provider of actions. It is built in or a plugin, and has a stable id. | `system`, `obs`, `homeassistant` |
+| **Action** | Something a control can be bound to. A module declares its actions with a name, the controls they suit, and a settings form. | `system.volume`, `homeassistant.light` |
+| **Binding** | One action attached to one control on one page, with its settings. This is what the config file stores. | knob 1 on page 1 → `homeassistant.light` with `{ "entity": "light.office" }` |
+| **Input** | What the host sends a binding: presses, releases and turns. | `turn { delta: +3 }` |
+| **Feedback** | What a binding sends back: a value, a label, an on/off state, a colour. The host turns this into theme state and LED colours. | `{ "value": 63, "active": true, "label": "Office" }` |
+
+Lighthouse (the host) owns the device, pages, rendering and config. Modules never touch the device directly. They receive inputs for their own bindings and publish feedback for them. This keeps every module simple and lets the host enforce timing, coalescing and safety in one place.
+
+## One API, two kinds of module
+
+**Every module implements the same contract.** It declares its actions, receives binding lifecycle events and inputs, and publishes feedback. Only the transport differs:
+
+1. **Built-in modules** are Rust code inside the daemon, implementing an `ActionModule` trait. They cover everything that needs OS APIs: keystrokes, launching, volume, media keys, mic mute, URLs, HTTP. They have no IPC overhead and ship in the single binary.
+2. **Plugin modules** are separate processes that the daemon starts and talks to over **JSON-RPC on stdin/stdout** (newline-delimited, the same pattern as LSP and MCP). Inside the daemon, one adapter wraps each plugin process as an `ActionModule`, so the rest of the host can't tell the two apart.
+
+Why plugins run out of process:
+- **Any language.** A Home Assistant integration is most natural in Python or TypeScript, which have mature HA client libraries and WebSocket support. Embedded Lua or WASM would need the host to supply networking, auth and a WebSocket client.
+- **Isolation.** A plugin that crashes, hangs or leaks can't take down the device loop. The host restarts it and shows the integration as offline.
+- **Proven model.** Elgato's Stream Deck SDK works the same way and has a large plugin ecosystem.
+- **Stdio needs no ports or auth tokens.** Only the parent process can talk to a plugin.
+
+**Lua** fits better as a built-in `script` action for small user glue: formatting values, multi-step macros, conditional logic. It isn't the way to build integrations. It can be added later without changing this API.
+
+## What a module declares
+
+A manifest, in the same shape the settings UI already renders forms from (`ui/settings/actions.js`):
+
+```json
+{
+  "id": "homeassistant",
+  "name": "Home Assistant",
+  "version": "0.1.0",
+  "settings": [
+    { "key": "url", "label": "Server URL", "type": "text", "placeholder": "http://homeassistant.local:8123" },
+    { "key": "token", "label": "Access token", "type": "secret" }
+  ],
+  "actions": [
+    {
+      "id": "light",
+      "name": "Light",
+      "controls": ["knob"],
+      "settings": [
+        { "key": "entity", "label": "Light", "type": "select", "options": "dynamic" },
+        { "key": "step", "label": "Step per tick (%)", "type": "number", "default": 2, "min": 1, "max": 20 }
+      ],
+      "feedback": { "value": { "min": 0, "max": 100, "optimistic": true }, "active": true, "label": true }
+    },
+    {
+      "id": "toggle",
+      "name": "Toggle entity",
+      "controls": ["button", "knob_press"],
+      "settings": [{ "key": "entity", "label": "Entity", "type": "select", "options": "dynamic" }],
+      "feedback": { "active": true }
+    }
+  ]
+}
+```
+
+- **`controls`** says where an action fits:
+  - `button` covers the mute, Mix and page buttons, and fires on press and release.
+  - `knob_turn` and `knob_press` are the two halves of a knob.
+  - `knob` claims the **whole knob**: turn, press and display. That suits the Home Assistant light: one entity setting, turning dims, pressing toggles, and one feedback stream drives the display. The settings UI's knob editor would offer a "whole knob" action as an alternative to separate Turn and Press actions.
+- **`options: "dynamic"`** means the settings UI asks the module for the choices, such as the list of lights in Home Assistant, through the daemon.
+- **`type: "secret"`** values are stored in the OS keychain (`keyring` crate), never in the config file.
+
+## Inputs
+
+The host sends a binding:
+
+| Event | When | Notes |
+|---|---|---|
+| `binding.added` / `binding.removed` | Config loaded or changed | Carries the action id, settings and control. |
+| `binding.visible` / `binding.hidden` | Its page is shown or hidden | Lets an integration subscribe to updates only for what's on screen. |
+| `press` / `release` | Button or knob press | Gestures such as long press or double press can come later as host-detected events, so modules never time them. |
+| `turn { delta }` | Knob turned | **Coalesced:** while a module hasn't acknowledged the previous turn, the host adds up the deltas and sends one. Knobs report every 50 ms with accelerated deltas, and a network integration shouldn't receive 20 service calls a second. |
+
+## Feedback
+
+A binding publishes any of these, and the host maps them onto existing theme keys and LEDs:
+
+| Feedback | Theme state (knob N) | Device |
+|---|---|---|
+| `value` (within the declared min/max) | `dialN.value` (0–100) and `--dialN-value` | ring, bar, number |
+| `label` | `dialN.label` | |
+| `text` (free-form, e.g. "21.5°C") | `dialN.text` | |
+| `active` (on/off) | `dialN.active` | |
+| `colour` | `dialN.colour` | the LED of the button the binding is on (e.g. the mute button under the knob) |
+| `data.*` (anything else) | `dialN.data.*` | for themes and custom components |
+
+Buttons get the equivalent keys (`mute1.active`, `mix.active`, ...). A module's own health (`connected`, `error`) appears in the settings UI and as theme state, so a theme can grey out an offline integration.
+
+**Optimistic display keeps knobs responsive.** The device loop reaches the screen in about 20 ms, but a Home Assistant round trip may take 50–200 ms. If an action declares `"optimistic": true` and a value range, the host applies turn deltas to the displayed value immediately, then accepts the module's authoritative value when feedback arrives. The ring follows your hand, and a failed change snaps back.
+
+**Ownership** decides who drives each display field:
+- The knob's value, label and text come from its `knob` action, or else from its `knob_turn` action.
+- Each button's LED comes from that button's binding.
+- If nothing provides a field, theme defaults apply.
+
+## Protocol sketch (plugins)
+
+JSON-RPC 2.0, one message per line on stdio. Logs go to stderr. A Home Assistant session, abridged:
+
+```jsonc
+// host -> plugin
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"lighthouse":"0.2.0","protocol":1,"settings":{"url":"http://ha.local:8123","token":"…"}}}
+// plugin -> host (the result carries the manifest)
+{"jsonrpc":"2.0","id":1,"result":{"manifest":{ "id":"homeassistant", "actions":[ … ] }}}
+
+{"jsonrpc":"2.0","method":"binding.added","params":{"binding":"p1.dial1","action":"light","settings":{"entity":"light.office","step":2}}}
+{"jsonrpc":"2.0","method":"binding.visible","params":{"binding":"p1.dial1"}}
+// plugin -> host: current state, as soon as it knows it
+{"jsonrpc":"2.0","method":"feedback","params":{"binding":"p1.dial1","value":40,"active":true,"label":"Office"}}
+
+// user turns knob 1 clockwise
+{"jsonrpc":"2.0","id":7,"method":"turn","params":{"binding":"p1.dial1","delta":3}}
+{"jsonrpc":"2.0","id":7,"result":{}}            // ack: the host may send the next (coalesced) turn
+// HA reports the new brightness via its event stream
+{"jsonrpc":"2.0","method":"feedback","params":{"binding":"p1.dial1","value":46}}
+
+// user presses knob 1
+{"jsonrpc":"2.0","id":8,"method":"press","params":{"binding":"p1.dial1"}}
+{"jsonrpc":"2.0","method":"feedback","params":{"binding":"p1.dial1","active":false}}
+
+// settings UI wants the entity dropdown
+{"jsonrpc":"2.0","id":9,"method":"options","params":{"action":"light","field":"entity"}}
+{"jsonrpc":"2.0","id":9,"result":[{"value":"light.office","label":"Office"},{"value":"light.desk","label":"Desk lamp"}]}
+
+{"jsonrpc":"2.0","method":"status","params":{"connected":false,"message":"Home Assistant unreachable"}}
+{"jsonrpc":"2.0","id":99,"method":"shutdown"}
+```
+
+Plugins are found in a `plugins/` folder in the Lighthouse config directory. Each one is a folder with a `plugin.json` that names the command to run (`"run": ["python", "main.py"]` or a native executable) and the protocol version. The host restarts crashed plugins with backoff.
+
+## Config format
+
+The settings UI's saved JSON grows from `{ "type": "volume", ... }` to name the module and keep settings separate. Pages also become explicit:
+
+```json
+{
+  "version": 2,
+  "pages": [
+    {
+      "name": "Main",
+      "controls": {
+        "dial1": { "knob": { "action": "homeassistant.light", "settings": { "entity": "light.office" } } },
+        "dial2": {
+          "turn":  { "action": "system.volume", "settings": { "target": "app", "app": "spotify.exe" } },
+          "press": { "action": "system.media", "settings": { "key": "play_pause" } }
+        },
+        "mute1": { "press": { "action": "system.mic_mute" } }
+      }
+    }
+  ]
+}
+```
+
+Nothing has been saved in the old format beyond browser storage, so no migration is needed.
+
+## Built-in `system` module (first set)
+
+| Action | Controls | Windows | macOS |
+|---|---|---|---|
+| Keystroke / shortcut | button, knob_press, knob_turn (one per direction) | `SendInput` (via `enigo`); can't reach elevated apps unless Lighthouse is elevated | `CGEvent` (via `enigo`); needs Accessibility permission |
+| Launch program / open file | button, knob_press | `std::process::Command` / `ShellExecute` | `open` |
+| Open URL | button, knob_press | default browser | default browser |
+| System output volume, mute | knob, knob_turn / button | Core Audio `IAudioEndpointVolume` | CoreAudio virtual main volume |
+| Per-app volume | knob, knob_turn | Core Audio sessions (`IAudioSessionManager2`) | **not possible** without an audio driver (public APIs don't expose it); hide on macOS |
+| Microphone mute | button | Core Audio (capture endpoint) | CoreAudio input device |
+| Media keys (play/pause, next, previous) | button, knob_press | `SendInput` media virtual keys | media key events |
+| HTTP request | button, knob_press | `reqwest` | `reqwest` |
+
+Platform differences are handled inside the module behind the brief's planned `InputInjector`-style traits. Actions that can't work on a platform are left out of the manifest there, so the settings UI never offers them.
+
+Volume actions give feedback (the current level and mute state), so a volume knob shows the real level even when it's changed elsewhere, for example from the taskbar.
+
+## Suggested build order
+
+1. **Host side:**
+   - the `ActionModule` trait and the binding registry;
+   - config v2 loading, pages and feedback-to-theme mapping;
+   - turn coalescing and optimistic values.
+
+   Replace `AppState`'s placeholder behaviour with real bindings.
+2. **Built-in `system` module,** first actions: system volume (with feedback), keystroke, launch, media keys. This proves that feedback works end to end with no plugin at all.
+3. **Config from the settings UI.** The daemon serves the action catalogue (manifests) and saves config through the local API. `actions.js` then comes from the daemon instead of being hard-coded.
+4. **Plugin host:** the stdio JSON-RPC adapter, the plugins folder, restarts and secrets. A tiny example plugin (e.g. a counter in Python) serves as the conformance test.
+5. **Integrations as plugins:** Home Assistant, OBS and others.
+
+## Decisions (accepted 2026-11-27)
+
+1. **Plugins run as separate processes, talking JSON-RPC over stdio.** WASM and embedded Lua are not the integration mechanism.
+2. **Whole-knob actions** (one action owns turn, press and display) exist alongside separate Turn and Press actions.
+3. **Plugin trust:** plugins run with the user's permissions, like Stream Deck plugins. Installing means copying a folder into `plugins/`. Signing and permission prompts can come later.
+4. **Lua** comes later, as a built-in `script` action for user glue.
