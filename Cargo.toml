@@ -1,0 +1,36 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+# Spikes are standalone experiments with their own lockfiles.
+exclude = ["spikes"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+lighthouse-core = { path = "crates/lighthouse-core" }
+lighthouse-beacn = { path = "crates/lighthouse-beacn" }
+lighthouse-render-blitz = { path = "crates/lighthouse-render-blitz" }
+
+anyhow = "1"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "signal"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+
+beacn-lib = { git = "https://github.com/beacn-on-linux/beacn-lib", tag = "v0.4.4", features = ["tokio"] }
+
+blitz-dom = "0.3.0-beta.6"
+blitz-html = "0.3.0-beta.6"
+blitz-paint = "0.3.0-beta.6"
+blitz-traits = "0.3.0-beta.6"
+anyrender = "0.15"
+anyrender_vello_cpu = { version = "0.19", features = ["multithreading"] }
+peniko = "0.6"
+
+[profile.dev.package."*"]
+# Rendering and JPEG encoding are painfully slow unoptimised; keep our own code debuggable.
+opt-level = 2

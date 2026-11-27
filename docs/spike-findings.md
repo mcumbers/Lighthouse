@@ -25,7 +25,7 @@ The owner ran the same spike unchanged on a MacBook, using the stable Rust toolc
 
 **Driver.** On Windows the official BEACN driver package already binds interface 0 (`MI_00`) to **WinUSB**. Audio sits on `MI_01` and uses BEACN's own TUSB audio driver. No Zadig, INF, or driver swap is needed, and audio keeps working while we hold interface 0.
 
-**Display API.** `Message::Image(x, y, Arc<Vec<u8>>)` takes a baseline JPEG, which the `image` crate's encoder produces. The library validates the bounds, splits the image into 1024-byte chunks, and supports **partial updates** at any (x, y) offset. Other messages: `DisplayBrightness(1..=100)`, `DisplayDimTime(30..=300s)`, `ButtonBrightness(0..=10)`, `ButtonColour(ButtonLighting, RGBA)`, `Enabled(bool)`, `KeepAlive`.
+**Display API.** `Message::Image(x, y, Arc<Vec<u8>>)` takes a baseline JPEG, which the `image` crate's encoder produces. The library validates the bounds, splits the image into 1024-byte chunks, and supports **partial updates** at any (x, y) offset. Other messages: `DisplayBrightness(1..=100)`, `DisplayDimTime(30..=300s)`, `ButtonBrightness(0..=10)`, `ButtonColour(ButtonLighting, RGBA)`, `Enabled(bool)`, `KeepAlive`. Note that `ButtonLighting::Dial1`–`Dial4` light the **mute buttons** under the knobs, because the knobs have no LEDs; `Mix`, `Left` and `Right` light the buttons they name (verified on hardware later).
 
 **Input.** Input events arrive over a `flume` channel as `Interactions::ButtonPress(Buttons, Press|Release)` and `Interactions::DialChanged(Dials, i8)`. The library polls every 50 ms, which suits firmware ≥ 1.2.0.81.
 - 138 events arrived in 60 s, with none lost or misreported.

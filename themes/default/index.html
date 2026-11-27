@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<!--
+  Lighthouse default theme (generic mode), 800x480.
+
+  State available to themes (see crates/lighthouse-core/src/theme.rs for the rules):
+    page, page.count                 numbers
+    mix, mix.label                   bool, text ("Personal mix" / "Audience mix")
+    dialN.label                      text, N = 1..4
+    dialN.value                      number 0-100
+    dialN.muted, dialN.pressed       bool
+  Every number and bool is also a CSS custom property: dial1.value -> var(--dial1-value).
+
+  Blitz notes: write gradient hard stops with the position repeated (red 30%, #444 30%),
+  and use flex gaps or padding instead of horizontal margins on inline elements.
+-->
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 800px; height: 480px; overflow: hidden; background: #0b0a12; }
+  body {
+    font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+    color: #eceaf5;
+    display: flex; flex-direction: column;
+  }
+
+  .top {
+    height: 56px; padding: 0 24px;
+    display: flex; align-items: center; justify-content: space-between;
+    background: linear-gradient(90deg, #1d1530, #121022);
+    border-bottom: 1px solid #2a2340;
+  }
+  .page { display: flex; align-items: baseline; gap: 10px; font-size: 22px; font-weight: 600; }
+  .page small { color: #8f88aa; font-weight: 400; font-size: 16px; }
+  .mix {
+    font-size: 13px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase;
+    padding: 4px 10px; border-radius: 6px; background: #2a2340; color: #b9b2d6;
+  }
+  .mix[data-on="true"] { background: #ff8c1a; color: #1a0f00; }
+
+  .cols {
+    flex: 1;
+    display: grid; grid-template-columns: repeat(4, 1fr);
+    gap: 14px; padding: 18px 18px 14px;
+  }
+  .col {
+    border-radius: 16px;
+    background: linear-gradient(180deg, #1a1726, #141220);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+    padding: 16px 10px 14px;
+    border: 2px solid transparent;
+  }
+  .col:nth-child(1) { --c: #00c8ff; --v: var(--dial1-value); }
+  .col:nth-child(2) { --c: #78ff78; --v: var(--dial2-value); }
+  .col:nth-child(3) { --c: #ffc800; --v: var(--dial3-value); }
+  .col:nth-child(4) { --c: #ff50a0; --v: var(--dial4-value); }
+  .col[data-pressed="true"] { border-color: var(--c); }
+  .col[data-muted="true"] { background: linear-gradient(180deg, #3a1420, #22101a); }
+
+  .label { display: flex; align-items: center; gap: 8px; font-size: 20px; font-weight: 600; }
+  .badge {
+    display: none;
+    font-size: 11px; font-weight: 700; color: #fff;
+    background: #e5394f; border-radius: 4px; padding: 2px 6px;
+  }
+  .col[data-muted="true"] .badge { display: block; }
+
+  .ring {
+    width: 128px; height: 128px; border-radius: 50%;
+    background: conic-gradient(var(--c) calc(var(--v) * 1%), #2a2638 calc(var(--v) * 1%));
+    display: grid; place-items: center;
+  }
+  .col[data-muted="true"] .ring {
+    background: conic-gradient(#6b5a66 calc(var(--v) * 1%), #2a2638 calc(var(--v) * 1%));
+  }
+  .ring-inner {
+    width: 100px; height: 100px; border-radius: 50%;
+    background: #141220;
+    display: grid; place-items: center;
+    font-size: 30px; font-weight: 700; font-variant-numeric: tabular-nums;
+  }
+
+  .bar { width: 80%; height: 8px; border-radius: 4px; background: #2a2638; overflow: hidden; }
+  .bar > div { height: 100%; width: calc(var(--v) * 1%); background: var(--c); border-radius: 4px; }
+  .col[data-muted="true"] .bar > div { background: #6b5a66; }
+</style>
+</head>
+<body>
+  <div class="top">
+    <div class="page">Page {{page}} <small>of {{page.count}}</small></div>
+    <div class="mix" data-on="{{mix}}">{{mix.label}}</div>
+  </div>
+  <div class="cols">
+    <div class="col" data-muted="{{dial1.muted}}" data-pressed="{{dial1.pressed}}">
+      <div class="label">{{dial1.label}}<span class="badge">MUTED</span></div>
+      <div class="ring"><div class="ring-inner">{{dial1.value}}</div></div>
+      <div class="bar"><div></div></div>
+    </div>
+    <div class="col" data-muted="{{dial2.muted}}" data-pressed="{{dial2.pressed}}">
+      <div class="label">{{dial2.label}}<span class="badge">MUTED</span></div>
+      <div class="ring"><div class="ring-inner">{{dial2.value}}</div></div>
+      <div class="bar"><div></div></div>
+    </div>
+    <div class="col" data-muted="{{dial3.muted}}" data-pressed="{{dial3.pressed}}">
+      <div class="label">{{dial3.label}}<span class="badge">MUTED</span></div>
+      <div class="ring"><div class="ring-inner">{{dial3.value}}</div></div>
+      <div class="bar"><div></div></div>
+    </div>
+    <div class="col" data-muted="{{dial4.muted}}" data-pressed="{{dial4.pressed}}">
+      <div class="label">{{dial4.label}}<span class="badge">MUTED</span></div>
+      <div class="ring"><div class="ring-inner">{{dial4.value}}</div></div>
+      <div class="bar"><div></div></div>
+    </div>
+  </div>
+</body>
+</html>

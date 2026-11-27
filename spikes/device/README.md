@@ -16,7 +16,7 @@ cargo run --release -- [--seconds N] [--quality Q] [--image path.jpg] [--bench N
 - Defaults: 60 seconds, JPEG quality 80, a generated test card (red/green/blue/white corner
   markers, orange header bar) with four level meters.
 - Turning a knob moves its meter and re-sends only that 120x300 region.
-- Pressing a dial, page or mix button lights it orange while held.
+- Pressing a knob lights the mute button under it orange while held (beacn-lib's `Dial` lights are the mute-button LEDs). Pressing a page or Mix button lights that button.
 - Every image send is logged with its byte size and transfer time.
 - `--bench N` sends N full frames back to back and reports the sustained frame rate.
 

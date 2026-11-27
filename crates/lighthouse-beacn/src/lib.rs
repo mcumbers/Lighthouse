@@ -1,0 +1,245 @@
+//! BEACN Mix Create backend: implements [`Controller`] on top of beacn-lib.
+//!
+//! See docs/spike-findings.md for what was verified on hardware. In short: interface 0 is
+//! WinUSB on Windows and free on macOS; access is exclusive with the official BEACN App;
+//! images are baseline JPEGs at any position; input is polled every 50 ms.
+
+use beacn_lib::controller::messages::Message;
+use beacn_lib::controller::{
+    BeacnControlDevice, ButtonLighting, ButtonState, Buttons, Dials, Interactions,
+    open_control_device,
+};
+use beacn_lib::manager::get_beacn_mix_create_device;
+use beacn_lib::types::RGBA;
+use lighthouse_core::device::{Controller, DeviceEvent};
+use lighthouse_core::frame::Rect;
+use lighthouse_core::input::{Button, Dial, InputEvent, Light, Rgb};
+use std::sync::Arc;
+use tokio::sync::mpsc;
+use tracing::{debug, warn};
+
+#[derive(Debug, thiserror::Error)]
+pub enum OpenError {
+    #[error("no BEACN Mix Create is connected")]
+    NotFound,
+    #[error("the BEACN App is using the Mix Create; close it so Lighthouse can connect")]
+    BusyWithBeacnApp,
+    #[error("could not open the Mix Create: {0}")]
+    Other(String),
+}
+
+pub struct MixCreate {
+    dev: Arc<Box<dyn BeacnControlDevice>>,
+    serial: String,
+    firmware: String,
+}
+
+impl MixCreate {
+    /// Find and open the first Mix Create. Input and disconnect events arrive on the returned
+    /// channel until the device is shut down or lost.
+    pub async fn open() -> Result<(Self, mpsc::UnboundedReceiver<DeviceEvent>), OpenError> {
+        let location = get_beacn_mix_create_device()
+            .await
+            .into_iter()
+            .next()
+            .ok_or(OpenError::NotFound)?;
+
+        let (input_tx, input_rx) = beacn_lib::flume::unbounded::<Interactions>();
+        let (health_tx, health_rx) = beacn_lib::flume::unbounded::<()>();
+
+        let dev = match open_control_device(location, Some(input_tx), health_tx).await {
+            Ok(dev) => dev,
+            Err(e) => {
+                debug!("open_control_device failed: {e:?}");
+                return Err(if beacn_app_running() {
+                    OpenError::BusyWithBeacnApp
+                } else {
+                    OpenError::Other(e.to_string())
+                });
+            }
+        };
+
+        let (tx, rx) = mpsc::unbounded_channel();
+        {
+            let tx = tx.clone();
+            tokio::spawn(async move {
+                while let Ok(i) = input_rx.recv_async().await {
+                    if tx.send(DeviceEvent::Input(map_interaction(i))).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        tokio::spawn(async move {
+            if health_rx.recv_async().await.is_ok() {
+                let _ = tx.send(DeviceEvent::Disconnected);
+            }
+        });
+
+        // beacn-lib returns before its background control task is accepting commands, and
+        // commands sent in that window fail with "Sender is disconnected". Wait until a
+        // keep-alive goes through so callers can use the device immediately.
+        let mut ready = false;
+        for _ in 0..60 {
+            if dev.handle_message(Message::KeepAlive).await.is_ok() {
+                ready = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        if !ready {
+            return Err(OpenError::Other("device opened but never became ready".into()));
+        }
+
+        let serial = dev.get_serial();
+        let firmware = dev.get_version().to_string();
+        Ok((Self { dev, serial, firmware }, rx))
+    }
+
+    pub fn serial(&self) -> &str {
+        &self.serial
+    }
+
+    pub fn firmware(&self) -> &str {
+        &self.firmware
+    }
+
+    async fn send(&self, msg: Message) -> anyhow::Result<()> {
+        self.dev.handle_message(msg).await.map(|_| ()).map_err(|e| anyhow::anyhow!("{e:?}"))
+    }
+}
+
+impl Controller for MixCreate {
+    fn display_size(&self) -> (u32, u32) {
+        self.dev.get_display_size()
+    }
+
+    async fn draw_jpeg(&self, area: Rect, jpeg: Vec<u8>) -> anyhow::Result<()> {
+        self.send(Message::Image(area.x, area.y, Arc::new(jpeg))).await
+    }
+
+    async fn set_light(&self, light: Light, colour: Rgb) -> anyhow::Result<()> {
+        let target = match light {
+            // beacn-lib calls these Dial1-4, but on the hardware they light the mute buttons
+            // under the knobs (verified with the light_test example; the knobs have no LEDs).
+            Light::Mute(d) => [
+                ButtonLighting::Dial1,
+                ButtonLighting::Dial2,
+                ButtonLighting::Dial3,
+                ButtonLighting::Dial4,
+            ][d.index()],
+            Light::Mix => ButtonLighting::Mix,
+            Light::PageLeft => ButtonLighting::Left,
+            Light::PageRight => ButtonLighting::Right,
+        };
+        let Rgb(r, g, b) = colour;
+        self.send(Message::ButtonColour(target, RGBA::from([r, g, b, 255]))).await
+    }
+
+    async fn set_brightness(&self, percent: u8) -> anyhow::Result<()> {
+        self.send(Message::DisplayBrightness(percent.clamp(1, 100))).await
+    }
+
+    async fn keep_alive(&self) -> anyhow::Result<()> {
+        self.send(Message::KeepAlive).await
+    }
+
+    async fn shutdown(self) -> anyhow::Result<()> {
+        if let Err(e) = self.send(Message::Enabled(false)).await {
+            warn!("could not blank the device on shutdown: {e}");
+        }
+        // Dropping the last handle stops beacn-lib's control task; give it time to close USB.
+        drop(self.dev);
+        tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+        Ok(())
+    }
+}
+
+fn dial(d: Dials) -> Dial {
+    let n = match d {
+        Dials::Dial1 => 1,
+        Dials::Dial2 => 2,
+        Dials::Dial3 => 3,
+        Dials::Dial4 => 4,
+    };
+    Dial::new(n).expect("1-4 is a valid dial")
+}
+
+fn button(b: Buttons) -> Button {
+    let d = |n| Dial::new(n).expect("1-4 is a valid dial");
+    match b {
+        Buttons::AudienceMix => Button::Mix,
+        Buttons::PageLeft => Button::PageLeft,
+        Buttons::PageRight => Button::PageRight,
+        Buttons::Dial1 => Button::DialPress(d(1)),
+        Buttons::Dial2 => Button::DialPress(d(2)),
+        Buttons::Dial3 => Button::DialPress(d(3)),
+        Buttons::Dial4 => Button::DialPress(d(4)),
+        Buttons::Audience1 => Button::Mute(d(1)),
+        Buttons::Audience2 => Button::Mute(d(2)),
+        Buttons::Audience3 => Button::Mute(d(3)),
+        Buttons::Audience4 => Button::Mute(d(4)),
+    }
+}
+
+fn map_interaction(i: Interactions) -> InputEvent {
+    match i {
+        Interactions::ButtonPress(b, ButtonState::Press) => InputEvent::ButtonDown(button(b)),
+        Interactions::ButtonPress(b, ButtonState::Release) => InputEvent::ButtonUp(button(b)),
+        Interactions::DialChanged(d, delta) => InputEvent::DialTurned { dial: dial(d), delta: delta as i32 },
+    }
+}
+
+/// The official app holds the device exclusively on Windows (error 5 on open). beacn-lib
+/// reports that as a generic USB error, so check for the app's process instead.
+fn beacn_app_running() -> bool {
+    use sysinfo::{ProcessesToUpdate, System};
+    let mut sys = System::new();
+    sys.refresh_processes(ProcessesToUpdate::All, false);
+    sys.processes()
+        .values()
+        .any(|p| p.name().to_string_lossy().eq_ignore_ascii_case("BEACN.exe"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_every_button() {
+        use strum_like::ALL_BUTTONS;
+        let ids: Vec<String> = ALL_BUTTONS.iter().map(|b| button(*b).id()).collect();
+        assert_eq!(
+            ids,
+            [
+                "mix", "page_left", "page_right", "dial1", "dial2", "dial3", "dial4", "mute1",
+                "mute2", "mute3", "mute4"
+            ]
+        );
+    }
+
+    #[test]
+    fn maps_dial_delta() {
+        assert_eq!(
+            map_interaction(Interactions::DialChanged(Dials::Dial3, -7)),
+            InputEvent::DialTurned { dial: Dial::new(3).unwrap(), delta: -7 }
+        );
+    }
+
+    mod strum_like {
+        use beacn_lib::controller::Buttons;
+        pub const ALL_BUTTONS: [Buttons; 11] = [
+            Buttons::AudienceMix,
+            Buttons::PageLeft,
+            Buttons::PageRight,
+            Buttons::Dial1,
+            Buttons::Dial2,
+            Buttons::Dial3,
+            Buttons::Dial4,
+            Buttons::Audience1,
+            Buttons::Audience2,
+            Buttons::Audience3,
+            Buttons::Audience4,
+        ];
+    }
+}
