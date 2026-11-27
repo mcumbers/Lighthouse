@@ -5,13 +5,17 @@
 <!--
   Lighthouse default theme (generic mode), 800x480.
 
-  State available to themes (see crates/lighthouse-core/src/theme.rs for the rules):
-    page, page.count                 numbers
-    mix, mix.label                   bool, text ("Personal mix" / "Audience mix")
-    dialN.label                      text, N = 1..4
-    dialN.value                      number 0-100
-    dialN.muted, dialN.pressed       bool
-  Every number and bool is also a CSS custom property: dial1.value -> var(--dial1-value).
+  State available to themes (filled from the bound actions; see docs/actions-design.md and
+  crates/lighthouse-actions/src/host.rs):
+    page, page.count, page.name      the current page
+    <control>.label, .text           text; controls are dial1-4, mute1-4, mix, page_left, page_right
+    <control>.active, .bound         bool
+    <control>.data.<key>             anything else an action reports
+    dialN.value                      number 0-100 (the knob's turn or whole-knob action)
+    dialN.pressed                    bool, while the knob is held down
+    module.<id>.connected            bool, per module that reports status
+  Unbound knobs get the label "Knob N". Every number and bool is also a CSS custom property:
+  dial1.value -> var(--dial1-value).
 
   Blitz notes: write gradient hard stops with the position repeated (red 30%, #444 30%),
   and use flex gaps or padding instead of horizontal margins on inline elements.
@@ -58,6 +62,7 @@
   .col:nth-child(4) { --c: #ff50a0; --v: var(--dial4-value); }
   .col[data-pressed="true"] { border-color: var(--c); }
   .col[data-muted="true"] { background: linear-gradient(180deg, #3a1420, #22101a); }
+  .col[data-bound="false"] { opacity: 0.35; }
 
   .label { display: flex; align-items: center; gap: 8px; font-size: 20px; font-weight: 600; }
   .badge {
@@ -89,26 +94,26 @@
 </head>
 <body>
   <div class="top">
-    <div class="page">Page {{page}} <small>of {{page.count}}</small></div>
-    <div class="mix" data-on="{{mix}}">{{mix.label}}</div>
+    <div class="page">{{page.name}} <small>{{page}} of {{page.count}}</small></div>
+    <div class="mix" data-on="{{mix.active}}">{{mix.text}}</div>
   </div>
   <div class="cols">
-    <div class="col" data-muted="{{dial1.muted}}" data-pressed="{{dial1.pressed}}">
+    <div class="col" data-muted="{{mute1.active}}" data-pressed="{{dial1.pressed}}" data-bound="{{dial1.bound}}">
       <div class="label">{{dial1.label}}<span class="badge">MUTED</span></div>
       <div class="ring"><div class="ring-inner">{{dial1.value}}</div></div>
       <div class="bar"><div></div></div>
     </div>
-    <div class="col" data-muted="{{dial2.muted}}" data-pressed="{{dial2.pressed}}">
+    <div class="col" data-muted="{{mute2.active}}" data-pressed="{{dial2.pressed}}" data-bound="{{dial2.bound}}">
       <div class="label">{{dial2.label}}<span class="badge">MUTED</span></div>
       <div class="ring"><div class="ring-inner">{{dial2.value}}</div></div>
       <div class="bar"><div></div></div>
     </div>
-    <div class="col" data-muted="{{dial3.muted}}" data-pressed="{{dial3.pressed}}">
+    <div class="col" data-muted="{{mute3.active}}" data-pressed="{{dial3.pressed}}" data-bound="{{dial3.bound}}">
       <div class="label">{{dial3.label}}<span class="badge">MUTED</span></div>
       <div class="ring"><div class="ring-inner">{{dial3.value}}</div></div>
       <div class="bar"><div></div></div>
     </div>
-    <div class="col" data-muted="{{dial4.muted}}" data-pressed="{{dial4.pressed}}">
+    <div class="col" data-muted="{{mute4.active}}" data-pressed="{{dial4.pressed}}" data-bound="{{dial4.bound}}">
       <div class="label">{{dial4.label}}<span class="badge">MUTED</span></div>
       <div class="ring"><div class="ring-inner">{{dial4.value}}</div></div>
       <div class="bar"><div></div></div>

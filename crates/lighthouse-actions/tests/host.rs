@@ -1,0 +1,248 @@
+//! End-to-end tests of the host with real modules running on the tokio runtime.
+
+use async_trait::async_trait;
+use lighthouse_actions::config::Config;
+use lighthouse_actions::local::LocalModule;
+use lighthouse_actions::manifest::{ActionManifest, FeedbackSpec, ModuleManifest, Slot, ValueSpec};
+use lighthouse_actions::{ActionModule, Feedback, Host, HostMsg, ModuleCtx, ModuleEvent};
+use lighthouse_core::input::{Button, Dial, InputEvent, Light, Rgb};
+use lighthouse_core::theme::Value;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::sync::mpsc::UnboundedReceiver;
+
+fn d(n: u8) -> Dial {
+    Dial::new(n).unwrap()
+}
+
+fn config(json: &str) -> Config {
+    let c: Config = serde_json::from_str(json).expect("valid JSON");
+    c.check().expect("valid config");
+    c
+}
+
+/// Apply module events until none arrive for a moment.
+async fn settle(host: &mut Host, rx: &mut UnboundedReceiver<ModuleEvent>) {
+    while let Ok(Some(ev)) = tokio::time::timeout(Duration::from_millis(50), rx.recv()).await {
+        host.apply(ev);
+    }
+}
+
+/// A module that records every message, optionally taking a while to handle turns, and
+/// reports a value of its own on each turn (like a real integration would).
+struct Recorder {
+    log: Arc<Mutex<Vec<HostMsg>>>,
+    turn_delay: Duration,
+}
+
+#[async_trait]
+impl ActionModule for Recorder {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest {
+            id: "rec".into(),
+            name: "Recorder".into(),
+            version: String::new(),
+            settings: vec![],
+            actions: vec![
+                ActionManifest {
+                    id: "dimmer".into(),
+                    name: "Dimmer".into(),
+                    controls: vec![Slot::Knob],
+                    settings: vec![],
+                    feedback: FeedbackSpec {
+                        value: Some(ValueSpec { min: 0.0, max: 255.0, optimistic: true, per_tick: 5.0, per_tick_setting: None }),
+                        label: true,
+                        ..Default::default()
+                    },
+                },
+                ActionManifest {
+                    id: "button".into(),
+                    name: "Button".into(),
+                    controls: vec![Slot::Button],
+                    settings: vec![],
+                    feedback: FeedbackSpec::default(),
+                },
+            ],
+        }
+    }
+
+    async fn handle(&mut self, msg: HostMsg, ctx: &ModuleCtx) -> anyhow::Result<()> {
+        if let HostMsg::BindingAdded { binding, .. } = &msg {
+            ctx.feedback(binding, Feedback { value: Some(100.0), label: Some("Office".into()), ..Default::default() });
+        }
+        if matches!(msg, HostMsg::Turn { .. }) {
+            tokio::time::sleep(self.turn_delay).await;
+        }
+        self.log.lock().unwrap().push(msg);
+        Ok(())
+    }
+}
+
+fn recorder(turn_delay: Duration) -> (Box<dyn ActionModule>, Arc<Mutex<Vec<HostMsg>>>) {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    (Box::new(Recorder { log: log.clone(), turn_delay }), log)
+}
+
+#[tokio::test]
+async fn local_value_and_toggle_drive_theme_state_and_lights() {
+    let cfg = config(
+        r##"{ "version": 2, "pages": [{ "name": "Main", "controls": {
+            "dial1": { "label": "Music", "turn": { "action": "local.value", "settings": { "initial": 40, "step": 2 } } },
+            "mute1": { "press": { "action": "local.toggle", "settings": { "on_colour": "#dc141e", "off_colour": "#00c8ff", "on_text": "MUTED" } } }
+        } }] }"##,
+    );
+    let (mut host, mut rx) = Host::start(&cfg, vec![Box::new(LocalModule::new())]).unwrap();
+    assert!(host.problems().is_empty(), "{:?}", host.problems());
+    settle(&mut host, &mut rx).await;
+
+    let s = host.theme_state();
+    assert_eq!(s["dial1.label"], Value::from("Music"));
+    assert_eq!(s["dial1.value"], Value::from(40));
+    assert_eq!(s["mute1.active"], Value::from(false));
+    assert!(host.lights().contains(&(Light::Mute(d(1)), Rgb(0, 200, 255))));
+
+    // Turn: the host moves the value immediately (optimistic), the module confirms.
+    assert!(host.input(InputEvent::DialTurned { dial: d(1), delta: 3 }));
+    assert_eq!(host.theme_state()["dial1.value"], Value::from(46));
+    settle(&mut host, &mut rx).await;
+    assert_eq!(host.theme_state()["dial1.value"], Value::from(46));
+    assert_eq!(host.theme_state()["dial1.text"], Value::from("46"));
+
+    // Press mute: no immediate change; the module's feedback lights it red.
+    assert!(!host.input(InputEvent::ButtonDown(Button::Mute(d(1)))));
+    settle(&mut host, &mut rx).await;
+    assert_eq!(host.theme_state()["mute1.active"], Value::from(true));
+    assert_eq!(host.theme_state()["mute1.text"], Value::from("MUTED"));
+    assert!(host.lights().contains(&(Light::Mute(d(1)), Rgb(220, 20, 30))));
+
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn whole_knob_action_gets_turns_and_presses_and_scales_its_value() {
+    let cfg = config(r#"{ "version": 2, "pages": [{ "controls": { "dial2": { "knob": { "action": "rec.dimmer" } } } }] }"#);
+    let (rec, log) = recorder(Duration::ZERO);
+    let (mut host, mut rx) = Host::start(&cfg, vec![rec]).unwrap();
+    settle(&mut host, &mut rx).await;
+
+    // 100 of 0-255 is 39%; the label comes from feedback when the config has none.
+    assert_eq!(host.theme_state()["dial2.value"], Value::from(39));
+    assert_eq!(host.theme_state()["dial2.label"], Value::from("Office"));
+
+    host.input(InputEvent::DialTurned { dial: d(2), delta: 2 }); // optimistic: 100 + 2*5 = 110
+    assert_eq!(host.theme_state()["dial2.value"], Value::from(43));
+    host.input(InputEvent::ButtonDown(Button::DialPress(d(2))));
+    assert_eq!(host.theme_state()["dial2.pressed"], Value::from(true));
+    host.input(InputEvent::ButtonUp(Button::DialPress(d(2))));
+    settle(&mut host, &mut rx).await;
+
+    let log = log.lock().unwrap().clone();
+    let b = "0.dial2.knob".to_string();
+    assert!(log.contains(&HostMsg::Turn { binding: b.clone(), delta: 2 }));
+    assert!(log.contains(&HostMsg::Press { binding: b.clone() }));
+    assert!(log.contains(&HostMsg::Release { binding: b.clone() }));
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn turns_combine_while_a_module_is_busy() {
+    let cfg = config(r#"{ "version": 2, "pages": [{ "controls": { "dial1": { "knob": { "action": "rec.dimmer" } } } }] }"#);
+    let (rec, log) = recorder(Duration::from_millis(100));
+    let (mut host, mut rx) = Host::start(&cfg, vec![rec]).unwrap();
+    settle(&mut host, &mut rx).await;
+
+    // Ten quick ticks while the module takes 100 ms per turn.
+    for _ in 0..10 {
+        host.input(InputEvent::DialTurned { dial: d(1), delta: 1 });
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(400)).await;
+
+    let turns: Vec<i32> = log
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|m| if let HostMsg::Turn { delta, .. } = m { Some(*delta) } else { None })
+        .collect();
+    assert_eq!(turns.iter().sum::<i32>(), 10, "no movement lost: {turns:?}");
+    assert!(turns.len() <= 3, "turns should have been combined, got {turns:?}");
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn globals_apply_on_every_page_unless_overridden_and_page_buttons_navigate() {
+    let cfg = config(
+        r#"{ "version": 2,
+             "global": { "mix": { "press": { "action": "local.toggle" } }, "mute4": { "press": { "action": "rec.button" } } },
+             "pages": [
+               { "name": "One", "controls": {} },
+               { "name": "Two", "controls": { "mute4": { "press": { "action": "local.toggle" } } } }
+             ] }"#,
+    );
+    let (rec, log) = recorder(Duration::ZERO);
+    let (mut host, mut rx) = Host::start(&cfg, vec![Box::new(LocalModule::new()), rec]).unwrap();
+    settle(&mut host, &mut rx).await;
+
+    assert_eq!(host.theme_state()["page.name"], Value::from("One"));
+    assert!(host.lights().contains(&(Light::PageLeft, Rgb::OFF)), "can't go left from page 1");
+    assert!(host.lights().iter().any(|&(l, c)| l == Light::PageRight && c != Rgb::OFF));
+
+    host.input(InputEvent::ButtonDown(Button::Mute(d(4)))); // global rec.button on page 1
+    assert!(host.input(InputEvent::ButtonDown(Button::PageRight)));
+    assert_eq!(host.theme_state()["page.name"], Value::from("Two"));
+    assert!(!host.input(InputEvent::ButtonDown(Button::PageRight)), "already on the last page");
+
+    host.input(InputEvent::ButtonDown(Button::Mute(d(4)))); // page 2 overrides with local.toggle
+    host.input(InputEvent::ButtonDown(Button::Mix)); // global local.toggle on page 2
+    settle(&mut host, &mut rx).await;
+    assert_eq!(host.theme_state()["mute4.active"], Value::from(true));
+    assert_eq!(host.theme_state()["mix.active"], Value::from(true));
+
+    let presses = log.lock().unwrap().iter().filter(|m| matches!(m, HostMsg::Press { .. })).count();
+    assert_eq!(presses, 1, "rec.button only received the page-1 press");
+
+    // Mix is global, so its state carries back to page 1.
+    host.input(InputEvent::ButtonDown(Button::PageLeft));
+    assert_eq!(host.theme_state()["mix.active"], Value::from(true));
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn bad_bindings_are_reported_and_skipped() {
+    let cfg = config(
+        r#"{ "version": 2, "pages": [{ "controls": {
+            "dial1": { "turn": { "action": "nope.thing" } },
+            "dial2": { "turn": { "action": "local.missing" } },
+            "dial3": { "turn": { "action": "local.toggle" } },
+            "dial4": { "turn": { "action": "local.value" } } } }] }"#,
+    );
+    let (mut host, mut rx) = Host::start(&cfg, vec![Box::new(LocalModule::new())]).unwrap();
+    settle(&mut host, &mut rx).await;
+    let problems = host.problems().join("\n");
+    assert!(problems.contains("0.dial1.turn: no module \"nope\""), "{problems}");
+    assert!(problems.contains("0.dial2.turn: module \"local\" has no action \"missing\""), "{problems}");
+    assert!(problems.contains("0.dial3.turn: local.toggle can't be bound as KnobTurn"), "{problems}");
+    assert_eq!(host.problems().len(), 3);
+    assert_eq!(host.theme_state()["dial4.value"], Value::from(50), "the good binding still works");
+    assert_eq!(host.theme_state()["dial1.bound"], Value::from(false));
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn visibility_follows_pages() {
+    let cfg = config(
+        r#"{ "version": 2, "pages": [
+            { "controls": { "dial1": { "knob": { "action": "rec.dimmer" } } } },
+            { "controls": {} } ] }"#,
+    );
+    let (rec, log) = recorder(Duration::ZERO);
+    let (mut host, mut rx) = Host::start(&cfg, vec![rec]).unwrap();
+    host.input(InputEvent::ButtonDown(Button::PageRight));
+    settle(&mut host, &mut rx).await;
+    let b = "0.dial1.knob".to_string();
+    let log = log.lock().unwrap().clone();
+    let visible = log.iter().position(|m| *m == HostMsg::Visible { binding: b.clone() });
+    let hidden = log.iter().position(|m| *m == HostMsg::Hidden { binding: b.clone() });
+    assert!(visible.is_some() && hidden.is_some() && visible < hidden, "{log:?}");
+    host.shutdown().await;
+}

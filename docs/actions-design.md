@@ -190,7 +190,10 @@ Platform differences are handled inside the module behind the brief's planned `I
 
 Volume actions give feedback (the current level and mute state), so a volume knob shows the real level even when it's changed elsewhere, for example from the taskbar.
 
-## Suggested build order
+## Build order
+
+Progress: step 1 is done (`crates/lighthouse-actions`, 2026-11-27). The host routes input, combines turns, applies optimistic values and maps feedback, and is driven by the built-in `local` module through `config/default.json`. It was verified on the device. Config also gained a `global` section for bindings that apply on every page unless a page binds the same control.
+
 
 1. **Host side:**
    - the `ActionModule` trait and the binding registry;

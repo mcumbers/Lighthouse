@@ -1,0 +1,183 @@
+//! The bindings file (config version 2). The settings UI will read and write this through
+//! the daemon; for now it is a JSON file.
+//!
+//! ```json
+//! {
+//!   "version": 2,
+//!   "global": { "mix": { "press": { "action": "local.toggle" } } },
+//!   "pages": [
+//!     { "name": "Main",
+//!       "controls": {
+//!         "dial1": { "label": "Office", "knob": { "action": "homeassistant.light", "settings": { "entity": "light.office" } } },
+//!         "dial2": { "turn": { "action": "system.volume" }, "press": { "action": "system.media" } },
+//!         "mute1": { "press": { "action": "system.mic_mute" } } } }
+//!   ]
+//! }
+//! ```
+//!
+//! `global` controls apply on every page unless that page binds the same control.
+
+use crate::manifest::Slot;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+pub const VERSION: u32 = 2;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Config {
+    pub version: u32,
+    #[serde(default)]
+    pub global: BTreeMap<String, ControlConfig>,
+    pub pages: Vec<Page>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Page {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub controls: BTreeMap<String, ControlConfig>,
+}
+
+/// One physical control's bindings. Knobs use `knob`, or `turn` and/or `press`; buttons use
+/// `press`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ControlConfig {
+    /// Overrides any label the action reports.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub knob: Option<BindingConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<BindingConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub press: Option<BindingConfig>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BindingConfig {
+    /// `module.action`, e.g. `system.volume`.
+    pub action: String,
+    #[serde(default = "empty_object")]
+    pub settings: serde_json::Value,
+}
+
+fn empty_object() -> serde_json::Value {
+    serde_json::Value::Object(Default::default())
+}
+
+impl BindingConfig {
+    /// Split `module.action` at the first dot.
+    pub fn module_and_action(&self) -> Option<(&str, &str)> {
+        self.action.split_once('.')
+    }
+}
+
+/// Every control id on the Mix Create.
+pub const CONTROL_IDS: [&str; 11] = [
+    "dial1", "dial2", "dial3", "dial4", "mute1", "mute2", "mute3", "mute4", "mix", "page_left", "page_right",
+];
+
+pub fn is_knob(control: &str) -> bool {
+    control.starts_with("dial")
+}
+
+impl ControlConfig {
+    /// The bound slots with the manifest slot each one needs. Config key names are kept for
+    /// binding ids: `knob`, `turn`, `press`.
+    pub fn slots(&self, control: &str) -> Vec<(&'static str, Slot, &BindingConfig)> {
+        let mut out = Vec::new();
+        if is_knob(control) {
+            if let Some(b) = &self.knob {
+                out.push(("knob", Slot::Knob, b));
+            }
+            if let Some(b) = &self.turn {
+                out.push(("turn", Slot::KnobTurn, b));
+            }
+            if let Some(b) = &self.press {
+                out.push(("press", Slot::KnobPress, b));
+            }
+        } else if let Some(b) = &self.press {
+            out.push(("press", Slot::Button, b));
+        }
+        out
+    }
+}
+
+impl Config {
+    pub fn load(path: &std::path::Path) -> anyhow::Result<Self> {
+        let config: Config = serde_json::from_str(&std::fs::read_to_string(path)?)?;
+        config.check()?;
+        Ok(config)
+    }
+
+    /// Structural checks that don't need modules: version, known controls, no conflicting slots.
+    pub fn check(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(self.version == VERSION, "config version {} is not supported (expected {VERSION})", self.version);
+        anyhow::ensure!(!self.pages.is_empty(), "config needs at least one page");
+        let sections = std::iter::once(("global".to_string(), &self.global))
+            .chain(self.pages.iter().enumerate().map(|(i, p)| (format!("page {}", i + 1), &p.controls)));
+        for (where_, controls) in sections {
+            for (id, c) in controls {
+                anyhow::ensure!(CONTROL_IDS.contains(&id.as_str()), "{where_}: unknown control {id:?}");
+                if is_knob(id) {
+                    anyhow::ensure!(
+                        c.knob.is_none() || (c.turn.is_none() && c.press.is_none()),
+                        "{where_}: {id} binds a whole-knob action and also turn/press"
+                    );
+                } else {
+                    anyhow::ensure!(
+                        c.knob.is_none() && c.turn.is_none(),
+                        "{where_}: {id} is a button; only \"press\" can be bound"
+                    );
+                }
+                for (_, _, b) in c.slots(id) {
+                    anyhow::ensure!(b.module_and_action().is_some(), "{where_}: {id}: action {:?} should be module.action", b.action);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(json: &str) -> anyhow::Result<Config> {
+        let c: Config = serde_json::from_str(json)?;
+        c.check()?;
+        Ok(c)
+    }
+
+    #[test]
+    fn parses_example() {
+        let c = parse(
+            r#"{ "version": 2,
+                 "global": { "mix": { "press": { "action": "local.toggle" } } },
+                 "pages": [{ "name": "Main", "controls": {
+                    "dial1": { "label": "Office", "knob": { "action": "homeassistant.light", "settings": { "entity": "light.office" } } },
+                    "dial2": { "turn": { "action": "system.volume" }, "press": { "action": "system.media" } } } }] }"#,
+        )
+        .unwrap();
+        let dial1 = &c.pages[0].controls["dial1"];
+        assert_eq!(dial1.label.as_deref(), Some("Office"));
+        let slots = dial1.slots("dial1");
+        assert_eq!(slots.len(), 1);
+        assert_eq!(slots[0].1, Slot::Knob);
+        assert_eq!(slots[0].2.module_and_action(), Some(("homeassistant", "light")));
+        assert_eq!(c.pages[0].controls["dial2"].slots("dial2").len(), 2);
+        assert_eq!(c.global["mix"].slots("mix")[0].1, Slot::Button);
+    }
+
+    #[test]
+    fn rejects_bad_configs() {
+        let page = |controls: &str| format!(r#"{{ "version": 2, "pages": [{{ "controls": {controls} }}] }}"#);
+        assert!(parse(r#"{ "version": 1, "pages": [{}] }"#).is_err(), "old version");
+        assert!(parse(r#"{ "version": 2, "pages": [] }"#).is_err(), "no pages");
+        assert!(parse(&page(r#"{ "dial9": {} }"#)).is_err(), "unknown control");
+        assert!(parse(&page(r#"{ "dial1": { "knob": { "action": "a.b" }, "turn": { "action": "a.c" } } }"#)).is_err(), "knob + turn");
+        assert!(parse(&page(r#"{ "mute1": { "turn": { "action": "a.b" } } }"#)).is_err(), "turn on a button");
+        assert!(parse(&page(r#"{ "mute1": { "press": { "action": "nodot" } } }"#)).is_err(), "action without module");
+    }
+}

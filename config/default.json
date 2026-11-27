@@ -1,0 +1,48 @@
+{
+  "version": 2,
+  "global": {
+    "mix": {
+      "press": {
+        "action": "local.toggle",
+        "settings": { "on_text": "Audience mix", "off_text": "Personal mix", "on_colour": "#ff8c1a", "off_colour": "#281e3c" }
+      }
+    }
+  },
+  "pages": [
+    {
+      "name": "Streaming",
+      "controls": {
+        "dial1": { "label": "Music", "turn": { "action": "local.value" } },
+        "dial2": { "label": "Game", "turn": { "action": "local.value" } },
+        "dial3": { "label": "Chat", "turn": { "action": "local.value" } },
+        "dial4": { "label": "Mic", "turn": { "action": "local.value" } },
+        "mute1": { "press": { "action": "local.toggle", "settings": { "on_colour": "#dc141e", "off_colour": "#00c8ff" } } },
+        "mute2": { "press": { "action": "local.toggle", "settings": { "on_colour": "#dc141e", "off_colour": "#78ff78" } } },
+        "mute3": { "press": { "action": "local.toggle", "settings": { "on_colour": "#dc141e", "off_colour": "#ffc800" } } },
+        "mute4": { "press": { "action": "local.toggle", "settings": { "on_colour": "#dc141e", "off_colour": "#ff50a0" } } }
+      }
+    },
+    {
+      "name": "System",
+      "controls": {
+        "dial1": { "label": "Browser", "turn": { "action": "local.value" } },
+        "dial2": { "label": "System", "turn": { "action": "local.value" } },
+        "dial3": { "label": "Aux 1", "turn": { "action": "local.value" } },
+        "dial4": { "label": "Aux 2", "turn": { "action": "local.value" } },
+        "mute1": { "press": { "action": "local.toggle", "settings": { "on_colour": "#dc141e", "off_colour": "#00c8ff" } } },
+        "mute2": { "press": { "action": "local.toggle", "settings": { "on_colour": "#dc141e", "off_colour": "#78ff78" } } },
+        "mute3": { "press": { "action": "local.toggle", "settings": { "on_colour": "#dc141e", "off_colour": "#ffc800" } } },
+        "mute4": { "press": { "action": "local.toggle", "settings": { "on_colour": "#dc141e", "off_colour": "#ff50a0" } } }
+      }
+    },
+    {
+      "name": "Fine control",
+      "controls": {
+        "dial1": { "label": "Whole knob", "knob": { "action": "local.value", "settings": { "step": 0.5, "initial": 25 } } },
+        "dial2": { "label": "Coarse", "turn": { "action": "local.value", "settings": { "step": 5 } } },
+        "mute1": { "press": { "action": "local.toggle", "settings": { "on_colour": "#dc141e", "off_colour": "#00c8ff" } } },
+        "mute2": { "press": { "action": "local.toggle", "settings": { "on_colour": "#dc141e", "off_colour": "#78ff78" } } }
+      }
+    }
+  ]
+}

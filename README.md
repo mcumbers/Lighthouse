@@ -3,10 +3,12 @@
 A custom utility for the BEACN Mix Create: map its knobs and buttons to actions, and drive
 its 800x480 screen from HTML/CSS themes. Targets Windows and macOS.
 
-Status: early. The daemon connects to the device, turns input into state, and renders the
-default theme to the screen, sending only what changed. Actions, config and the settings
-UI's connection to the daemon are next. See [`docs/BEACN_PROJECT_BRIEF.md`](docs/BEACN_PROJECT_BRIEF.md)
-for the plan.
+Status: early. The daemon connects to the device, routes knob and button input to **action
+modules** through a bindings config with pages, and renders their feedback to the screen
+(through a theme) and the button LEDs. Only the built-in `local` module exists so far; the
+`system` module (volume, keystrokes, launching apps), the settings UI connection, and
+plugins are next. See [`docs/BEACN_PROJECT_BRIEF.md`](docs/BEACN_PROJECT_BRIEF.md) for the
+plan and [`docs/actions-design.md`](docs/actions-design.md) for how actions work.
 
 ## Run the daemon
 
@@ -16,6 +18,7 @@ Close the official BEACN App first (it holds the device exclusively), then:
 cargo run --release -p lighthoused
 ```
 
+- `--config path/to/bindings.json` uses different bindings (default: `config/default.json`).
 - `--theme path/to/index.html` renders a different theme (default: `themes/default/index.html`).
 - `--quality 1-100` sets the JPEG quality (default 80).
 - `--exit-after SECONDS` shuts down cleanly after a while; useful for testing.
@@ -31,9 +34,11 @@ Windows builds need the MSVC toolchain (Visual Studio Build Tools, C++ workload)
 | Path | What |
 |---|---|
 | `crates/lighthouse-core` | Input events, `Controller` and `Renderer` traits, theme binding, frame diffing |
+| `crates/lighthouse-actions` | Action modules: the module contract, bindings config, feedback, and the built-in `local` module |
 | `crates/lighthouse-beacn` | Mix Create backend on [beacn-lib](https://github.com/beacn-on-linux/beacn-lib) |
 | `crates/lighthouse-render-blitz` | Renderer using [Blitz](https://github.com/DioxusLabs/blitz) |
 | `crates/lighthoused` | The daemon |
+| `config/default.json` | Default bindings: three demo pages using the `local` module |
 | `themes/default` | Default theme. Its header comment documents the state a theme can use |
 | `ui/settings` | Settings UI prototype (not yet connected to the daemon) |
 | `spikes/` | Throwaway experiments that answered the early questions |
