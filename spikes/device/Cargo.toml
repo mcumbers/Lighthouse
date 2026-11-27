@@ -1,0 +1,14 @@
+[package]
+name = "device-spike"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Spike: enumerate a BEACN Mix Create, read input events, push a JPEG to the screen."
+
+[dependencies]
+beacn-lib = { git = "https://github.com/beacn-on-linux/beacn-lib", tag = "v0.4.4" }
+flume = "0.12"
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+log = "0.4"
+env_logger = "0.11"
+ctrlc = "3"
