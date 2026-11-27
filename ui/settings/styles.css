@@ -171,38 +171,6 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
   overflow: hidden;
 }
 
-/* Mock of what generic mode might draw: one column per knob. */
-.screen-inner {
-  position: absolute; inset: 0;
-  display: grid; grid-template-columns: repeat(4, 1fr);
-  background: linear-gradient(180deg, #14101f, #0a0812);
-}
-.screen-col {
-  display: flex; flex-direction: column; align-items: center; justify-content: space-between;
-  padding: 7% 6% 9%;
-  border-right: 1px solid rgba(255, 255, 255, 0.06);
-  min-width: 0;
-}
-.screen-col:last-child { border-right: 0; }
-.screen-col .s-label {
-  font-weight: 600; font-size: clamp(11px, 2.1vw, 18px);
-  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.screen-col .s-action {
-  color: rgba(255, 255, 255, 0.5); font-size: clamp(9px, 1.4vw, 12px); text-align: center;
-  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.screen-col .s-meter {
-  width: 28%; flex: 1; margin: 8% 0; border-radius: 4px;
-  background: rgba(255, 255, 255, 0.07); position: relative; overflow: hidden;
-}
-.screen-col .s-meter::after {
-  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: var(--level, 50%);
-  background: var(--col, var(--accent)); opacity: 0.85;
-}
-.screen-col.unmapped .s-label { color: rgba(255, 255, 255, 0.35); }
-.screen-col.unmapped .s-meter::after { opacity: 0.2; }
-
 .controls-row { display: contents; }
 
 .channels {
@@ -311,7 +279,7 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 .mapping-list .m-detail .set { color: var(--text); }
 .mapping-list .m-trigger { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; margin-right: 6px; }
 
-.footnote { margin: 12px 0 0; font-size: 12px; color: var(--muted); }
+.footnote { margin: 12px 0 0; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 
 /* ---------- buttons ---------- */
 
@@ -379,12 +347,96 @@ dialog form { display: flex; flex-direction: column; max-height: calc(100vh - 66
 
 .field-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; }
 
-.not-wired {
-  font-size: 12px; color: var(--muted);
-  border-left: 2px solid var(--accent); padding-left: 8px;
-}
-
 #json-output {
   margin: 0; padding: 12px; border-radius: 8px; background: var(--bg);
   font: 12px/1.5 var(--mono); white-space: pre-wrap; word-break: break-word;
 }
+
+/* ---------- connected UI (daemon API) ---------- */
+
+.save-area { display: flex; align-items: center; gap: 8px; }
+.status { margin-left: auto; }
+.status.preview .dot { background: #7aa7ff; }
+.dirty-note { color: var(--accent); font-size: 13px; }
+
+.offline {
+  margin: 16px 24px 0; padding: 12px 16px; border-radius: var(--radius);
+  border: 1px solid var(--danger); background: rgba(255, 93, 93, 0.08);
+}
+.offline code { font-family: var(--mono); font-size: 13px; }
+body.offline-mode .layout { opacity: 0.45; pointer-events: none; }
+
+.toolbar {
+  width: 100%; max-width: 820px;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+}
+.tabs { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.tab {
+  border: 1px solid var(--border); background: transparent; color: var(--muted);
+  padding: 5px 12px; border-radius: 7px;
+}
+.tab:hover { background: var(--surface-2); color: var(--text); }
+.tab.active { background: var(--surface-2); color: var(--text); border-color: var(--accent); }
+.tab.global { font-style: italic; }
+.tab.add { padding: 5px 10px; }
+.tab-actions { display: flex; gap: 4px; margin-left: 6px; }
+.ghost.small { padding: 3px 8px; font-size: 12px; }
+
+.layer-switch {
+  display: flex; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 3px;
+}
+.layer { border: 0; background: transparent; padding: 5px 12px; border-radius: 6px; color: var(--muted); }
+.layer.active { background: var(--surface-2); color: var(--text); }
+body.alt-layer .layer.active { background: var(--accent); color: #1a0f00; }
+body.alt-layer .device { outline: 2px dashed rgba(255, 140, 26, 0.45); outline-offset: 6px; border-radius: 22px; }
+
+/* Live screen image from the daemon. */
+.screen img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
+.screen-empty {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  color: rgba(255, 255, 255, 0.35); font-size: 14px;
+}
+
+/* Bindings inherited from All pages: hollow dot. */
+.hw.mapped.inherited::after { background: var(--device-body); border-color: var(--accent); }
+
+/* "ALT" tag on the button bound to Alternate (hold). */
+.hw .tag:empty { display: none; }
+.hw .tag {
+  position: absolute; bottom: -18px; left: 50%; transform: translateX(-50%);
+  font-size: 9px; font-weight: 700; letter-spacing: 0.08em; color: var(--accent);
+}
+.hw.mute { position: relative; }
+
+.mapping-list .m-label { color: var(--text); font-style: italic; }
+.mapping-list .m-inherited { font-size: 11px; color: var(--accent); }
+
+.problems {
+  margin-top: 12px; padding: 10px 12px; border-radius: 8px;
+  border: 1px solid rgba(255, 93, 93, 0.5); background: rgba(255, 93, 93, 0.06);
+}
+.problems h3 { margin: 0 0 6px; font-size: 13px; color: var(--danger); }
+.problems ul { margin: 0; padding-left: 18px; font-size: 12px; color: var(--muted); }
+.problems b { color: var(--text); font-weight: 600; }
+
+/* Editor additions. */
+.inherited {
+  margin: 0; font-size: 13px; color: var(--muted);
+  border-left: 2px solid var(--accent); padding-left: 8px;
+}
+.knob-mode { display: flex; gap: 18px; font-size: 13px; }
+.knob-mode label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.section-note { margin: 0; font-size: 12px; color: var(--muted); }
+.field.check { flex-direction: row; align-items: center; gap: 8px; }
+.field.check input { width: auto; }
+.colour-row { display: flex; align-items: center; gap: 8px; }
+.colour-row input[type="color"] { width: 48px; height: 30px; padding: 2px; }
+
+#toast {
+  position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 20px);
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px;
+  padding: 10px 16px; opacity: 0; pointer-events: none; transition: opacity 150ms, transform 150ms;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+}
+#toast.show { opacity: 1; transform: translate(-50%, 0); }
+#toast.error { border-color: var(--danger); color: var(--danger); }

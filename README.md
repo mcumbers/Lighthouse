@@ -7,7 +7,7 @@ Status: early. The daemon connects to the device, routes knob and button input t
 modules** through a bindings config with pages, and renders their feedback to the screen
 (through a theme) and the button LEDs. Built-in modules: `system` (volume and mute with live
 levels, keystrokes, scrolling, media keys, launching apps; volume is Windows-only so far) and `local`.
-The settings UI connection and plugins are next. See [`docs/BEACN_PROJECT_BRIEF.md`](docs/BEACN_PROJECT_BRIEF.md) for the
+The settings UI is served by the daemon and edits the live config. Plugins are next. See [`docs/BEACN_PROJECT_BRIEF.md`](docs/BEACN_PROJECT_BRIEF.md) for the
 plan and [`docs/actions-design.md`](docs/actions-design.md) for how actions work.
 
 ## Run the daemon
@@ -18,7 +18,15 @@ Close the official BEACN App first (it holds the device exclusively), then:
 cargo run --release -p lighthoused
 ```
 
-- `--config path/to/bindings.json` uses different bindings (default: `config/default.json`).
+and open the settings UI at <http://127.0.0.1:4747/> to map the knobs and buttons.
+
+- Your bindings live in `%APPDATA%\Lighthouse\config.json` (macOS:
+  `~/Library/Application Support/Lighthouse/config.json`). The file is created from
+  `config/default.json` on first run, and the settings UI saves to it.
+- `--config path/to/bindings.json` uses (and saves to) a different file.
+- `--no-device` runs without the Mix Create. The screen is rendered for the settings UI's
+  preview only, which is handy for UI and theme work.
+- `--port N` changes the settings UI port, and `--no-api` turns it off.
 - `--theme path/to/index.html` renders a different theme (default: `themes/default/index.html`).
 - `--quality 1-100` sets the JPEG quality (default 80).
 - `--exit-after SECONDS` shuts down cleanly after a while; useful for testing.
@@ -39,8 +47,9 @@ Windows builds need the MSVC toolchain (Visual Studio Build Tools, C++ workload)
 | `crates/lighthouse-beacn` | Mix Create backend on [beacn-lib](https://github.com/beacn-on-linux/beacn-lib) |
 | `crates/lighthouse-render-blitz` | Renderer using [Blitz](https://github.com/DioxusLabs/blitz) |
 | `crates/lighthoused` | The daemon |
+| `config/examples/` | Example configs, e.g. `alternate.json` for the Alternate (hold) layer |
 | `config/default.json` | Default bindings: a Desk page (real system audio and media keys) and three `local` demo pages |
 | `themes/default` | Default theme. Its header comment documents the state a theme can use |
-| `ui/settings` | Settings UI prototype (not yet connected to the daemon) |
+| `ui/settings` | Settings UI, served by the daemon |
 | `spikes/` | Throwaway experiments that answered the early questions |
 | `docs/` | Brief and findings: [device](docs/spike-findings.md), [renderer](docs/renderer-findings.md), [core loop](docs/core-findings.md) |

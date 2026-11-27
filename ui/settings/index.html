@@ -19,21 +19,40 @@
               title="Mackie Control mode is not built yet">Mackie Control <span class="soon">soon</span></button>
     </div>
 
-    <div class="status" id="device-status">
+    <div class="status" id="device-status" role="status">
       <span class="dot" aria-hidden="true"></span>
-      <span>Device: not connected (preview only)</span>
+      <span id="device-status-text">Connecting to Lighthouse…</span>
+    </div>
+
+    <div class="save-area">
+      <span class="dirty-note" id="dirty-note" hidden>Unsaved changes</span>
+      <button type="button" class="ghost" id="revert" disabled>Revert</button>
+      <button type="button" class="primary" id="save" disabled>Save</button>
     </div>
   </header>
 
+  <div class="offline" id="offline" hidden>
+    <strong>Lighthouse isn't running.</strong>
+    Start it with <code>cargo run --release -p lighthoused</code>, then this page reconnects by itself.
+  </div>
+
   <main class="layout">
     <section class="device-area" aria-label="Device preview">
-      <p class="hint">Click a knob or button to choose what it does. The screen is a layout mock; the live device feed comes later.</p>
+      <div class="toolbar">
+        <div class="tabs" id="page-tabs" role="tablist" aria-label="Pages"><!-- filled by app.js --></div>
+        <div class="layer-switch" role="radiogroup" aria-label="Layer">
+          <button type="button" role="radio" class="layer active" data-layer="normal" aria-checked="true">Normal</button>
+          <button type="button" role="radio" class="layer" data-layer="alt" aria-checked="false">Alternate</button>
+        </div>
+      </div>
+      <p class="hint" id="hint">Click a knob or button to choose what it does.</p>
 
-      <!-- Physical layout of the Mix Create. Positions are approximate. -->
+      <!-- Physical layout of the Mix Create. -->
       <div class="device" id="device">
         <div class="screen-row">
-          <div class="screen" id="screen" aria-label="Device screen preview">
-            <div class="screen-inner" id="screen-inner"></div>
+          <div class="screen" id="screen" aria-label="Device screen">
+            <img id="live" alt="Live view of the device screen" hidden>
+            <div class="screen-empty" id="screen-empty">No screen image yet</div>
           </div>
         </div>
 
@@ -51,7 +70,7 @@
                 <span aria-hidden="true">&#9654;</span>
               </button>
             </div>
-            <button type="button" class="hw hw-button mix" data-control="mix" aria-label="Audience mix switch">
+            <button type="button" class="hw hw-button mix" data-control="mix" aria-label="Mix button">
               <span>MIX</span>
             </button>
           </div>
@@ -61,14 +80,15 @@
 
     <aside class="panel" aria-label="Mapping overview">
       <div class="panel-head">
-        <h2>Mappings</h2>
-        <div class="panel-actions">
-          <button type="button" class="ghost" id="view-json">View config</button>
-          <button type="button" class="ghost danger" id="reset-all">Reset all</button>
-        </div>
+        <h2 id="panel-title">Mappings</h2>
+        <button type="button" class="ghost" id="view-json">View config</button>
       </div>
       <ul class="mapping-list" id="mapping-list"><!-- filled by app.js --></ul>
-      <p class="footnote">Saved in this browser for now. The daemon's config API will replace this.</p>
+      <div class="problems" id="problems" hidden>
+        <h3>Skipped bindings</h3>
+        <ul id="problem-list"></ul>
+      </div>
+      <p class="footnote" id="config-path"></p>
     </aside>
   </main>
 
@@ -84,19 +104,25 @@
       </header>
 
       <div class="dialog-body">
+        <p class="inherited" id="editor-inherited" hidden></p>
         <label class="field">
-          <span>Label <small>(shown on the device screen)</small></span>
-          <input type="text" name="label" id="editor-label" maxlength="16" placeholder="e.g. Music">
+          <span>Label <small>(shown on the device screen; leave empty to use the action's own)</small></span>
+          <input type="text" id="editor-label" maxlength="20" placeholder="e.g. Music">
         </label>
 
-        <div id="editor-sections"><!-- one section per trigger (turn / press) --></div>
+        <div class="knob-mode" id="knob-mode" role="radiogroup" aria-label="How this knob is bound">
+          <label><input type="radio" name="knob-mode" value="separate" checked> Turn and press separately</label>
+          <label><input type="radio" name="knob-mode" value="knob"> Whole knob (one action)</label>
+        </div>
+
+        <div id="editor-sections"><!-- one section per slot --></div>
       </div>
 
       <footer class="dialog-foot">
-        <button type="button" class="ghost danger" id="editor-clear">Clear mapping</button>
+        <button type="button" class="ghost danger" id="editor-clear">Clear</button>
         <span class="spacer"></span>
         <button type="button" class="ghost" id="editor-cancel">Cancel</button>
-        <button type="submit" class="primary" value="save">Save</button>
+        <button type="submit" class="primary" value="save">Done</button>
       </footer>
     </form>
   </dialog>
@@ -106,8 +132,8 @@
     <form method="dialog">
       <header class="dialog-head">
         <div>
-          <p class="eyebrow">Config preview</p>
-          <h2 id="json-title">mappings.json</h2>
+          <p class="eyebrow" id="json-path">Config</p>
+          <h2 id="json-title">config.json</h2>
         </div>
         <button type="submit" class="icon-btn" aria-label="Close">&times;</button>
       </header>
@@ -117,7 +143,6 @@
     </form>
   </dialog>
 
-  <script src="actions.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

@@ -20,6 +20,8 @@ use tracing::{debug, error, info, warn};
 pub struct Settings {
     pub quality: u8,
     pub diff: DiffSettings,
+    /// Receives every rendered frame, for the settings UI's live preview.
+    pub shared: Arc<crate::app::Shared>,
 }
 
 /// Runs until the state sender is dropped, finishing any in-flight send first.
@@ -57,6 +59,7 @@ pub fn spawn<C: Controller>(
                     }
                 };
                 let t1 = Instant::now();
+                *settings.shared.frame.lock().unwrap() = Some(Arc::new(frame.clone()));
 
                 let update = plan_update(shown.as_ref(), &frame, settings.diff);
                 let areas = match &update {

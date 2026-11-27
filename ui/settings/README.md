@@ -1,70 +1,64 @@
-# Settings UI (prototype)
+# Settings UI
 
-A clickable preview of the Mix Create. Click any knob or button to open an editor and choose
-what it should do. This is a layout sketch: **nothing is executed yet**. Mappings are saved
-in the browser's `localStorage` until the daemon has a config API.
+The front end of the Lighthouse daemon. It shows a clickable Mix Create and the device's live
+screen, and edits the daemon's real bindings config using the actions the daemon actually
+has. It's plain HTML, CSS and JS, with no build step and no dependencies.
 
-Plain HTML, CSS and JS, with no build step and no dependencies.
+## Open it
 
-## Run
-
-Serve the folder; opening it via `file://` doesn't reliably load the scripts:
+The daemon serves this folder, so start it and open the address it prints:
 
 ```
-python -m http.server 5173 --bind 127.0.0.1 --directory ui/settings
+cargo run --release -p lighthoused                # with the Mix Create
+cargo run --release -p lighthoused -- --no-device # without it: preview only
 ```
 
-Then open <http://localhost:5173>. In Claude Code the same server is defined in
-`.claude/launch.json` as `settings-ui`.
+Then go to <http://127.0.0.1:4747/> (change the port with `--port`). Opening `index.html`
+straight from disk doesn't work, because the page needs the daemon's API.
+
+## What it does
+
+- **Pages.** There's a tab per page, plus **All pages** for bindings that apply everywhere
+  unless a page sets its own. Bindings inherited from All pages show a hollow dot and a
+  "From All pages" note. You can add, rename (double-click), reorder and delete pages.
+- **Normal / Alternate.** The Alternate layer edits each control's `alt` bindings, which are
+  used while a button bound to **Alternate (hold)** is held. That button is tagged **ALT**.
+- **Editor.** Click a control to choose its action:
+  - Knobs can be bound as a **whole knob** (one action for turn, press and display) or as
+    separate **Turn** and **Press** actions.
+  - Action lists are grouped by module and only show actions that fit that control.
+  - Each action's settings form comes from its manifest. Field types are text, number,
+    select, checkbox, colour and secret, and a field's `when` shows it only for matching
+    values of another field.
+- **Live screen.** The device's screen updates about three times a second (`/api/frame.jpg`).
+- **Save.** Saving sends the config to the daemon, which writes it to the config file and
+  applies it immediately. Bindings it had to skip are listed in the side panel. **Revert**
+  discards unsaved edits, and the page warns before you leave with unsaved changes.
+- **Offline.** If the daemon stops, a banner says so and editing pauses. The page reconnects
+  by itself.
+
+## API
+
+| Route | |
+|---|---|
+| `GET /api/status` | device, current page, alt state, skipped bindings, config file path |
+| `GET /api/actions` | every module's manifest |
+| `GET /api/config` / `PUT /api/config` | read, or save and apply, the bindings config |
+| `GET /api/frame.jpg` | the latest screen image |
+
+The API only listens on 127.0.0.1 and only accepts this page's own requests. It checks the
+`Host` header, rejects cross-origin changes, and requires JSON for changes, so other
+websites can't rebind your buttons. Details are in `crates/lighthoused/src/api.rs`.
 
 ## Files
 
-| File | What it holds |
+| File | What |
 |---|---|
-| `index.html` | Page shell: top bar, device body, mapping list, editor and JSON dialogs |
-| `actions.js` | **Data only**: the device's controls, their triggers, and every action type with its form fields |
-| `app.js` | Rendering, the editor, and persistence |
-| `styles.css` | Dark theme and device styling |
+| `index.html` | Page shell: top bar, tabs, layer switch, device, mappings panel, dialogs |
+| `app.js` | API calls, rendering, the editor, the live preview |
+| `styles.css` | Dark theme and the device drawing |
 
-## Model
-
-- **Controls** (`CONTROLS`): `dial1-4`, `mute1-4`, `mix`, `page_left`, `page_right`. Each one
-  names the beacn-lib enum it comes from (for example `Buttons::Audience1` is `mute1`).
-- **Triggers** (`TRIGGERS`): knobs have `turn` (continuous) and `press` (momentary). Buttons
-  have `press`.
-- **Actions** (`ACTIONS`): two families. *Momentary*: keystroke, launch program, open URL,
-  OBS, HTTP, MIDI note, script. *Continuous*: volume, left/right keystrokes, OBS volume, MIDI
-  CC, script (which receives `delta`).
-
-To add an action, add an entry to `ACTIONS`. The editor builds its form from the `fields`
-list. A field's `when` entry shows it only when another field has one of the listed values.
-
-The saved shape, which the Rust config should mirror (View config shows it live):
-
-```json
-{
-  "version": 1,
-  "mode": "generic",
-  "controls": {
-    "dial1": {
-      "label": "Music",
-      "turn":  { "type": "volume", "target": "app", "app": "spotify.exe", "step": 2 },
-      "press": { "type": "hotkey", "keys": "MediaPlayPause" }
-    },
-    "mute2": { "press": { "type": "obs", "request": "toggle_stream" } }
-  }
-}
-```
-
-## Placeholders and open questions
-
-- **Device layout** (confirmed by the owner against the hardware): four knobs, each with a
-  mute button under it. A mute button has no legend, only a thin slit the LED shines through.
-  On the right, page left and page right form the two halves of one circle, with Mix beneath
-  them. The screen spans only the four knobs, and that cluster sticks out to the right
-  of it (see the grid areas on `.device`).
-- **Screen.** The screen shows an HTML mock of a generic-mode layout. Later it will show the
-  live JPEG feed from the daemon, per the brief.
-- **Missing features.** Mackie Control mode is shown disabled. Pages (switching mappings
-  with the page buttons), long-press, and per-page layouts aren't modelled yet.
-- **Keystrokes** are free text. A "press to record" capture field would be better.
+The device drawing follows the real hardware:
+- four knobs, each with a mute button under it that has only a thin LED slit;
+- page left and page right forming the two halves of one circle, with Mix beneath them;
+- that cluster sticking out to the right of the screen.

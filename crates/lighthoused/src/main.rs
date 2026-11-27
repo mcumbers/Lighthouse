@@ -1,24 +1,32 @@
 //! Lighthouse daemon.
 //!
-//! Loads the bindings config and starts the action modules, then connects to a BEACN Mix
-//! Create (waiting if it's absent or the BEACN App holds it). Device input goes to the bound
-//! actions; their feedback drives the screen (through the theme) and the button LEDs.
-//! Modules keep running across device reconnects. Ctrl+C shuts down cleanly: the in-flight
-//! image finishes, then the device is blanked and released, then modules stop.
+//! Loads the bindings config and starts the action modules, serves the settings UI and its
+//! API on 127.0.0.1, then connects to a BEACN Mix Create (waiting if it's absent or the BEACN
+//! App holds it). Device input goes to the bound actions; their feedback drives the screen
+//! (through the theme) and the button LEDs. Configs saved from the settings UI apply
+//! immediately. Modules keep running across device reconnects. Ctrl+C shuts down cleanly: the
+//! in-flight image finishes, then the device is blanked and released, then modules stop.
 //!
-//! Usage: lighthoused [--config bindings.json] [--theme index.html] [--quality 1-100] [--exit-after SECONDS]
+//! Usage: lighthoused [--config bindings.json] [--theme index.html] [--quality 1-100]
+//!                    [--port 4747] [--no-api] [--no-device] [--exit-after SECONDS]
+//!
+//! - Without `--config`, the config lives in the user's config directory and is created from
+//!   `config/default.json` on first run.
+//! - `--no-device` runs everything except the device: frames are rendered for the settings
+//!   UI's preview and sent nowhere. For UI work without hardware.
+//!
 //! Logging: RUST_LOG=lighthoused=debug for per-frame details.
 
+mod api;
+mod app;
 mod display;
 
 use anyhow::Context;
+use app::{App, Command, DeviceInfo, Shared};
 use lighthouse_actions::config::Config;
-use lighthouse_actions::local::LocalModule;
-use lighthouse_system::SystemModule;
-use lighthouse_actions::{ActionModule, Host, ModuleEvent};
 use lighthouse_beacn::{MixCreate, OpenError};
 use lighthouse_core::device::{Controller, DeviceEvent};
-use lighthouse_core::frame::DiffSettings;
+use lighthouse_core::frame::{DiffSettings, Rect};
 use lighthouse_core::input::{Light, Rgb};
 use lighthouse_core::theme::Theme;
 use std::collections::HashMap;
@@ -31,31 +39,38 @@ use tokio::sync::{mpsc, watch};
 use tracing::{error, info, warn};
 
 struct Args {
-    config: PathBuf,
+    config: Option<PathBuf>,
     theme: PathBuf,
     quality: u8,
+    port: Option<u16>,
+    no_device: bool,
     /// Shut down cleanly after this long (for testing without killing the process).
     exit_after: Option<Duration>,
 }
 
 fn parse_args() -> Args {
-    let mut config = None;
-    let mut theme = None;
-    let mut quality = 80;
-    let mut exit_after = None;
+    let mut a = Args {
+        config: None,
+        theme: repo_file("themes/default/index.html"),
+        quality: 80,
+        port: Some(4747),
+        no_device: false,
+        exit_after: None,
+    };
     let mut it = std::env::args().skip(1);
-    while let Some(a) = it.next() {
-        match a.as_str() {
-            "--config" => config = it.next().map(PathBuf::from),
-            "--theme" => theme = it.next().map(PathBuf::from),
-            "--quality" => quality = it.next().and_then(|v| v.parse().ok()).unwrap_or(80),
-            "--exit-after" => exit_after = it.next().and_then(|v| v.parse().ok()).map(Duration::from_secs_f64),
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--config" => a.config = it.next().map(PathBuf::from),
+            "--theme" => a.theme = it.next().map(PathBuf::from).unwrap_or(a.theme),
+            "--quality" => a.quality = it.next().and_then(|v| v.parse().ok()).unwrap_or(80).clamp(1, 100),
+            "--port" => a.port = it.next().and_then(|v| v.parse().ok()),
+            "--no-api" => a.port = None,
+            "--no-device" => a.no_device = true,
+            "--exit-after" => a.exit_after = it.next().and_then(|v| v.parse().ok()).map(Duration::from_secs_f64),
             other => warn!("ignoring unknown argument {other}"),
         }
     }
-    let config = config.unwrap_or_else(|| repo_file("config/default.json"));
-    let theme = theme.unwrap_or_else(|| repo_file("themes/default/index.html"));
-    Args { config, theme, quality: quality.clamp(1, 100), exit_after }
+    a
 }
 
 /// A path relative to the working directory, or to the repo when run via cargo.
@@ -65,11 +80,6 @@ fn repo_file(rel: &str) -> PathBuf {
         return rel;
     }
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").join(rel)
-}
-
-/// The modules this build ships with.
-fn builtin_modules() -> Vec<Box<dyn ActionModule>> {
-    vec![Box::new(LocalModule::new()), Box::new(SystemModule::new())]
 }
 
 type Shutdown = Pin<Box<dyn Future<Output = ()> + Send>>;
@@ -84,20 +94,34 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let args = parse_args();
-    let theme = Theme::load(&args.theme)
-        .with_context(|| format!("loading theme {}", args.theme.display()))?;
+    let theme = Theme::load(&args.theme).with_context(|| format!("loading theme {}", args.theme.display()))?;
     info!("theme: {}", args.theme.display());
-    let config = Config::load(&args.config)
-        .with_context(|| format!("loading config {}", args.config.display()))?;
-    let (mut host, mut module_events) = Host::start(&config, builtin_modules())?;
+
+    let config_path = match &args.config {
+        Some(p) => p.clone(),
+        None => app::user_config_path(&repo_file("config/default.json"))?,
+    };
+    let config = Config::load(&config_path).with_context(|| format!("loading config {}", config_path.display()))?;
+    let shared = Arc::new(Shared::default());
+    let mut app = App::start(config, config_path.clone(), shared.clone())?;
     info!(
-        "config: {} ({} pages, modules: {})",
-        args.config.display(),
-        config.pages.len(),
-        host.manifests().iter().map(|m| m.id.as_str()).collect::<Vec<_>>().join(", ")
+        "config: {} ({} modules: {})",
+        config_path.display(),
+        app.host.manifests().len(),
+        app.host.manifests().iter().map(|m| m.id.as_str()).collect::<Vec<_>>().join(", ")
     );
-    if !host.problems().is_empty() {
-        warn!("{} binding(s) skipped; see the warnings above", host.problems().len());
+    if !app.host.problems().is_empty() {
+        warn!("{} binding(s) skipped; see the warnings above", app.host.problems().len());
+    }
+
+    let (cmd_tx, mut commands) = mpsc::channel::<Command>(8);
+    if let Some(port) = args.port {
+        let (ui, shared) = (repo_file("ui/settings"), shared.clone());
+        tokio::spawn(async move {
+            if let Err(e) = api::serve(port, ui, shared, cmd_tx).await {
+                error!("settings API stopped: {e:#}");
+            }
+        });
     }
 
     let exit_after = args.exit_after;
@@ -115,20 +139,39 @@ async fn main() -> anyhow::Result<()> {
         }
     });
 
-    loop {
-        let Some((dev, events)) = connect(&mut shutdown).await else {
-            info!("stopped before a device connected");
-            break;
-        };
-        info!("connected: Mix Create serial {} firmware {}", dev.serial(), dev.firmware());
-
-        let session = Session { theme: theme.clone(), quality: args.quality };
-        match run(dev, events, &mut host, &mut module_events, session, &mut shutdown).await {
-            Ended::Shutdown => break,
-            Ended::DeviceLost => warn!("device disconnected; waiting for it to come back"),
+    let session = || Session { theme: theme.clone(), quality: args.quality };
+    if args.no_device {
+        info!("--no-device: rendering for the preview only");
+        let (dev, events) = NullDevice::new();
+        app.set_device(Some(DeviceInfo {
+            name: "Preview only".into(),
+            serial: String::new(),
+            firmware: String::new(),
+            preview_only: true,
+        }));
+        run(dev, events, &mut app, &mut commands, session(), &mut shutdown).await;
+    } else {
+        loop {
+            let Some((dev, events)) = connect(&mut shutdown, &mut app, &mut commands).await else {
+                info!("stopped before a device connected");
+                break;
+            };
+            info!("connected: Mix Create serial {} firmware {}", dev.serial(), dev.firmware());
+            app.set_device(Some(DeviceInfo {
+                name: "BEACN Mix Create".into(),
+                serial: dev.serial().into(),
+                firmware: dev.firmware().into(),
+                preview_only: false,
+            }));
+            let ended = run(dev, events, &mut app, &mut commands, session(), &mut shutdown).await;
+            app.set_device(None);
+            match ended {
+                Ended::Shutdown => break,
+                Ended::DeviceLost => warn!("device disconnected; waiting for it to come back"),
+            }
         }
     }
-    host.shutdown().await;
+    app.host.shutdown().await;
     info!("shut down cleanly");
     Ok(())
 }
@@ -144,8 +187,13 @@ async fn console_closed() {
     std::future::pending::<()>().await
 }
 
-/// Try to open the device until it works or we're told to stop.
-async fn connect(shutdown: &mut Shutdown) -> Option<(MixCreate, mpsc::UnboundedReceiver<DeviceEvent>)> {
+/// Try to open the device until it works or we're told to stop. Config changes from the
+/// settings UI are applied meanwhile.
+async fn connect(
+    shutdown: &mut Shutdown,
+    app: &mut App,
+    commands: &mut mpsc::Receiver<Command>,
+) -> Option<(MixCreate, mpsc::UnboundedReceiver<DeviceEvent>)> {
     let mut last_reason: Option<String> = None;
     loop {
         match MixCreate::open().await {
@@ -161,10 +209,50 @@ async fn connect(shutdown: &mut Shutdown) -> Option<(MixCreate, mpsc::UnboundedR
                 }
             }
         }
-        tokio::select! {
-            _ = tokio::time::sleep(Duration::from_secs(2)) => {}
-            _ = &mut *shutdown => return None,
+        let retry = tokio::time::sleep(Duration::from_secs(2));
+        tokio::pin!(retry);
+        loop {
+            tokio::select! {
+                _ = &mut retry => break,
+                _ = &mut *shutdown => return None,
+                Some(cmd) = commands.recv() => app.handle(cmd).await,
+                // Keep module events flowing so their state is current when a device arrives.
+                Some(ev) = app.events.recv() => { app.host.apply(ev); }
+            }
         }
+    }
+}
+
+/// Stands in for the device with `--no-device`: accepts everything, shows nothing.
+struct NullDevice {
+    _events: mpsc::UnboundedSender<DeviceEvent>,
+}
+
+impl NullDevice {
+    fn new() -> (Self, mpsc::UnboundedReceiver<DeviceEvent>) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        (NullDevice { _events: tx }, rx)
+    }
+}
+
+impl Controller for NullDevice {
+    fn display_size(&self) -> (u32, u32) {
+        (800, 480)
+    }
+    async fn draw_jpeg(&self, _: Rect, _: Vec<u8>) -> anyhow::Result<()> {
+        Ok(())
+    }
+    async fn set_light(&self, _: Light, _: Rgb) -> anyhow::Result<()> {
+        Ok(())
+    }
+    async fn set_brightness(&self, _: u8) -> anyhow::Result<()> {
+        Ok(())
+    }
+    async fn keep_alive(&self) -> anyhow::Result<()> {
+        Ok(())
+    }
+    async fn shutdown(self) -> anyhow::Result<()> {
+        Ok(())
     }
 }
 
@@ -178,55 +266,55 @@ struct Session {
     quality: u8,
 }
 
-async fn run(
-    dev: MixCreate,
+async fn run<C: Controller>(
+    dev: C,
     mut events: mpsc::UnboundedReceiver<DeviceEvent>,
-    host: &mut Host,
-    module_events: &mut mpsc::UnboundedReceiver<ModuleEvent>,
+    app: &mut App,
+    commands: &mut mpsc::Receiver<Command>,
     session: Session,
     shutdown: &mut Shutdown,
 ) -> Ended {
     let dev = Arc::new(dev);
     // Catch up on feedback that arrived while no device was connected.
-    while let Ok(ev) = module_events.try_recv() {
-        host.apply(ev);
+    while let Ok(ev) = app.events.try_recv() {
+        app.host.apply(ev);
     }
-    let (state_tx, state_rx) = watch::channel(host.theme_state());
+    let (state_tx, state_rx) = watch::channel(app.host.theme_state());
     let display = display::spawn(
         dev.clone(),
         session.theme,
         state_rx,
         tokio::runtime::Handle::current(),
-        display::Settings { quality: session.quality, diff: DiffSettings::default() },
+        display::Settings { quality: session.quality, diff: DiffSettings::default(), shared: app.shared.clone() },
     );
 
     let mut lights: HashMap<Light, Rgb> = HashMap::new();
-    sync_lights(&*dev, host, &mut lights).await;
+    sync_lights(&*dev, app, &mut lights).await;
 
     let mut keepalive = tokio::time::interval(Duration::from_secs(1));
     let ended = loop {
-        tokio::select! {
+        let changed = tokio::select! {
             _ = &mut *shutdown => break Ended::Shutdown,
             ev = events.recv() => match ev {
-                Some(DeviceEvent::Input(input)) => {
-                    if host.input(input) {
-                        publish(&state_tx, host);
-                        sync_lights(&*dev, host, &mut lights).await;
-                    }
-                }
+                Some(DeviceEvent::Input(input)) => app.host.input(input),
                 Some(DeviceEvent::Disconnected) | None => break Ended::DeviceLost,
             },
-            Some(ev) = module_events.recv() => {
-                if host.apply(ev) {
-                    publish(&state_tx, host);
-                    sync_lights(&*dev, host, &mut lights).await;
-                }
-            },
+            Some(ev) = app.events.recv() => app.host.apply(ev),
+            Some(cmd) = commands.recv() => {
+                app.handle(cmd).await;
+                true
+            }
             _ = keepalive.tick() => {
                 if let Err(e) = dev.keep_alive().await {
                     warn!("keep-alive failed: {e:#}");
                 }
+                false
             }
+        };
+        if changed {
+            publish(&state_tx, app);
+            sync_lights(&*dev, app, &mut lights).await;
+            app.sync_status();
         }
     };
 
@@ -250,8 +338,8 @@ async fn run(
 
 /// Hand the display loop new state only if it differs. A module confirming the value the
 /// host already showed optimistically would otherwise cost a render that changes nothing.
-fn publish(tx: &watch::Sender<lighthouse_core::theme::State>, host: &Host) {
-    let next = host.theme_state();
+fn publish(tx: &watch::Sender<lighthouse_core::theme::State>, app: &App) {
+    let next = app.host.theme_state();
     tx.send_if_modified(|current| {
         if *current == next {
             return false;
@@ -262,8 +350,8 @@ fn publish(tx: &watch::Sender<lighthouse_core::theme::State>, host: &Host) {
 }
 
 /// Send only LEDs whose colour changed.
-async fn sync_lights(dev: &impl Controller, host: &Host, current: &mut HashMap<Light, Rgb>) {
-    for (light, colour) in host.lights() {
+async fn sync_lights(dev: &impl Controller, app: &App, current: &mut HashMap<Light, Rgb>) {
+    for (light, colour) in app.host.lights() {
         if current.get(&light) == Some(&colour) {
             continue;
         }
@@ -279,6 +367,7 @@ async fn sync_lights(dev: &impl Controller, host: &Host, current: &mut HashMap<L
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lighthouse_actions::Host;
     use lighthouse_core::input::{Button, InputEvent};
 
     /// The shipped config binds cleanly to the built-in modules, and the default theme uses
@@ -286,7 +375,7 @@ mod tests {
     #[tokio::test]
     async fn default_config_and_theme_fit_together() {
         let config = Config::load(&repo_file("config/default.json")).unwrap();
-        let (mut host, mut rx) = Host::start(&config, builtin_modules()).unwrap();
+        let (mut host, mut rx) = Host::start(&config, app::builtin_modules()).unwrap();
         assert!(host.problems().is_empty(), "{:?}", host.problems());
         while let Ok(Some(ev)) = tokio::time::timeout(Duration::from_millis(50), rx.recv()).await {
             host.apply(ev);
@@ -298,5 +387,13 @@ mod tests {
             host.input(InputEvent::ButtonDown(Button::PageRight));
         }
         host.shutdown().await;
+    }
+
+    #[test]
+    fn example_configs_are_valid() {
+        for entry in std::fs::read_dir(repo_file("config/examples")).unwrap() {
+            let path = entry.unwrap().path();
+            Config::load(&path).unwrap_or_else(|e| panic!("{}: {e:#}", path.display()));
+        }
     }
 }
