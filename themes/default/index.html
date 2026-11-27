@@ -14,6 +14,10 @@
     dialN.value                      number 0-100 (the knob's turn or whole-knob action)
     dialN.pressed                    bool, while the knob is held down
     module.<id>.connected            bool, per module that reports status
+    alt.held                         bool, while a lighthouse.alt button is held
+    <control>.alt.label, .alt.bound  what the control does in the alternate layer
+    dialN.alt.press                  a knob's separate alternate press action, if any
+    <control>.is_alt                 bool, this control is the Alternate (hold) button
   Unbound knobs get the label "Knob N". Every number and bool is also a CSS custom property:
   dial1.value -> var(--dial1-value).
 
@@ -24,6 +28,7 @@
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { width: 800px; height: 480px; overflow: hidden; background: #0b0a12; }
   body {
+    position: relative;
     font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
     color: #eceaf5;
     display: flex; flex-direction: column;
@@ -42,6 +47,7 @@
     padding: 4px 10px; border-radius: 6px; background: #2a2340; color: #b9b2d6;
   }
   .mix[data-on="true"] { background: #ff8c1a; color: #1a0f00; }
+  .mix[data-alt-button="true"] { display: none; }
 
   .cols {
     flex: 1;
@@ -87,36 +93,77 @@
     font-size: 30px; font-weight: 700; font-variant-numeric: tabular-nums;
   }
 
+  .status { font-size: 13px; color: #8f88aa; height: 16px; }
   .bar { width: 80%; height: 8px; border-radius: 4px; background: #2a2638; overflow: hidden; }
   .bar > div { height: 100%; width: calc(var(--v) * 1%); background: var(--c); border-radius: 4px; }
   .col[data-muted="true"] .bar > div { background: #6b5a66; }
+
+  /* Alternate actions: a panel over the bottom of the screen while Alt is held, laid out in
+     the same four columns as the knobs and mute buttons below the screen. */
+  .alt-panel {
+    display: none;
+    position: absolute; left: 0; right: 0; bottom: 0; height: 168px;
+    background: #120e1e;
+    z-index: 10;
+    border-top: 2px solid #ff8c1a;
+    box-shadow: 0 -12px 30px rgba(0, 0, 0, 0.6);
+    padding: 12px 18px;
+    flex-direction: column;
+  }
+  body[data-alt="true"] .alt-panel { display: flex; }
+  .alt-grid { flex: 1; display: grid; grid-template-columns: repeat(4, 1fr); grid-template-rows: 1fr 1fr; gap: 8px 14px; }
+  .alt-item {
+    border-radius: 10px; background: #221c36; padding: 6px 10px;
+    display: flex; flex-direction: column; justify-content: center; gap: 2px;
+  }
+  .alt-item small { color: #8f88aa; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; }
+  .alt-item span { font-size: 16px; font-weight: 600; }
+  .alt-item em { font-style: normal; font-size: 12px; color: #b9b2d6; }
+  .alt-item[data-bound="false"] { background: #120e1e; border: 1px dashed #2f2944; }
+  .alt-item[data-bound="false"] span { color: #4a4362; }
 </style>
 </head>
-<body>
+<body data-alt="{{alt.held}}">
   <div class="top">
     <div class="page">{{page.name}} <small>{{page}} of {{page.count}}</small></div>
-    <div class="mix" data-on="{{mix.active}}">{{mix.text}}</div>
+    <div class="mix" data-on="{{mix.active}}" data-alt-button="{{mix.is_alt}}">{{mix.text}}</div>
   </div>
   <div class="cols">
     <div class="col" data-muted="{{mute1.active}}" data-pressed="{{dial1.pressed}}" data-bound="{{dial1.bound}}">
       <div class="label">{{dial1.label}}<span class="badge">MUTED</span></div>
       <div class="ring"><div class="ring-inner">{{dial1.value}}</div></div>
       <div class="bar"><div></div></div>
+      <div class="status">{{dial1.text}}</div>
     </div>
     <div class="col" data-muted="{{mute2.active}}" data-pressed="{{dial2.pressed}}" data-bound="{{dial2.bound}}">
       <div class="label">{{dial2.label}}<span class="badge">MUTED</span></div>
       <div class="ring"><div class="ring-inner">{{dial2.value}}</div></div>
       <div class="bar"><div></div></div>
+      <div class="status">{{dial2.text}}</div>
     </div>
     <div class="col" data-muted="{{mute3.active}}" data-pressed="{{dial3.pressed}}" data-bound="{{dial3.bound}}">
       <div class="label">{{dial3.label}}<span class="badge">MUTED</span></div>
       <div class="ring"><div class="ring-inner">{{dial3.value}}</div></div>
       <div class="bar"><div></div></div>
+      <div class="status">{{dial3.text}}</div>
     </div>
     <div class="col" data-muted="{{mute4.active}}" data-pressed="{{dial4.pressed}}" data-bound="{{dial4.bound}}">
       <div class="label">{{dial4.label}}<span class="badge">MUTED</span></div>
       <div class="ring"><div class="ring-inner">{{dial4.value}}</div></div>
       <div class="bar"><div></div></div>
+      <div class="status">{{dial4.text}}</div>
+    </div>
+  </div>
+  <div class="alt-panel">
+    <div class="alt-grid">
+      <div class="alt-item" data-bound="{{dial1.alt.bound}}"><small>Knob 1</small><span>{{dial1.alt.label}}</span><em>{{dial1.alt.press}}</em></div>
+      <div class="alt-item" data-bound="{{dial2.alt.bound}}"><small>Knob 2</small><span>{{dial2.alt.label}}</span><em>{{dial2.alt.press}}</em></div>
+      <div class="alt-item" data-bound="{{dial3.alt.bound}}"><small>Knob 3</small><span>{{dial3.alt.label}}</span><em>{{dial3.alt.press}}</em></div>
+      <div class="alt-item" data-bound="{{dial4.alt.bound}}"><small>Knob 4</small><span>{{dial4.alt.label}}</span><em>{{dial4.alt.press}}</em></div>
+      <div class="alt-item" data-bound="{{mute1.alt.bound}}"><small>Button 1</small><span>{{mute1.alt.label}}</span></div>
+      <div class="alt-item" data-bound="{{mute2.alt.bound}}"><small>Button 2</small><span>{{mute2.alt.label}}</span></div>
+      <div class="alt-item" data-bound="{{mute3.alt.bound}}"><small>Button 3</small><span>{{mute3.alt.label}}</span></div>
+      <div class="alt-item" data-bound="{{mute4.alt.bound}}"><small>Button 4</small><span>{{mute4.alt.label}}</span></div>
     </div>
   </div>
 </body>

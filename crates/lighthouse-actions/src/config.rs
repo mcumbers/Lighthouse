@@ -16,6 +16,15 @@
 //! ```
 //!
 //! `global` controls apply on every page unless that page binds the same control.
+//!
+//! Any control can also have an `alt` section with the same shape (minus a nested `alt`):
+//! those bindings replace the normal ones while a button bound to `lighthouse.alt` is held.
+//!
+//! ```json
+//! "mix":   { "press": { "action": "lighthouse.alt" } },
+//! "dial1": { "turn": { "action": "system.volume" },
+//!            "alt":  { "label": "Spotify", "turn": { "action": "system.volume", "settings": { "target": "app", "app": "spotify.exe" } } } }
+//! ```
 
 use crate::manifest::Slot;
 use serde::{Deserialize, Serialize};
@@ -52,6 +61,9 @@ pub struct ControlConfig {
     pub turn: Option<BindingConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub press: Option<BindingConfig>,
+    /// Alternate bindings, active while a `lighthouse.alt` button is held.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alt: Option<Box<ControlConfig>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -120,24 +132,30 @@ impl Config {
         for (where_, controls) in sections {
             for (id, c) in controls {
                 anyhow::ensure!(CONTROL_IDS.contains(&id.as_str()), "{where_}: unknown control {id:?}");
-                if is_knob(id) {
-                    anyhow::ensure!(
-                        c.knob.is_none() || (c.turn.is_none() && c.press.is_none()),
-                        "{where_}: {id} binds a whole-knob action and also turn/press"
-                    );
-                } else {
-                    anyhow::ensure!(
-                        c.knob.is_none() && c.turn.is_none(),
-                        "{where_}: {id} is a button; only \"press\" can be bound"
-                    );
-                }
-                for (_, _, b) in c.slots(id) {
-                    anyhow::ensure!(b.module_and_action().is_some(), "{where_}: {id}: action {:?} should be module.action", b.action);
+                check_control(&where_, id, c)?;
+                if let Some(alt) = &c.alt {
+                    anyhow::ensure!(alt.alt.is_none(), "{where_}: {id}: an alt section can't have its own alt");
+                    check_control(&where_, &format!("{id} (alt)"), alt)?;
                 }
             }
         }
         Ok(())
     }
+}
+
+fn check_control(where_: &str, id: &str, c: &ControlConfig) -> anyhow::Result<()> {
+    if is_knob(id) {
+        anyhow::ensure!(
+            c.knob.is_none() || (c.turn.is_none() && c.press.is_none()),
+            "{where_}: {id} binds a whole-knob action and also turn/press"
+        );
+    } else {
+        anyhow::ensure!(c.knob.is_none() && c.turn.is_none(), "{where_}: {id} is a button; only \"press\" can be bound");
+    }
+    for (_, _, b) in c.slots(id) {
+        anyhow::ensure!(b.module_and_action().is_some(), "{where_}: {id}: action {:?} should be module.action", b.action);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -179,5 +197,9 @@ mod tests {
         assert!(parse(&page(r#"{ "dial1": { "knob": { "action": "a.b" }, "turn": { "action": "a.c" } } }"#)).is_err(), "knob + turn");
         assert!(parse(&page(r#"{ "mute1": { "turn": { "action": "a.b" } } }"#)).is_err(), "turn on a button");
         assert!(parse(&page(r#"{ "mute1": { "press": { "action": "nodot" } } }"#)).is_err(), "action without module");
+        assert!(parse(&page(r#"{ "mute1": { "alt": { "turn": { "action": "a.b" } } } }"#)).is_err(), "turn on a button's alt");
+        assert!(parse(&page(r#"{ "mute1": { "alt": { "alt": {} } } }"#)).is_err(), "nested alt");
+        assert!(parse(&page(r#"{ "dial1": { "alt": { "knob": { "action": "a.b" }, "press": { "action": "a.c" } } } }"#)).is_err(), "alt knob + press");
+        assert!(parse(&page(r#"{ "dial1": { "turn": { "action": "a.b" }, "alt": { "knob": { "action": "a.c" } } } }"#)).is_ok(), "alt can differ in shape");
     }
 }

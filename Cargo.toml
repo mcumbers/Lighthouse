@@ -12,6 +12,7 @@ publish = false
 [workspace.dependencies]
 lighthouse-core = { path = "crates/lighthouse-core" }
 lighthouse-actions = { path = "crates/lighthouse-actions" }
+lighthouse-system = { path = "crates/lighthouse-system" }
 lighthouse-beacn = { path = "crates/lighthouse-beacn" }
 lighthouse-render-blitz = { path = "crates/lighthouse-render-blitz" }
 

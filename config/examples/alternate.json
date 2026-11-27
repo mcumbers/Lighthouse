@@ -1,0 +1,164 @@
+{
+  "version": 2,
+  "global": {
+    "mix": {
+      "label": "Alt",
+      "press": {
+        "action": "lighthouse.alt"
+      }
+    }
+  },
+  "pages": [
+    {
+      "name": "Desk",
+      "controls": {
+        "dial1": {
+          "knob": {
+            "action": "system.volume",
+            "settings": {
+              "target": "output",
+              "step": 2
+            }
+          },
+          "alt": {
+            "label": "Spotify",
+            "turn": {
+              "action": "system.volume",
+              "settings": {
+                "target": "app",
+                "app": "spotify.exe"
+              }
+            },
+            "press": {
+              "action": "system.media",
+              "settings": {
+                "key": "play_pause"
+              }
+            }
+          }
+        },
+        "mute1": {
+          "press": {
+            "action": "system.mute",
+            "settings": {
+              "target": "output",
+              "off_colour": "#00c8ff"
+            }
+          }
+        },
+        "dial2": {
+          "knob": {
+            "action": "system.volume",
+            "settings": {
+              "target": "input",
+              "step": 2
+            }
+          }
+        },
+        "mute2": {
+          "press": {
+            "action": "system.mute",
+            "settings": {
+              "target": "input",
+              "off_colour": "#78ff78"
+            }
+          }
+        },
+        "dial3": {
+          "turn": {
+            "action": "system.volume",
+            "settings": {
+              "target": "app",
+              "app": "spotify.exe",
+              "step": 2
+            }
+          },
+          "alt": {
+            "label": "Zoom",
+            "turn": {
+              "action": "system.keystroke_turn",
+              "settings": {
+                "left": "Ctrl+Minus",
+                "right": "Ctrl+Plus"
+              }
+            }
+          }
+        },
+        "mute3": {
+          "press": {
+            "action": "system.media",
+            "settings": {
+              "key": "play_pause"
+            }
+          },
+          "alt": {
+            "label": "Previous track",
+            "press": {
+              "action": "system.media",
+              "settings": {
+                "key": "previous"
+              }
+            }
+          }
+        },
+        "mute4": {
+          "press": {
+            "action": "system.media",
+            "settings": {
+              "key": "next"
+            }
+          },
+          "alt": {
+            "label": "Test toggle",
+            "press": {
+              "action": "local.toggle",
+              "settings": {
+                "on_colour": "#00ff88",
+                "off_colour": "#204030"
+              }
+            }
+          }
+        },
+        "dial4": {
+          "knob": {
+            "action": "system.scroll",
+            "settings": {
+              "direction": "vertical",
+              "amount": 1
+            }
+          },
+          "alt": {
+            "label": "Scroll sideways",
+            "knob": {
+              "action": "system.scroll",
+              "settings": {
+                "direction": "horizontal",
+                "amount": 2
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "Second page",
+      "controls": {
+        "dial1": {
+          "label": "Value",
+          "turn": {
+            "action": "local.value"
+          },
+          "alt": {
+            "label": "Fine value",
+            "turn": {
+              "action": "local.value",
+              "settings": {
+                "step": 0.5
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

@@ -9,10 +9,17 @@
 //!   otherwise accent when active, dim when bound, off when unbound.
 //! - Unbound page buttons navigate pages, lit when there is a page in that direction.
 //! - A label in the config overrides any label an action reports.
+//!
+//! **Alternate layer.** The host itself provides one action, `lighthouse.alt` ("Alternate
+//! (hold)"), because it changes routing, which modules can't. While any button bound to it is
+//! held, input goes to each control's `alt` bindings instead; controls without one do nothing.
+//! Releases always go to whichever binding received the press, so letting go of Alt first
+//! never leaves a key stuck down. Themes get `alt.held` and `<control>.alt.*` to show what
+//! the alternates are.
 
 use crate::config::{self, Config, ControlConfig};
 use crate::feedback::Feedback;
-use crate::manifest::{ModuleManifest, ValueSpec};
+use crate::manifest::{ActionManifest, FeedbackSpec, ModuleManifest, Slot, ValueSpec};
 use crate::module::{self, ActionModule, BindingId, HostMsg, ModuleEvent, Running};
 use lighthouse_core::input::{Button, Dial, InputEvent, Light, Rgb};
 use lighthouse_core::theme::{State, Value};
@@ -24,12 +31,34 @@ use tracing::warn;
 const ACCENT: Rgb = Rgb(255, 140, 26);
 const DIM: Rgb = Rgb(50, 45, 70);
 const NAV: Rgb = Rgb(180, 170, 220);
+const ALT_AVAILABLE: Rgb = Rgb(120, 110, 160);
+
+/// Id of the actions the host implements itself.
+pub const HOST_MODULE: &str = "lighthouse";
+
+/// The host's own actions, listed alongside module manifests (e.g. for the settings UI).
+pub fn host_manifest() -> ModuleManifest {
+    ModuleManifest {
+        id: HOST_MODULE.into(),
+        name: "Lighthouse".into(),
+        version: env!("CARGO_PKG_VERSION").into(),
+        settings: vec![],
+        actions: vec![ActionManifest {
+            id: "alt".into(),
+            name: "Alternate (hold)".into(),
+            controls: vec![Slot::Button, Slot::KnobPress],
+            settings: vec![],
+            feedback: FeedbackSpec::default(),
+        }],
+    }
+}
 
 #[derive(Debug, Clone)]
-struct Binding {
-    module: String,
-    settings: serde_json::Value,
-    value: Option<ValueSpec>,
+enum Target {
+    /// Handled by a module.
+    Module { module: String, settings: serde_json::Value, value: Option<ValueSpec>, name: String },
+    /// `lighthouse.alt`.
+    Alt,
 }
 
 /// The effective bindings of one control on one page.
@@ -39,6 +68,7 @@ struct ControlLayout {
     knob: Option<BindingId>,
     turn: Option<BindingId>,
     press: Option<BindingId>,
+    alt: Option<Box<ControlLayout>>,
 }
 
 impl ControlLayout {
@@ -50,11 +80,15 @@ impl ControlLayout {
     fn press_target(&self) -> Option<&BindingId> {
         self.knob.as_ref().or(self.press.as_ref())
     }
-    fn all(&self) -> impl Iterator<Item = &BindingId> {
+    fn own(&self) -> impl Iterator<Item = &BindingId> {
         self.knob.iter().chain(self.turn.iter()).chain(self.press.iter())
     }
+    /// This layer's bindings and the alt layer's.
+    fn all(&self) -> impl Iterator<Item = &BindingId> {
+        self.own().chain(self.alt.iter().flat_map(|a| a.own()))
+    }
     fn is_bound(&self) -> bool {
-        self.all().next().is_some()
+        self.own().next().is_some()
     }
 }
 
@@ -69,11 +103,15 @@ pub struct Host {
     page_names: Vec<String>,
     /// Per page: control id -> its effective bindings (page's own, else global).
     layouts: Vec<HashMap<String, ControlLayout>>,
-    bindings: HashMap<BindingId, Binding>,
+    bindings: HashMap<BindingId, Target>,
     feedback: HashMap<BindingId, Feedback>,
     status: BTreeMap<String, Status>,
     page: usize,
     pressed: [bool; 4],
+    /// For each control currently held down, the binding that got the press (if any).
+    held: HashMap<String, Option<BindingId>>,
+    /// How many `lighthouse.alt` buttons are held.
+    alt_held: usize,
     problems: Vec<String>,
 }
 
@@ -90,6 +128,7 @@ impl Host {
         for m in modules {
             let r = module::spawn(m, tx.clone());
             let id = r.manifest.id.clone();
+            anyhow::ensure!(id != HOST_MODULE, "module id {HOST_MODULE:?} is reserved for the host");
             anyhow::ensure!(!running.contains_key(&id), "two modules use the id {id:?}");
             running.insert(id, r);
         }
@@ -103,13 +142,15 @@ impl Host {
             status: BTreeMap::new(),
             page: 0,
             pressed: [false; 4],
+            held: HashMap::new(),
+            alt_held: 0,
             problems: Vec::new(),
         };
 
-        let global = host.register("g", &config.global);
+        let global = host.register_section("g", &config.global);
         for (i, page) in config.pages.iter().enumerate() {
             let mut layout = global.clone();
-            layout.extend(host.register(&i.to_string(), &page.controls));
+            layout.extend(host.register_section(&i.to_string(), &page.controls));
             host.layouts.push(layout);
         }
         for p in &host.problems {
@@ -125,14 +166,43 @@ impl Host {
         Ok((host, rx))
     }
 
-    /// Validate and register one section's bindings, returning their layouts.
-    fn register(&mut self, scope: &str, controls: &BTreeMap<String, ControlConfig>) -> HashMap<String, ControlLayout> {
+    fn register_section(&mut self, scope: &str, controls: &BTreeMap<String, ControlConfig>) -> HashMap<String, ControlLayout> {
         let mut out = HashMap::new();
         for (control, cfg) in controls {
-            let mut layout = ControlLayout { label: cfg.label.clone(), ..Default::default() };
-            for (key, slot, b) in cfg.slots(control) {
-                let id: BindingId = format!("{scope}.{control}.{key}");
-                let Some((module_id, action_id)) = b.module_and_action() else { continue };
+            let mut layout = self.register_layer(scope, control, "", cfg);
+            if let Some(alt) = &cfg.alt {
+                layout.alt = Some(Box::new(self.register_layer(scope, control, "alt.", alt)));
+            }
+            out.insert(control.clone(), layout);
+        }
+        out
+    }
+
+    /// Validate and register one layer (normal or alt) of one control.
+    fn register_layer(&mut self, scope: &str, control: &str, prefix: &str, cfg: &ControlConfig) -> ControlLayout {
+        let mut layout = ControlLayout { label: cfg.label.clone(), ..Default::default() };
+        for (key, slot, b) in cfg.slots(control) {
+            let id: BindingId = format!("{scope}.{control}.{prefix}{key}");
+            let Some((module_id, action_id)) = b.module_and_action() else { continue };
+
+            let target = if module_id == HOST_MODULE {
+                let manifest = host_manifest();
+                match manifest.action(action_id) {
+                    Some(a) if a.controls.contains(&slot) && action_id == "alt" && prefix.is_empty() => Target::Alt,
+                    Some(_) if action_id == "alt" && !prefix.is_empty() => {
+                        self.problems.push(format!("{id}: lighthouse.alt can't be an alternate action itself"));
+                        continue;
+                    }
+                    Some(_) => {
+                        self.problems.push(format!("{id}: {} can't be bound as {slot:?}", b.action));
+                        continue;
+                    }
+                    None => {
+                        self.problems.push(format!("{id}: the host has no action {action_id:?}"));
+                        continue;
+                    }
+                }
+            } else {
                 let Some(manifest) = self.modules.get(module_id).map(|m| &m.manifest) else {
                     self.problems.push(format!("{id}: no module {module_id:?} (for {})", b.action));
                     continue;
@@ -145,23 +215,30 @@ impl Host {
                     self.problems.push(format!("{id}: {} can't be bound as {slot:?}", b.action));
                     continue;
                 }
-                self.bindings.insert(
-                    id.clone(),
-                    Binding { module: module_id.to_string(), settings: b.settings.clone(), value: action.feedback.value.clone() },
-                );
+                Target::Module {
+                    module: module_id.to_string(),
+                    settings: b.settings.clone(),
+                    value: action.feedback.value.clone(),
+                    name: action.name.clone(),
+                }
+            };
+
+            if matches!(target, Target::Module { .. }) {
+                self.bindings.insert(id.clone(), target);
                 self.send(
                     &id,
                     HostMsg::BindingAdded { binding: id.clone(), action: action_id.to_string(), slot, settings: b.settings.clone() },
                 );
-                match key {
-                    "knob" => layout.knob = Some(id),
-                    "turn" => layout.turn = Some(id),
-                    _ => layout.press = Some(id),
-                }
+            } else {
+                self.bindings.insert(id.clone(), target);
             }
-            out.insert(control.clone(), layout);
+            match key {
+                "knob" => layout.knob = Some(id),
+                "turn" => layout.turn = Some(id),
+                _ => layout.press = Some(id),
+            }
         }
-        out
+        layout
     }
 
     /// Bindings that couldn't be registered (unknown module or action, wrong control).
@@ -169,8 +246,10 @@ impl Host {
         &self.problems
     }
 
-    pub fn manifests(&self) -> Vec<&ModuleManifest> {
-        let mut m: Vec<_> = self.modules.values().map(|r| &r.manifest).collect();
+    /// Every available action: the host's own, then each module's, sorted by id.
+    pub fn manifests(&self) -> Vec<ModuleManifest> {
+        let mut m: Vec<_> = self.modules.values().map(|r| r.manifest.clone()).collect();
+        m.push(host_manifest());
         m.sort_by(|a, b| a.id.cmp(&b.id));
         m
     }
@@ -179,13 +258,25 @@ impl Host {
         self.page
     }
 
+    pub fn alt_held(&self) -> bool {
+        self.alt_held > 0
+    }
+
     fn send(&self, binding: &BindingId, msg: HostMsg) {
-        if let Some(m) = self.bindings.get(binding).and_then(|b| self.modules.get(&b.module)) {
+        if let Some(Target::Module { module, .. }) = self.bindings.get(binding)
+            && let Some(m) = self.modules.get(module)
+        {
             m.queue.push(msg);
         }
     }
 
-    fn layout(&self, control: &str) -> Option<&ControlLayout> {
+    /// The control's layout in the active layer (alt while held).
+    fn active(&self, control: &str) -> Option<&ControlLayout> {
+        let layout = self.layouts[self.page].get(control)?;
+        if self.alt_held > 0 { layout.alt.as_deref() } else { Some(layout) }
+    }
+
+    fn normal(&self, control: &str) -> Option<&ControlLayout> {
         self.layouts[self.page].get(control)
     }
 
@@ -208,32 +299,73 @@ impl Host {
         true
     }
 
+    /// Press `control`: route to its press target in the active layer and remember it, so the
+    /// release goes to the same place. Returns whether the display changed.
+    fn press(&mut self, control: String, target: Option<BindingId>) -> bool {
+        let changed = match target.as_ref().and_then(|t| self.bindings.get(t)) {
+            Some(Target::Alt) => {
+                self.alt_held += 1;
+                self.alt_held == 1
+            }
+            Some(Target::Module { .. }) => {
+                let t = target.clone().expect("checked above");
+                self.send(&t, HostMsg::Press { binding: t.clone() });
+                false
+            }
+            None => false,
+        };
+        self.held.insert(control, target);
+        changed
+    }
+
+    fn release(&mut self, control: &str) -> bool {
+        let Some(Some(target)) = self.held.remove(control) else { return false };
+        match self.bindings.get(&target) {
+            Some(Target::Alt) => {
+                self.alt_held = self.alt_held.saturating_sub(1);
+                self.alt_held == 0
+            }
+            Some(Target::Module { .. }) => {
+                self.send(&target, HostMsg::Release { binding: target.clone() });
+                false
+            }
+            None => false,
+        }
+    }
+
     /// Route one device input. Returns whether the display changed immediately (page switch,
-    /// knob press highlight, or an optimistic value); module feedback arrives later.
+    /// knob press highlight, alt layer shown or hidden, or an optimistic value); module
+    /// feedback arrives later.
     pub fn input(&mut self, event: InputEvent) -> bool {
         match event {
             InputEvent::DialTurned { dial, delta } => {
-                let Some(target) = self.layout(&control_id(dial)).and_then(|l| l.turn_target()).cloned() else {
+                let Some(target) = self.active(&control_id(dial)).and_then(|l| l.turn_target()).cloned() else {
                     return false;
                 };
                 self.send(&target, HostMsg::Turn { binding: target.clone(), delta });
                 self.optimistic_turn(&target, delta)
             }
             InputEvent::ButtonDown(Button::DialPress(d)) => {
-                if let Some(t) = self.layout(&control_id(d)).and_then(|l| l.press_target()).cloned() {
-                    self.send(&t, HostMsg::Press { binding: t.clone() });
-                }
-                !std::mem::replace(&mut self.pressed[d.index()], true)
+                let control = control_id(d);
+                let target = self.active(&control).and_then(|l| l.press_target()).cloned();
+                let alt_changed = self.press(control, target);
+                let pressed_changed = !std::mem::replace(&mut self.pressed[d.index()], true);
+                alt_changed || pressed_changed
             }
             InputEvent::ButtonUp(Button::DialPress(d)) => {
-                if let Some(t) = self.layout(&control_id(d)).and_then(|l| l.press_target()).cloned() {
-                    self.send(&t, HostMsg::Release { binding: t.clone() });
-                }
-                std::mem::replace(&mut self.pressed[d.index()], false)
+                let alt_changed = self.release(&control_id(d));
+                let pressed_changed = std::mem::replace(&mut self.pressed[d.index()], false);
+                alt_changed || pressed_changed
             }
             InputEvent::ButtonDown(b) => {
-                if let Some(t) = self.layout(&b.id()).and_then(|l| l.press.clone()) {
-                    self.send(&t, HostMsg::Press { binding: t.clone() });
+                let control = b.id();
+                let target = self.active(&control).and_then(|l| l.press.clone());
+                if target.is_some() {
+                    return self.press(control, target);
+                }
+                // Unbound page buttons navigate, but not while the alt layer is up.
+                self.held.insert(control, None);
+                if self.alt_held > 0 {
                     return false;
                 }
                 match b {
@@ -242,24 +374,20 @@ impl Host {
                     _ => false,
                 }
             }
-            InputEvent::ButtonUp(b) => {
-                if let Some(t) = self.layout(&b.id()).and_then(|l| l.press.clone()) {
-                    self.send(&t, HostMsg::Release { binding: t.clone() });
-                }
-                false
-            }
+            InputEvent::ButtonUp(b) => self.release(&b.id()),
         }
     }
 
     /// Move the displayed value ahead of the module, if the action allows it.
     fn optimistic_turn(&mut self, binding: &BindingId, delta: i32) -> bool {
-        let Some(b) = self.bindings.get(binding) else { return false };
-        let Some(spec) = b.value.as_ref().filter(|v| v.optimistic) else { return false };
-        let step = spec.per_tick_for(&b.settings);
+        let Some(Target::Module { value: Some(spec), settings, .. }) = self.bindings.get(binding) else { return false };
+        if !spec.optimistic {
+            return false;
+        }
+        let (min, max, step) = (spec.min, spec.max, spec.per_tick_for(settings));
         let fb = self.feedback.entry(binding.clone()).or_default();
         let before = fb.value;
-        let current = before.unwrap_or(spec.min);
-        fb.value = Some((current + delta as f64 * step).clamp(spec.min, spec.max));
+        fb.value = Some((before.unwrap_or(min) + delta as f64 * step).clamp(min, max));
         fb.value != before
     }
 
@@ -290,22 +418,38 @@ impl Host {
         binding.and_then(|b| self.feedback.get(b))
     }
 
+    /// A short description of what a binding does, for the alternate-actions panel:
+    /// config label, else the action's reported label, else the action's name.
+    fn describe(&self, label: Option<&String>, binding: Option<&BindingId>) -> String {
+        if let Some(l) = label {
+            return l.clone();
+        }
+        let Some(b) = binding else { return String::new() };
+        if let Some(l) = self.feedback.get(b).and_then(|f| f.label.clone()) {
+            return l;
+        }
+        match self.bindings.get(b) {
+            Some(Target::Module { name, .. }) => name.clone(),
+            Some(Target::Alt) => "Alternate".into(),
+            None => String::new(),
+        }
+    }
+
     /// Flatten the current page into the key/value state themes bind against.
     pub fn theme_state(&self) -> State {
         let mut s = State::new();
         s.insert("page".into(), Value::from((self.page + 1) as u32));
         s.insert("page.count".into(), Value::from(self.layouts.len() as u32));
         s.insert("page.name".into(), Value::from(self.page_names[self.page].as_str()));
+        s.insert("alt.held".into(), Value::from(self.alt_held > 0));
 
         let empty = ControlLayout::default();
         for control in config::CONTROL_IDS {
-            let layout = self.layout(control).unwrap_or(&empty);
+            let layout = self.normal(control).unwrap_or(&empty);
             let k = |field: &str| format!("{control}.{field}");
-            let (main, press) = if config::is_knob(control) {
-                (layout.turn_target(), layout.press_target())
-            } else {
-                (layout.press.as_ref(), layout.press.as_ref())
-            };
+            let knob = config::is_knob(control);
+            let (main, press) =
+                if knob { (layout.turn_target(), layout.press_target()) } else { (layout.press.as_ref(), layout.press.as_ref()) };
             let main_fb = self.fb(main);
             let press_fb = self.fb(press);
 
@@ -325,9 +469,9 @@ impl Host {
 
             let percent = main.and_then(|b| {
                 let v = self.feedback.get(b)?.value?;
-                Some(match self.bindings.get(b).and_then(|b| b.value.as_ref()) {
-                    Some(spec) => spec.to_percent(v),
-                    None => v.clamp(0.0, 100.0),
+                Some(match self.bindings.get(b) {
+                    Some(Target::Module { value: Some(spec), .. }) => spec.to_percent(v),
+                    _ => v.clamp(0.0, 100.0),
                 })
             });
             s.insert(k("value"), Value::from(percent.unwrap_or(0.0).round()));
@@ -346,6 +490,23 @@ impl Host {
             if let Some(n) = control.strip_prefix("dial").and_then(|n| n.parse::<u8>().ok()) {
                 s.insert(k("pressed"), Value::from(self.pressed[(n - 1) as usize]));
             }
+
+            // What the alternate layer does with this control.
+            let alt = layout.alt.as_deref();
+            let (alt_main, alt_press) = match alt {
+                Some(a) if knob => (a.turn_target(), a.press.as_ref().filter(|_| a.knob.is_none())),
+                Some(a) => (a.press.as_ref(), None),
+                None => (None, None),
+            };
+            let alt_label = alt.and_then(|a| a.label.as_ref());
+            s.insert(k("alt.bound"), Value::from(alt.is_some_and(|a| a.is_bound())));
+            s.insert(k("alt.label"), Value::from(self.describe(alt_label, alt_main.or(alt_press))));
+            if knob {
+                // A separate alt press action on a knob, if any (e.g. turn = volume, press = mute).
+                s.insert(k("alt.press"), Value::from(alt_press.map(|p| self.describe(None, Some(p))).unwrap_or_default()));
+            }
+            let is_alt_button = layout.press.as_ref().is_some_and(|p| matches!(self.bindings.get(p), Some(Target::Alt)));
+            s.insert(k("is_alt"), Value::from(is_alt_button));
         }
         for (module, st) in &self.status {
             s.insert(format!("module.{module}.connected"), Value::from(st.connected));
@@ -354,13 +515,21 @@ impl Host {
         s
     }
 
-    /// LED colours for the current page.
+    /// LED colours for the current page. While Alt is held, the Alt button is lit and the other
+    /// buttons show their alternate bindings (unlit if they have none).
     pub fn lights(&self) -> Vec<(Light, Rgb)> {
+        let alt = self.alt_held > 0;
         let button_light = |control: &str| -> Rgb {
-            let Some(binding) = self.layout(control).and_then(|l| l.press.as_ref()) else { return Rgb::OFF };
+            let normal_press = self.normal(control).and_then(|l| l.press.as_ref());
+            if normal_press.is_some_and(|p| matches!(self.bindings.get(p), Some(Target::Alt))) {
+                return if alt { ACCENT } else { DIM };
+            }
+            let binding = self.active(control).and_then(|l| l.press.as_ref());
+            let Some(binding) = binding else { return Rgb::OFF };
             match self.feedback.get(binding) {
                 Some(Feedback { colour: Some(c), .. }) => c.0,
                 Some(Feedback { active: Some(true), .. }) => ACCENT,
+                _ if alt => ALT_AVAILABLE,
                 _ => DIM,
             }
         };
@@ -373,8 +542,16 @@ impl Host {
             (Light::PageLeft, "page_left", self.page > 0),
             (Light::PageRight, "page_right", self.page + 1 < self.layouts.len()),
         ] {
-            let bound = self.layout(control).is_some_and(|l| l.press.is_some());
-            out.push((light, if bound { button_light(control) } else if can_go { NAV } else { Rgb::OFF }));
+            let bound = self.active(control).is_some_and(|l| l.press.is_some())
+                || self.normal(control).and_then(|l| l.press.as_ref()).is_some_and(|p| matches!(self.bindings.get(p), Some(Target::Alt)));
+            let colour = if bound {
+                button_light(control)
+            } else if can_go && !alt {
+                NAV
+            } else {
+                Rgb::OFF
+            };
+            out.push((light, colour));
         }
         out
     }

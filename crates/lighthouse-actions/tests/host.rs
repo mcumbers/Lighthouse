@@ -246,3 +246,141 @@ async fn visibility_follows_pages() {
     assert!(visible.is_some() && hidden.is_some() && visible < hidden, "{log:?}");
     host.shutdown().await;
 }
+
+// ---------- alternate layer (lighthouse.alt) ----------
+
+fn alt_config() -> Config {
+    config(
+        r##"{ "version": 2,
+             "global": { "mix": { "press": { "action": "lighthouse.alt" } } },
+             "pages": [
+               { "name": "One", "controls": {
+                   "dial1": { "knob": { "action": "rec.dimmer" },
+                              "alt": { "label": "Desk lamp", "knob": { "action": "rec.dimmer" } } },
+                   "dial2": { "turn": { "action": "local.value" } },
+                   "mute1": { "press": { "action": "rec.button" },
+                              "alt": { "press": { "action": "local.toggle", "settings": { "on_colour": "#00ff00" } } } } } },
+               { "name": "Two", "controls": {} }
+             ] }"##,
+    )
+}
+
+fn turns_for(log: &Arc<Mutex<Vec<HostMsg>>>, binding: &str) -> i32 {
+    log.lock()
+        .unwrap()
+        .iter()
+        .filter_map(|m| match m {
+            HostMsg::Turn { binding: b, delta } if b == binding => Some(*delta),
+            _ => None,
+        })
+        .sum()
+}
+
+#[tokio::test]
+async fn holding_alt_routes_to_alternate_bindings() {
+    let (rec, log) = recorder(Duration::ZERO);
+    let (mut host, mut rx) = Host::start(&alt_config(), vec![Box::new(LocalModule::new()), rec]).unwrap();
+    assert!(host.problems().is_empty(), "{:?}", host.problems());
+    settle(&mut host, &mut rx).await;
+
+    host.input(InputEvent::DialTurned { dial: d(1), delta: 1 });
+    assert!(host.input(InputEvent::ButtonDown(Button::Mix)), "showing the alt layer changes the display");
+    assert!(host.alt_held());
+    host.input(InputEvent::DialTurned { dial: d(1), delta: 2 });
+    host.input(InputEvent::DialTurned { dial: d(2), delta: 5 }); // no alt for dial2: nothing happens
+    host.input(InputEvent::ButtonDown(Button::PageRight)); // no navigation while alt is held
+    assert_eq!(host.page(), 0);
+    assert!(host.input(InputEvent::ButtonUp(Button::Mix)), "hiding the alt layer changes the display");
+    assert!(!host.alt_held());
+    host.input(InputEvent::DialTurned { dial: d(1), delta: 3 });
+    settle(&mut host, &mut rx).await;
+
+    assert_eq!(turns_for(&log, "0.dial1.knob"), 4, "normal layer got the turns outside alt");
+    assert_eq!(turns_for(&log, "0.dial1.alt.knob"), 2, "alt layer got the turn while held");
+    assert_eq!(host.theme_state()["dial2.value"], Value::from(50), "dial2 ignored the turn during alt");
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn release_goes_to_the_binding_that_got_the_press() {
+    let (rec, log) = recorder(Duration::ZERO);
+    let (mut host, mut rx) = Host::start(&alt_config(), vec![Box::new(LocalModule::new()), rec]).unwrap();
+
+    // Press mute1 normally, then hold Alt, then release mute1: the release must go to the
+    // normal binding (rec.button), not the alt one.
+    host.input(InputEvent::ButtonDown(Button::Mute(d(1))));
+    host.input(InputEvent::ButtonDown(Button::Mix));
+    host.input(InputEvent::ButtonUp(Button::Mute(d(1))));
+    // And the reverse: press during alt, let go of Alt first, then release.
+    host.input(InputEvent::ButtonDown(Button::DialPress(d(1))));
+    host.input(InputEvent::ButtonUp(Button::Mix));
+    host.input(InputEvent::ButtonUp(Button::DialPress(d(1))));
+    settle(&mut host, &mut rx).await;
+
+    let log = log.lock().unwrap().clone();
+    let presses: Vec<_> = log.iter().filter(|m| matches!(m, HostMsg::Press { .. } | HostMsg::Release { .. })).cloned().collect();
+    assert_eq!(
+        presses,
+        vec![
+            HostMsg::Press { binding: "0.mute1.press".into() },
+            HostMsg::Release { binding: "0.mute1.press".into() },
+            HostMsg::Press { binding: "0.dial1.alt.knob".into() },
+            HostMsg::Release { binding: "0.dial1.alt.knob".into() },
+        ]
+    );
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn alt_layer_is_described_for_themes_and_lights() {
+    let (rec, _log) = recorder(Duration::ZERO);
+    let (mut host, mut rx) = Host::start(&alt_config(), vec![Box::new(LocalModule::new()), rec]).unwrap();
+    settle(&mut host, &mut rx).await;
+
+    let s = host.theme_state();
+    assert_eq!(s["alt.held"], Value::from(false));
+    assert_eq!(s["mix.is_alt"], Value::from(true));
+    assert_eq!(s["dial1.alt.bound"], Value::from(true));
+    assert_eq!(s["dial1.alt.label"], Value::from("Desk lamp"), "config label wins");
+    assert_eq!(s["mute1.alt.label"], Value::from("Toggle"), "falls back to the action's name");
+    assert_eq!(s["dial2.alt.bound"], Value::from(false));
+    assert_eq!(s["dial2.alt.label"], Value::from(""));
+    assert!(host.lights().contains(&(Light::Mix, Rgb(50, 45, 70))), "alt button is dim until held");
+
+    host.input(InputEvent::ButtonDown(Button::Mix));
+    settle(&mut host, &mut rx).await;
+    assert_eq!(host.theme_state()["alt.held"], Value::from(true));
+    let lights = host.lights();
+    assert!(lights.contains(&(Light::Mix, Rgb(255, 140, 26))), "alt button lit while held");
+    assert!(lights.contains(&(Light::Mute(d(1)), Rgb(120, 110, 160))), "mute1 has an alternate available");
+    assert!(lights.contains(&(Light::Mute(d(2)), Rgb::OFF)), "no alternate: unlit");
+    assert!(lights.contains(&(Light::PageRight, Rgb::OFF)), "no page navigation during alt");
+
+    // Pressing mute1 during alt toggles its alternate on, which reports its on colour.
+    host.input(InputEvent::ButtonDown(Button::Mute(d(1))));
+    host.input(InputEvent::ButtonUp(Button::Mute(d(1))));
+    settle(&mut host, &mut rx).await;
+    assert!(host.lights().contains(&(Light::Mute(d(1)), Rgb(0, 255, 0))), "alt binding's own colour once on");
+    host.input(InputEvent::ButtonUp(Button::Mix));
+    assert!(host.lights().contains(&(Light::Mute(d(1)), Rgb(50, 45, 70))), "back to the normal binding after alt");
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn alt_cannot_be_its_own_alternate() {
+    let cfg = config(
+        r#"{ "version": 2, "pages": [{ "controls": {
+            "mix": { "press": { "action": "lighthouse.alt" } },
+            "mute1": { "alt": { "press": { "action": "lighthouse.alt" } } },
+            "dial1": { "turn": { "action": "lighthouse.alt" } },
+            "mute2": { "press": { "action": "lighthouse.nope" } } } }] }"#,
+    );
+    let (host, _rx) = Host::start(&cfg, vec![]).unwrap();
+    let p = host.problems().join("\n");
+    assert!(p.contains("0.mute1.alt.press: lighthouse.alt can't be an alternate action itself"), "{p}");
+    assert!(p.contains("0.dial1.turn: lighthouse.alt can't be bound as KnobTurn"), "{p}");
+    assert!(p.contains("0.mute2.press: the host has no action \"nope\""), "{p}");
+    assert_eq!(host.problems().len(), 3);
+    assert!(host.manifests().iter().any(|m| m.id == "lighthouse" && m.action("alt").is_some()));
+    host.shutdown().await;
+}

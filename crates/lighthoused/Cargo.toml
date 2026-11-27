@@ -9,9 +9,13 @@ description = "Lighthouse daemon: drives a BEACN Mix Create from themes and app 
 [dependencies]
 lighthouse-core.workspace = true
 lighthouse-actions.workspace = true
+lighthouse-system.workspace = true
 lighthouse-beacn.workspace = true
 lighthouse-render-blitz.workspace = true
 anyhow.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+
+[dev-dependencies]
+image.workspace = true

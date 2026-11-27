@@ -113,6 +113,18 @@ Buttons get the equivalent keys (`mute1.active`, `mix.active`, ...). A module's 
 - Each button's LED comes from that button's binding.
 - If nothing provides a field, theme defaults apply.
 
+## Alternate layer (added 2026-11-27)
+
+The host provides one action itself: **`lighthouse.alt`, "Alternate (hold)"**. It lives in the host because it changes routing, which modules can't do. It's offered like any other action and is bound to nothing by default.
+
+- Any control can have an `alt` section in the config, per page or global, with the same shape as the control (`knob` / `turn` / `press`, `label`), but no nested `alt`. While any button bound to `lighthouse.alt` is held, those bindings replace the normal ones.
+- Controls without an alternate do nothing while Alt is held, so the alternate layer is exactly what's shown. Unbound page buttons don't navigate.
+- A release always goes to the binding that received its press, so letting go of Alt first never leaves a key held down.
+- **Themes** get `alt.held`, plus `<control>.alt.label`, `.alt.bound`, and `dialN.alt.press` (a knob's separate alternate press). The default theme shows these in a panel along the bottom of the screen, laid out in the hardware's columns. The label shown is the config label, else the action's reported label, else the action's name. System press actions report labels such as "Play / pause" and "Ctrl+Z".
+- **LEDs:** while Alt is held, the Alt button is lit, buttons with an alternate show its colour (or an "available" colour), and the rest go dark.
+
+Example: `config/examples/alternate.json`.
+
 ## Protocol sketch (plugins)
 
 JSON-RPC 2.0, one message per line on stdio. Logs go to stderr. A Home Assistant session, abridged:
@@ -183,6 +195,7 @@ Nothing has been saved in the old format beyond browser storage, so no migration
 | System output volume, mute | knob, knob_turn / button | Core Audio `IAudioEndpointVolume` | CoreAudio virtual main volume |
 | Per-app volume | knob, knob_turn | Core Audio sessions (`IAudioSessionManager2`) | **not possible** without an audio driver (public APIs don't expose it); hide on macOS |
 | Microphone mute | button | Core Audio (capture endpoint) | CoreAudio input device |
+| Scroll (vertical or horizontal, notches per tick, invert) | knob, knob_turn | `SendInput` wheel events to the window under the pointer | `CGEvent` scroll events |
 | Media keys (play/pause, next, previous) | button, knob_press | `SendInput` media virtual keys | media key events |
 | HTTP request | button, knob_press | `reqwest` | `reqwest` |
 
@@ -193,6 +206,8 @@ Volume actions give feedback (the current level and mute state), so a volume kno
 ## Build order
 
 Progress: step 1 is done (`crates/lighthouse-actions`, 2026-11-27). The host routes input, combines turns, applies optimistic values and maps feedback, and is driven by the built-in `local` module through `config/default.json`. It was verified on the device. Config also gained a `global` section for bindings that apply on every page unless a page binds the same control.
+
+Step 2 is done for Windows (`crates/lighthouse-system`, 2026-11-27): `volume` and `mute` (output, microphone, per app) with live feedback polled every 250 ms, plus `keystroke`, `keystroke_turn`, `scroll` (vertical or horizontal; as a whole knob, a press switches direction), `media`, `launch` and `open`. It was verified on the device; see the Desk page in `config/default.json`. The macOS CoreAudio backend for volume and mute is still to do.
 
 
 1. **Host side:**

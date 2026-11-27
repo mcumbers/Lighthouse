@@ -14,6 +14,7 @@ mod display;
 use anyhow::Context;
 use lighthouse_actions::config::Config;
 use lighthouse_actions::local::LocalModule;
+use lighthouse_system::SystemModule;
 use lighthouse_actions::{ActionModule, Host, ModuleEvent};
 use lighthouse_beacn::{MixCreate, OpenError};
 use lighthouse_core::device::{Controller, DeviceEvent};
@@ -68,7 +69,7 @@ fn repo_file(rel: &str) -> PathBuf {
 
 /// The modules this build ships with.
 fn builtin_modules() -> Vec<Box<dyn ActionModule>> {
-    vec![Box::new(LocalModule::new())]
+    vec![Box::new(LocalModule::new()), Box::new(SystemModule::new())]
 }
 
 type Shutdown = Pin<Box<dyn Future<Output = ()> + Send>>;
