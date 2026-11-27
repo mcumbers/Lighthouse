@@ -1,0 +1,390 @@
+:root {
+  --bg: #0f1115;
+  --surface: #171a21;
+  --surface-2: #1e222b;
+  --border: #2a2f3a;
+  --text: #e7e9ee;
+  --muted: #8b92a3;
+  --accent: #ff8c1a;          /* matches the spike's orange highlight */
+  --accent-soft: rgba(255, 140, 26, 0.16);
+  --danger: #ff5d5d;
+  --ok: #4cd18a;
+
+  --device-body: #24272e;
+  --device-edge: #33373f;
+  --knob: #2d3139;
+  --knob-face: #3a3f49;
+
+  --radius: 10px;
+  --font: "Segoe UI", system-ui, -apple-system, sans-serif;
+  --mono: "Cascadia Mono", "SF Mono", Consolas, monospace;
+}
+
+* { box-sizing: border-box; }
+
+[hidden] { display: none !important; }
+
+html, body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.45 var(--font);
+}
+
+button, input, select, textarea { font: inherit; color: inherit; }
+
+button { cursor: pointer; }
+button:disabled { cursor: not-allowed; opacity: 0.5; }
+
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ---------- top bar ---------- */
+
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding: 12px 24px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.brand { display: flex; align-items: center; gap: 10px; }
+.brand h1 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: 0.02em; }
+.brand-mark {
+  width: 14px; height: 14px; border-radius: 50%;
+  background: radial-gradient(circle, var(--accent) 35%, transparent 36%),
+              conic-gradient(from 300deg, var(--accent-soft), transparent 60deg);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.mode-switch {
+  display: flex;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 3px;
+}
+.mode {
+  border: 0; background: transparent; padding: 5px 12px; border-radius: 6px; color: var(--muted);
+}
+.mode.active { background: var(--surface-2); color: var(--text); }
+.soon {
+  font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em;
+  padding: 1px 5px; border-radius: 4px; background: var(--surface-2); margin-left: 4px;
+}
+
+.status { margin-left: auto; display: flex; align-items: center; gap: 8px; color: var(--muted); }
+.status .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.status.connected .dot { background: var(--ok); }
+
+/* ---------- layout ---------- */
+
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 24px;
+  padding: 24px;
+  max-width: 1400px;
+  margin: 0 auto;
+}
+
+@media (max-width: 1000px) {
+  .layout { grid-template-columns: 1fr; }
+}
+
+.device-area { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.hint { margin: 0; color: var(--muted); }
+
+/* ---------- the device ---------- */
+
+.device {
+  --pad: 22px;
+  --pad-bottom: 26px;
+  --gap-x: 32px;   /* wider than --pad so the notch's inner edge clears the cluster */
+  --gap-y: 22px;
+  --body-radius: 22px;
+
+  width: 100%;
+  max-width: 820px;
+  padding: var(--pad) var(--pad) var(--pad-bottom);
+
+  /* Two columns: the screen sits over the four knobs only, and the page/mix cluster
+     sticks out to the right of both. */
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "screen   ."
+    "channels cluster";
+  column-gap: var(--gap-x);
+  row-gap: var(--gap-y);
+  align-items: center;
+
+  /* The body is L-shaped (no shell above the side cluster), drawn by ::before and
+     ::after below. Filters follow the combined shape, so the edge line and the drop
+     shadow wrap the L with no seam where the two pieces meet. */
+  isolation: isolate;
+  filter:
+    drop-shadow(0 0 0.6px var(--device-edge))
+    drop-shadow(0 0 0.6px var(--device-edge))
+    drop-shadow(0 22px 26px rgba(0, 0, 0, 0.5));
+}
+
+/* Main body: behind the screen and the knob row, with the same padding on the right of the
+   display as on its top and left. */
+.device::before,
+.device::after {
+  content: "";
+  z-index: -1;
+  align-self: stretch;   /* .device centres its items; the body pieces must fill their cells */
+  justify-self: stretch;
+  background: #272a31;
+}
+.device::before {
+  grid-column: 1;
+  grid-row: 1 / 3;
+  margin: calc(-1 * var(--pad)) calc(-1 * var(--pad)) calc(-1 * var(--pad-bottom)) calc(-1 * var(--pad));
+  border-radius: var(--body-radius) var(--body-radius) 0 var(--body-radius);
+  background: linear-gradient(180deg, #2b2e36, #262930);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+/* Wing: behind the side cluster only. Its top edge lines up with the bottom of the display
+   (the end of row 1), and it tucks under the main body on the left so there's no hairline. */
+.device::after {
+  grid-column: 2;
+  grid-row: 2;
+  margin: calc(-1 * var(--gap-y)) calc(-1 * var(--pad)) calc(-1 * var(--pad-bottom)) calc(-1 * var(--gap-x));
+  border-radius: 0 var(--body-radius) var(--body-radius) 0;
+  background: #262930;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.screen-row { grid-area: screen; display: flex; justify-content: center; }
+
+.screen {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 800 / 480;
+  background: #000;
+  border-radius: 8px;
+  border: 6px solid #111;
+  overflow: hidden;
+}
+
+/* Mock of what generic mode might draw: one column per knob. */
+.screen-inner {
+  position: absolute; inset: 0;
+  display: grid; grid-template-columns: repeat(4, 1fr);
+  background: linear-gradient(180deg, #14101f, #0a0812);
+}
+.screen-col {
+  display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+  padding: 7% 6% 9%;
+  border-right: 1px solid rgba(255, 255, 255, 0.06);
+  min-width: 0;
+}
+.screen-col:last-child { border-right: 0; }
+.screen-col .s-label {
+  font-weight: 600; font-size: clamp(11px, 2.1vw, 18px);
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.screen-col .s-action {
+  color: rgba(255, 255, 255, 0.5); font-size: clamp(9px, 1.4vw, 12px); text-align: center;
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.screen-col .s-meter {
+  width: 28%; flex: 1; margin: 8% 0; border-radius: 4px;
+  background: rgba(255, 255, 255, 0.07); position: relative; overflow: hidden;
+}
+.screen-col .s-meter::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: var(--level, 50%);
+  background: var(--col, var(--accent)); opacity: 0.85;
+}
+.screen-col.unmapped .s-label { color: rgba(255, 255, 255, 0.35); }
+.screen-col.unmapped .s-meter::after { opacity: 0.2; }
+
+.controls-row { display: contents; }
+
+.channels {
+  grid-area: channels;
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px;
+  justify-items: center;
+}
+.channel { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+
+/* Shared look for anything clickable on the device. */
+.hw {
+  position: relative;
+  border: 1px solid transparent;
+  transition: box-shadow 120ms ease, border-color 120ms ease, transform 80ms ease;
+}
+.hw:hover { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+.hw:active { transform: scale(0.97); }
+.hw.selected { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+
+/* Small dot = this control has a mapping. */
+.hw.mapped::after {
+  content: ""; position: absolute; top: -3px; right: -3px;
+  width: 10px; height: 10px; border-radius: 50%;
+  background: var(--accent); border: 2px solid var(--device-body);
+}
+
+.knob {
+  width: clamp(64px, 9vw, 92px); aspect-ratio: 1; border-radius: 50%;
+  background: radial-gradient(circle at 50% 40%, var(--knob-face), var(--knob) 70%);
+  border-color: #191b20;
+  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+.knob .indicator {
+  position: absolute; left: 50%; top: 9%;
+  width: 3px; height: 22%; margin-left: -1.5px; border-radius: 2px;
+  background: var(--text); opacity: 0.8;
+  transform-origin: 50% 186%;
+  transform: rotate(var(--angle, 0deg));
+}
+.knob .ring {
+  position: absolute; inset: -7px; border-radius: 50%;
+  border: 2px solid var(--ring, transparent); opacity: 0.6; pointer-events: none;
+}
+
+.hw-button {
+  min-width: 54px; height: 30px; padding: 0 12px;
+  border-radius: 7px;
+  background: linear-gradient(180deg, #3a3e48, #30343d);
+  border-color: #1a1c21;
+  color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: 0.06em;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+/* Mute buttons: no legend, just a thin slit the LED shines through. */
+.hw-button.mute { display: grid; place-items: center; }
+.hw-button.mute .slit {
+  width: 44%; height: 2px; border-radius: 1px;
+  background: rgba(255, 255, 255, 0.28);
+  box-shadow: 0 0 4px rgba(255, 255, 255, 0.12);
+}
+
+/* Right-hand cluster: page left/right split one circle, Mix sits beneath. The negative
+   margin pushes it slightly right of the knob row, as on the real device. */
+.side-cluster {
+  --pair: clamp(64px, 8vw, 84px);
+  grid-area: cluster;
+  display: flex; flex-direction: column; align-items: center; gap: 12px;
+}
+.page-pair { display: flex; gap: 3px; width: var(--pair); height: var(--pair); }
+.page {
+  flex: 1; height: 100%; padding: 0;
+  display: grid; place-items: center;
+  color: var(--muted); font-size: 11px;
+  background: linear-gradient(180deg, #3a3e48, #30343d);
+  border-color: #1a1c21;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+.page-left  { border-radius: calc(var(--pair) / 2) 0 0 calc(var(--pair) / 2); padding-left: 6px; }
+.page-right { border-radius: 0 calc(var(--pair) / 2) calc(var(--pair) / 2) 0; padding-right: 6px; }
+.hw-button.mix { min-width: 0; width: var(--pair); }
+
+.control-caption { font-size: 11px; color: var(--muted); margin-top: -6px; }
+
+/* ---------- mapping panel ---------- */
+
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 16px;
+  align-self: start;
+}
+.panel-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.panel-head h2 { margin: 0; font-size: 14px; }
+.panel-actions { display: flex; gap: 6px; }
+
+.mapping-list { list-style: none; margin: 0; padding: 0; }
+.mapping-list li + li { border-top: 1px solid var(--border); }
+.mapping-list button {
+  width: 100%; display: grid; grid-template-columns: 92px 1fr; gap: 10px; align-items: baseline;
+  text-align: left; background: transparent; border: 0; padding: 9px 6px; border-radius: 6px;
+}
+.mapping-list button:hover { background: var(--surface-2); }
+.mapping-list .m-name { font-weight: 600; }
+.mapping-list .m-detail { color: var(--muted); font-size: 13px; min-width: 0; }
+.mapping-list .m-detail div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mapping-list .m-detail .set { color: var(--text); }
+.mapping-list .m-trigger { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; margin-right: 6px; }
+
+.footnote { margin: 12px 0 0; font-size: 12px; color: var(--muted); }
+
+/* ---------- buttons ---------- */
+
+.ghost, .primary {
+  border-radius: 7px; padding: 6px 12px; border: 1px solid var(--border); background: transparent;
+}
+.ghost:hover { background: var(--surface-2); }
+.ghost.danger { color: var(--danger); }
+.primary { background: var(--accent); border-color: var(--accent); color: #1a0f00; font-weight: 600; }
+.primary:hover { filter: brightness(1.08); }
+
+.icon-btn {
+  border: 0; background: transparent; color: var(--muted); font-size: 22px; line-height: 1;
+  width: 32px; height: 32px; border-radius: 6px;
+}
+.icon-btn:hover { background: var(--surface-2); color: var(--text); }
+
+/* ---------- dialogs ---------- */
+
+dialog {
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100vh - 64px);
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
+}
+dialog::backdrop { background: rgba(5, 6, 9, 0.65); backdrop-filter: blur(2px); }
+dialog form { display: flex; flex-direction: column; max-height: calc(100vh - 66px); }
+
+.dialog-head {
+  display: flex; align-items: flex-start; justify-content: space-between;
+  padding: 16px 18px 12px; border-bottom: 1px solid var(--border);
+}
+.dialog-head h2 { margin: 0; font-size: 18px; }
+.eyebrow { margin: 0 0 2px; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.07em; }
+
+.dialog-body { padding: 16px 18px; overflow: auto; display: flex; flex-direction: column; gap: 14px; }
+
+.dialog-foot {
+  display: flex; align-items: center; gap: 8px;
+  padding: 12px 18px; border-top: 1px solid var(--border);
+}
+.spacer { flex: 1; }
+
+.trigger-section {
+  border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 12px 14px 14px; background: var(--surface-2);
+  display: flex; flex-direction: column; gap: 12px;
+}
+.trigger-section + .trigger-section { margin-top: 12px; }
+.trigger-section h3 { margin: 0; font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+
+.field { display: flex; flex-direction: column; gap: 5px; }
+.field > span { font-size: 13px; }
+.field small { color: var(--muted); }
+.field input, .field select, .field textarea {
+  width: 100%; padding: 7px 9px; border-radius: 7px;
+  border: 1px solid var(--border); background: var(--bg);
+}
+.field textarea { min-height: 90px; resize: vertical; }
+.field .mono { font-family: var(--mono); font-size: 13px; }
+
+.field-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; }
+
+.not-wired {
+  font-size: 12px; color: var(--muted);
+  border-left: 2px solid var(--accent); padding-left: 8px;
+}
+
+#json-output {
+  margin: 0; padding: 12px; border-radius: 8px; background: var(--bg);
+  font: 12px/1.5 var(--mono); white-space: pre-wrap; word-break: break-word;
+}

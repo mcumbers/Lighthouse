@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lighthouse Settings</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <h1>Lighthouse</h1>
+    </div>
+
+    <div class="mode-switch" role="radiogroup" aria-label="Controller mode">
+      <button type="button" role="radio" aria-checked="true" class="mode active" data-mode="generic">Generic</button>
+      <button type="button" role="radio" aria-checked="false" class="mode" data-mode="mcu" disabled
+              title="Mackie Control mode is not built yet">Mackie Control <span class="soon">soon</span></button>
+    </div>
+
+    <div class="status" id="device-status">
+      <span class="dot" aria-hidden="true"></span>
+      <span>Device: not connected (preview only)</span>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="device-area" aria-label="Device preview">
+      <p class="hint">Click a knob or button to choose what it does. The screen is a layout mock; the live device feed comes later.</p>
+
+      <!-- Physical layout of the Mix Create. Positions are approximate. -->
+      <div class="device" id="device">
+        <div class="screen-row">
+          <div class="screen" id="screen" aria-label="Device screen preview">
+            <div class="screen-inner" id="screen-inner"></div>
+          </div>
+        </div>
+
+        <div class="controls-row">
+          <div class="channels" id="channels"><!-- filled by app.js --></div>
+
+          <!-- Page left/right form one split circle, with Mix beneath. The screen only spans
+               the knobs, so this cluster sticks out to the right, as on the real device. -->
+          <div class="side-cluster">
+            <div class="page-pair">
+              <button type="button" class="hw page page-left" data-control="page_left" aria-label="Page left">
+                <span aria-hidden="true">&#9664;</span>
+              </button>
+              <button type="button" class="hw page page-right" data-control="page_right" aria-label="Page right">
+                <span aria-hidden="true">&#9654;</span>
+              </button>
+            </div>
+            <button type="button" class="hw hw-button mix" data-control="mix" aria-label="Audience mix switch">
+              <span>MIX</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <aside class="panel" aria-label="Mapping overview">
+      <div class="panel-head">
+        <h2>Mappings</h2>
+        <div class="panel-actions">
+          <button type="button" class="ghost" id="view-json">View config</button>
+          <button type="button" class="ghost danger" id="reset-all">Reset all</button>
+        </div>
+      </div>
+      <ul class="mapping-list" id="mapping-list"><!-- filled by app.js --></ul>
+      <p class="footnote">Saved in this browser for now. The daemon's config API will replace this.</p>
+    </aside>
+  </main>
+
+  <!-- Mapping editor -->
+  <dialog id="editor" aria-labelledby="editor-title">
+    <form method="dialog" id="editor-form">
+      <header class="dialog-head">
+        <div>
+          <p class="eyebrow" id="editor-kind">Knob</p>
+          <h2 id="editor-title">Knob 1</h2>
+        </div>
+        <button type="button" class="icon-btn" id="editor-close" aria-label="Close">&times;</button>
+      </header>
+
+      <div class="dialog-body">
+        <label class="field">
+          <span>Label <small>(shown on the device screen)</small></span>
+          <input type="text" name="label" id="editor-label" maxlength="16" placeholder="e.g. Music">
+        </label>
+
+        <div id="editor-sections"><!-- one section per trigger (turn / press) --></div>
+      </div>
+
+      <footer class="dialog-foot">
+        <button type="button" class="ghost danger" id="editor-clear">Clear mapping</button>
+        <span class="spacer"></span>
+        <button type="button" class="ghost" id="editor-cancel">Cancel</button>
+        <button type="submit" class="primary" value="save">Save</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- Config JSON viewer -->
+  <dialog id="json-view" aria-labelledby="json-title">
+    <form method="dialog">
+      <header class="dialog-head">
+        <div>
+          <p class="eyebrow">Config preview</p>
+          <h2 id="json-title">mappings.json</h2>
+        </div>
+        <button type="submit" class="icon-btn" aria-label="Close">&times;</button>
+      </header>
+      <div class="dialog-body">
+        <pre id="json-output"></pre>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="actions.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
