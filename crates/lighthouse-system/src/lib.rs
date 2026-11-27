@@ -78,13 +78,20 @@ impl SystemModule {
 }
 
 fn target_fields() -> Vec<Json> {
-    vec![
-        json!({ "key": "target", "label": "Control", "type": "select", "options": [
-            { "value": "output", "label": "System output" },
-            { "value": "input", "label": "Default microphone" },
-            { "value": "app", "label": "Specific application" } ] }),
-        json!({ "key": "app", "label": "Application", "type": "text", "placeholder": "spotify.exe", "when": { "target": ["app"] } }),
-    ]
+    let mut options = vec![
+        json!({ "value": "output", "label": "System output" }),
+        json!({ "value": "input", "label": "Default microphone" }),
+    ];
+    let mut fields = Vec::new();
+    // Per-app volume is Windows-only, so other platforms never offer it.
+    if audio::PER_APP {
+        options.push(json!({ "value": "app", "label": "Specific application" }));
+    }
+    fields.push(json!({ "key": "target", "label": "Control", "type": "select", "options": options }));
+    if audio::PER_APP {
+        fields.push(json!({ "key": "app", "label": "Application", "type": "text", "placeholder": "spotify.exe", "when": { "target": ["app"] } }));
+    }
+    fields
 }
 
 fn manifest() -> ModuleManifest {

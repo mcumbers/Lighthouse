@@ -54,12 +54,11 @@
           }
         },
         "dial3": {
-          "turn": {
-            "action": "system.volume",
+          "knob": {
+            "action": "system.scroll",
             "settings": {
-              "target": "app",
-              "app": "spotify.exe",
-              "step": 2
+              "direction": "horizontal",
+              "amount": 2
             }
           }
         },

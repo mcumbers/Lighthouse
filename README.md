@@ -6,7 +6,7 @@ its 800x480 screen from HTML/CSS themes. Targets Windows and macOS.
 Status: early. The daemon connects to the device, routes knob and button input to **action
 modules** through a bindings config with pages, and renders their feedback to the screen
 (through a theme) and the button LEDs. Built-in modules: `system` (volume and mute with live
-levels, keystrokes, scrolling, media keys, launching apps; volume is Windows-only so far) and `local`.
+levels, keystrokes, scrolling, media keys, launching apps; per-app volume is Windows-only) and `local`.
 The settings UI is served by the daemon and edits the live config. Plugins are next. See [`docs/BEACN_PROJECT_BRIEF.md`](docs/BEACN_PROJECT_BRIEF.md) for the
 plan and [`docs/actions-design.md`](docs/actions-design.md) for how actions work.
 

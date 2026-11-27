@@ -209,7 +209,7 @@ Progress: step 1 is done (`crates/lighthouse-actions`, 2026-11-27). The host rou
 
 Step 3 is done (2026-11-27). The daemon serves the settings UI and a local API on 127.0.0.1: the action catalogue, the config (saved configs apply immediately) and a live screen frame. The UI builds its action pickers and settings forms from the manifests. See `ui/settings/README.md`.
 
-Step 2 is done for Windows (`crates/lighthouse-system`, 2026-11-27): `volume` and `mute` (output, microphone, per app) with live feedback polled every 250 ms, plus `keystroke`, `keystroke_turn`, `scroll` (vertical or horizontal; as a whole knob, a press switches direction), `media`, `launch` and `open`. It was verified on the device; see the Desk page in `config/default.json`. The macOS CoreAudio backend for volume and mute is still to do.
+Step 2 is done for Windows (`crates/lighthouse-system`, 2026-11-27): `volume` and `mute` (output, microphone, per app) with live feedback polled every 250 ms, plus `keystroke`, `keystroke_turn`, `scroll` (vertical or horizontal; as a whole knob, a press switches direction), `media`, `launch` and `open`. It was verified on the device; see the Desk page in `config/default.json`. macOS volume and mute for the output and microphone use CoreAudio (added 2026-11-27). The "Specific application" target is offered on Windows only, because macOS has no public API for per-app volume.
 
 
 1. **Host side:**
