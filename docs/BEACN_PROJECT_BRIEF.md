@@ -28,7 +28,8 @@ A custom utility app for the BEACN Mix Create (USB audio controller: 4 knobs, le
 - **Generic actions:** `std::process::Command` (launch), `enigo` (keystrokes), `obws` (OBS), HTTP/OSC/MIDI senders. Embedded scripting via Lua (`mlua`) or JS (`rquickjs`).
 - **MCU mode:** `midir` for MIDI ports, `midly` for parsing. The Mackie protocol (handshake sysex, pitch-bend faders, V-pot CCs, LCD text sysex, meters) is hand-written.
 - **Rendering:** state -> HTML/CSS -> 800x480 bitmap -> JPEG (`jpeg-encoder` or `turbojpeg`) -> device. Re-render only on state change; encode off the main thread. Put the renderer behind a `Renderer` trait.
-- **Renderer choice (leaning CEF):** CEF offscreen rendering (`cef` crate from the Tauri org; verify maturity) gives full web compatibility and real JS for custom components, and lets the settings window use the same engine, so the preview matches the device exactly. Costs: roughly 200-300MB bundle, Chromium security updates, macOS bundle layout. Alternative for a lightweight prototype: Blitz (DioxusLabs), a Rust HTML/CSS engine with no JS.
+- **Renderer: Blitz (decided, 2026-11-27, after the renderer spike; see [renderer-findings.md](renderer-findings.md)).** Themes are declarative HTML/CSS with data bindings, no JavaScript in the renderer. Logic lives in the daemon and its embedded scripting (Lua is the likely choice, not yet decided). CEF stays a proven fallback behind the `Renderer` trait.
+- ~~**Renderer choice (leaning CEF):** CEF offscreen rendering (`cef` crate from the Tauri org; verify maturity) gives full web compatibility and real JS for custom components, and lets the settings window use the same engine, so the preview matches the device exactly. Costs: roughly 200-300MB bundle, Chromium security updates, macOS bundle layout. Alternative for a lightweight prototype: Blitz (DioxusLabs), a Rust HTML/CSS engine with no JS.~~ *(superseded)*
 - **Preview:** stream the same JPEG frames that go to the device to the settings window.
 - **Platform traits from day one:** `VirtualMidi`, `InputInjector`, `Autostart`.
 
@@ -53,6 +54,6 @@ Prove on both Windows and macOS: (1) enumerate and open the device through beacn
 
 ## Open questions
 
-- Do custom components need JavaScript, or are declarative themes with data bindings enough? (Decides CEF vs Blitz.)
+- ~~Do custom components need JavaScript, or are declarative themes with data bindings enough? (Decides CEF vs Blitz.)~~ Answered: declarative themes with data bindings; renderer is Blitz.
 - Which virtual MIDI route on Windows?
-- What JPEG parameters does the device accept (quality, baseline vs progressive, frame rate)?
+- ~~What JPEG parameters does the device accept (quality, baseline vs progressive, frame rate)?~~ Mostly answered in [spike-findings.md](spike-findings.md): baseline JPEG at any quality; ~13 fps full frames, ~12 ms partial updates. Progressive is untested.

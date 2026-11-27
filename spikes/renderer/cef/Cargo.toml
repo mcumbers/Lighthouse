@@ -1,0 +1,13 @@
+[package]
+name = "renderer-cef-spike"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Spike: render the test theme with CEF offscreen rendering to 800x480 JPEG frames."
+
+[dependencies]
+cef = "158"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+beacn-lib = { git = "https://github.com/beacn-on-linux/beacn-lib", tag = "v0.4.4" }
+sysinfo = { version = "0.37", default-features = false, features = ["system"] }
+ctrlc = "3"

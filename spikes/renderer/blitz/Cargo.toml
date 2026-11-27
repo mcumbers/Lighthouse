@@ -1,0 +1,21 @@
+[package]
+name = "renderer-blitz-spike"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Spike: render the test theme with Blitz (headless, CPU) to 800x480 JPEG frames."
+
+[dependencies]
+blitz-dom = "0.3.0-beta.6"
+blitz-html = "0.3.0-beta.6"
+blitz-paint = "0.3.0-beta.6"
+blitz-traits = "0.3.0-beta.6"
+anyrender = "0.15"
+anyrender_vello_cpu = { version = "0.19", features = ["multithreading"] }
+peniko = "0.6"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+beacn-lib = { git = "https://github.com/beacn-on-linux/beacn-lib", tag = "v0.4.4" }
+ctrlc = "3"
+
+[profile.release]
+debug = false

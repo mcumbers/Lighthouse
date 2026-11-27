@@ -1,11 +1,11 @@
 # Device spike findings
 
-Spike code: [`spikes/device`](../spikes/device). It ran against real hardware on 2026-11-27.
+Spike code: [`spikes/device`](../spikes/device). It ran against real hardware on 2026-11-27, on Windows and macOS.
 
 | Platform | Enumerate + open | Input events | JPEG to screen | Status |
 |---|---|---|---|---|
 | Windows 11 Pro (26300) | ✅ | ✅ | ✅ | **Passed** (exclusive with the BEACN App, see below) |
-| macOS | – | – | – | Not yet run |
+| macOS | ✅ | ✅ | ✅ | **Passed**, with no code or driver changes |
 
 ## Setup
 
@@ -13,9 +13,15 @@ Spike code: [`spikes/device`](../spikes/device). It ran against real hardware on
 - Library: `beacn-lib` **v0.4.4**, git tag `v0.4.4`. It is not published on crates.io, so it is pulled as a git dependency. MIT licence, by Craig McLure. Built on `nusb 0.2.7`.
 - Toolchain: Rust 1.100 stable, MSVC target, VS 2022 Build Tools (C++ workload).
 
+## macOS result
+
+The owner ran the same spike unchanged on a MacBook, using the stable Rust toolchain and Xcode Command Line Tools. It enumerated and opened the Mix Create, all buttons and dials reported events, and the test card and level meters drew correctly. It needed no setup beyond the toolchain. On macOS `nusb` goes through IOKit, and as on Windows, no other software holds the control interface.
+
+**The spike's goal is met on both target platforms.** beacn-lib can be the device layer as planned in the brief.
+
 ## Answers to the brief's unknowns
 
-**Library support.** beacn-lib explicitly supports the Mix Create: it has `BeacnMixCreate` and `get_beacn_mix_create_device()`. It has no OS-specific code and is built on `nusb`, so Windows works as-is and macOS should too, though macOS is not yet verified. It also supports async (`tokio` feature) and hot-plug (`spawn_hotplug_handler`, `watch_hotplug_devices`).
+**Library support.** beacn-lib explicitly supports the Mix Create: it has `BeacnMixCreate` and `get_beacn_mix_create_device()`. It has no OS-specific code and is built on `nusb`, so it works unchanged on both Windows and macOS. It also supports async (`tokio` feature) and hot-plug (`spawn_hotplug_handler`, `watch_hotplug_devices`).
 
 **Driver.** On Windows the official BEACN driver package already binds interface 0 (`MI_00`) to **WinUSB**. Audio sits on `MI_01` and uses BEACN's own TUSB audio driver. No Zadig, INF, or driver swap is needed, and audio keeps working while we hold interface 0.
 
@@ -66,6 +72,6 @@ Implications for the frame loop:
 
 ## Not yet verified
 
-- **macOS.** Run the same spike on a Mac (`cargo run --release`). On macOS `nusb` uses IOKit, and no driver binding is expected.
+- **macOS display speed.** The macOS run confirmed that every button and dial works and that the test card and meters draw correctly. Timings and `--bench` numbers weren't recorded, so the performance table is Windows-only.
 - Hot-plug and reconnect behaviour, and behaviour across sleep/wake.
 - Progressive JPEG support. Not tested, because the encoder only emits baseline JPEG.

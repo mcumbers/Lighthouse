@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<!--
+  Renderer spike test theme: an 800x480 generic-mode screen.
+
+  It uses the CSS features themes are likely to lean on (grid, flex, custom properties
+  inside calc(), conic and linear gradients, border-radius, box-shadow, text that
+  changes every frame), so both renderers are compared on the same realistic page.
+
+  State binding, shared by both renderers:
+    {{state_css}}  replaced with ":root { --v1: 42; ... }" (knob values 0-100)
+    {{v1}}..{{v4}} replaced with the knob values as text
+    {{m1}}..{{m4}} replaced with "muted" or "" (class on the column)
+    {{frame}}      replaced with the frame number
+  Blitz re-substitutes and re-parses every frame. CEF substitutes once, then calls
+  window.setState({...}) (defined at the bottom) to update the live DOM.
+-->
+<style id="state">{{state_css}}</style>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 800px; height: 480px; overflow: hidden; background: #0b0a12; }
+  body {
+    font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+    color: #eceaf5;
+    display: flex; flex-direction: column;
+  }
+
+  .top {
+    height: 56px; padding: 0 24px;
+    display: flex; align-items: center; justify-content: space-between;
+    background: linear-gradient(90deg, #1d1530, #121022);
+    border-bottom: 1px solid #2a2340;
+  }
+  .page { font-size: 22px; font-weight: 600; letter-spacing: 0.02em; }
+  .page small { color: #8f88aa; font-weight: 400; margin-left: 10px; font-size: 16px; }
+  .frame { font-size: 14px; color: #8f88aa; font-variant-numeric: tabular-nums; }
+
+  .cols {
+    flex: 1;
+    display: grid; grid-template-columns: repeat(4, 1fr);
+    gap: 14px; padding: 18px 18px 14px;
+  }
+  .col {
+    --c: #ff8c1a;
+    border-radius: 16px;
+    background: linear-gradient(180deg, #1a1726, #141220);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+    padding: 16px 10px 14px;
+  }
+  .col:nth-child(1) { --c: #00c8ff; --v: var(--v1); }
+  .col:nth-child(2) { --c: #78ff78; --v: var(--v2); }
+  .col:nth-child(3) { --c: #ffc800; --v: var(--v3); }
+  .col:nth-child(4) { --c: #ff50a0; --v: var(--v4); }
+
+  .label { font-size: 20px; font-weight: 600; }
+
+  /* Value ring: a conic gradient driven by a custom property, with a hole cut out. */
+  .ring {
+    width: 128px; height: 128px; border-radius: 50%;
+    background: conic-gradient(var(--c) calc(var(--v) * 1%), #2a2638 0);
+    display: grid; place-items: center;
+  }
+  .ring-inner {
+    width: 100px; height: 100px; border-radius: 50%;
+    background: #141220;
+    display: grid; place-items: center;
+    font-size: 30px; font-weight: 700; font-variant-numeric: tabular-nums;
+  }
+
+  .bar { width: 80%; height: 8px; border-radius: 4px; background: #2a2638; overflow: hidden; }
+  .bar > div { height: 100%; width: calc(var(--v) * 1%); background: var(--c); border-radius: 4px; }
+
+  .action { font-size: 13px; color: #8f88aa; }
+
+  .col.muted { background: linear-gradient(180deg, #3a1420, #22101a); }
+  .col.muted .label::after {
+    content: "MUTED"; font-size: 11px; font-weight: 700; color: #fff;
+    background: #e5394f; border-radius: 4px; padding: 2px 6px; margin-left: 8px;
+    vertical-align: middle;
+  }
+</style>
+</head>
+<body>
+  <div class="top">
+    <div class="page">Streaming <small>Page 1 of 3</small></div>
+    <div class="frame">frame <span data-bind="frame">{{frame}}</span></div>
+  </div>
+  <div class="cols">
+    <div class="col {{m1}}" data-mute="1">
+      <div class="label">Music</div>
+      <div class="ring"><div class="ring-inner" data-bind="v1">{{v1}}</div></div>
+      <div class="bar"><div></div></div>
+      <div class="action">spotify.exe volume</div>
+    </div>
+    <div class="col {{m2}}" data-mute="2">
+      <div class="label">Game</div>
+      <div class="ring"><div class="ring-inner" data-bind="v2">{{v2}}</div></div>
+      <div class="bar"><div></div></div>
+      <div class="action">game.exe volume</div>
+    </div>
+    <div class="col {{m3}}" data-mute="3">
+      <div class="label">Chat</div>
+      <div class="ring"><div class="ring-inner" data-bind="v3">{{v3}}</div></div>
+      <div class="bar"><div></div></div>
+      <div class="action">discord.exe volume</div>
+    </div>
+    <div class="col {{m4}}" data-mute="4">
+      <div class="label">Mic</div>
+      <div class="ring"><div class="ring-inner" data-bind="v4">{{v4}}</div></div>
+      <div class="bar"><div></div></div>
+      <div class="action">OBS: Mic/Aux</div>
+    </div>
+  </div>
+
+  <!-- Only used by renderers with JavaScript (CEF). Blitz ignores it. -->
+  <script>
+    window.setState = function (s) {
+      var root = document.documentElement.style;
+      for (var i = 1; i <= 4; i++) {
+        root.setProperty("--v" + i, s["v" + i]);
+        document.querySelector('[data-bind="v' + i + '"]').textContent = s["v" + i];
+        document.querySelector('[data-mute="' + i + '"]').classList.toggle("muted", !!s["m" + i]);
+      }
+      document.querySelector('[data-bind="frame"]').textContent = s.frame;
+    };
+  </script>
+</body>
+</html>
