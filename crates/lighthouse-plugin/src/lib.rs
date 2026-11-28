@@ -92,6 +92,17 @@ impl Host {
     pub fn keep_awake(&self, reason: &str, on: bool) {
         self.notify(method::KEEP_AWAKE, json!({ "reason": reason, "on": on }));
     }
+
+    /// Publish values declared under `data` in your `plugin.json`, such as
+    /// `[("scene.current", json!("Gaming"))]`. Send only what changed; `null` clears a value
+    /// (do that when your service disconnects). The screen shows the latest value, so there's
+    /// no point sending more than about 15 updates a second.
+    pub fn data<K: Into<String>>(&self, values: impl IntoIterator<Item = (K, Json)>) {
+        let values: serde_json::Map<String, Json> = values.into_iter().map(|(k, v)| (k.into(), v)).collect();
+        if !values.is_empty() {
+            self.notify(method::DATA, json!({ "values": values }));
+        }
+    }
 }
 
 /// A plugin. Every method has a default that does nothing, so implement only what you need.

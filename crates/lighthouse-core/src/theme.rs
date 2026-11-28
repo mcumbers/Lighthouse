@@ -32,7 +32,8 @@ pub enum Value {
 }
 
 impl Value {
-    fn display(&self) -> String {
+    /// As text, the way placeholders show it.
+    pub fn display(&self) -> String {
         match self {
             Value::Number(n) => format_number(*n),
             Value::Bool(b) => b.to_string(),
@@ -120,8 +121,9 @@ pub struct Theme {
 }
 
 /// Attributes put on every card's wrapper, from its `cardN.*` state.
-const CARD_ATTRIBUTES: [&str; 12] =
-    ["type", "x", "y", "w", "h", "tall", "tone", "bound", "active", "muted", "pressed", "has_control"];
+const CARD_ATTRIBUTES: [&str; 15] = [
+    "type", "x", "y", "w", "h", "tall", "tone", "bound", "active", "muted", "pressed", "has_control", "has_data", "on", "available",
+];
 
 /// The result of binding state into a theme.
 #[derive(Debug, Clone, PartialEq)]

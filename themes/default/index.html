@@ -38,7 +38,7 @@
   screen, holding the template (data-card="TYPE") for its type. Inside a template, a card.KEY
   placeholder is that card's state, and the wrapper has its numbers and bools as properties
   (--card-KEY). Placeholders work in comments too, so this one doesn't write them out:
-    card.type                        ring, knob, button, text, clock
+    card.type                        ring, knob, button, value, meter, status, text, clock
     card.x, .y, .w, .h               position and size in slots; x is relative to the window
                                      and is negative for a card that starts off the left edge
     card.col0, .half0                the visible column (0-3, can be negative) and half (0-1)
@@ -51,11 +51,22 @@
                                      card is also muted when its column's button is
     card.pressed                     bool, the knob it shows is held down
     card.colour                      "#rrggbb", the light colour of the button it shows
-    card.has_control                 bool, the card shows a control at all
-    card.settings.<key>              its settings (text: text, size; clock: format, date)
+    card.has_control                 bool, the card shows a control
+    card.has_data                    bool, the card shows a value a module publishes
+    card.display, .unit              what it shows, as text (a published value formatted by
+                                     its type, a control's text, or a knob's value), and a unit
+    card.value                       0-100: a knob's value, or a number within its range
+    card.on, .available              bool: on/active/non-empty, and whether there's a value
+                                     at all (when there isn't, display is a dash)
+    card.settings.<key>              its settings, with defaults (text: text, size; clock:
+                                     format, date; value, meter, status: label; meter: style;
+                                     status: on_text, off_text, on_colour, off_colour)
     card.time, .ampm, .date          clock cards only
   The wrapper also gets data-card, data-x, data-y, data-w, data-h, data-tall, data-tone,
-  data-bound, data-active, data-muted, data-pressed and data-has-control.
+  data-bound, data-active, data-muted, data-pressed, data-has-control, data-has-data, data-on
+  and data-available.
+
+  Everything modules publish is also available outside cards, as data.<module>.<key>.
 
   Blitz notes: write gradient hard stops with the position repeated (red 30%, #444 30%),
   and use flex gaps or padding instead of horizontal margins on inline elements.
@@ -186,6 +197,70 @@
   .lh-card[data-card="button"][data-h="3"] .label,
   .lh-card[data-card="button"][data-h="4"] .label { font-size: 22px; }
 
+  .lh-card[data-has-data="true"][data-available="false"] { opacity: 0.45; }
+
+  /* Value */
+  .value-card {
+    width: 100%; height: 100%; padding: 8px 12px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+    text-align: center;
+  }
+  .value-card .vlabel { font-size: 13px; color: #8f88aa; white-space: nowrap; overflow: hidden; max-width: 100%; }
+  .value-card .vmain {
+    display: flex; align-items: baseline; gap: 4px; max-width: 100%;
+    font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.1;
+    white-space: nowrap; overflow: hidden;
+  }
+  .value-card small, .meter-card small { font-size: 0.5em; color: #8f88aa; font-weight: 600; }
+  .lh-card[data-card="value"][data-w="1"] .vmain { font-size: 18px; }
+  .lh-card[data-card="value"][data-h="2"] .vmain,
+  .lh-card[data-card="value"][data-h="3"] .vmain,
+  .lh-card[data-card="value"][data-h="4"] .vmain { font-size: 40px; }
+  .lh-card[data-card="value"][data-h="2"] .vlabel,
+  .lh-card[data-card="value"][data-h="3"] .vlabel,
+  .lh-card[data-card="value"][data-h="4"] .vlabel { font-size: 16px; }
+
+  /* Meter: a ring, or a bar (always a bar when there's no room for the ring) */
+  .meter-card {
+    width: 100%; height: 100%; padding: 10px 12px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+  }
+  .meter-card .label { font-size: 15px; }
+  .meter-card .ring { width: 116px; height: 116px; }
+  .meter-card .ring-inner { width: 92px; height: 92px; font-size: 24px; }
+  .meter-card .mvalue { display: none; font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; align-items: baseline; gap: 4px; line-height: 1; }
+  .meter-card .bar { display: none; width: 90%; }
+  .meter-card[data-style="bar"] .ring,
+  .lh-card[data-card="meter"][data-h="1"] .ring,
+  .lh-card[data-card="meter"][data-w="1"] .ring { display: none; }
+  .meter-card[data-style="bar"] .mvalue,
+  .lh-card[data-card="meter"][data-h="1"] .mvalue,
+  .lh-card[data-card="meter"][data-w="1"] .mvalue { display: flex; }
+  .meter-card[data-style="bar"] .bar,
+  .lh-card[data-card="meter"][data-h="1"] .bar,
+  .lh-card[data-card="meter"][data-w="1"] .bar { display: block; }
+  .lh-card[data-card="meter"][data-h="1"] .meter-card { gap: 4px; padding: 6px 12px; }
+  .lh-card[data-card="meter"][data-h="1"] .label { font-size: 13px; color: #8f88aa; }
+  .lh-card[data-card="meter"][data-h="1"] .mvalue { font-size: 20px; }
+  .lh-card[data-card="meter"][data-w="1"] .mvalue { font-size: 18px; }
+
+  /* Status: the whole card in the on or off colour */
+  .status-card {
+    width: 100%; height: 100%; padding: 8px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+    background: var(--off-c); text-align: center;
+  }
+  .lh-card[data-on="true"] .status-card { background: var(--on-c); }
+  .status-card .slabel { font-size: 12px; color: rgba(255, 255, 255, 0.7); white-space: nowrap; overflow: hidden; max-width: 100%; }
+  .status-card .sstate { font-size: 22px; font-weight: 800; letter-spacing: 0.04em; white-space: nowrap; overflow: hidden; max-width: 100%; }
+  .status-card .sstate-on { display: none; }
+  .lh-card[data-on="true"] .sstate-on { display: block; }
+  .lh-card[data-on="true"] .sstate-off { display: none; }
+  .lh-card[data-card="status"][data-w="1"] .sstate { font-size: 16px; }
+  .lh-card[data-card="status"][data-h="2"] .sstate,
+  .lh-card[data-card="status"][data-h="3"] .sstate,
+  .lh-card[data-card="status"][data-h="4"] .sstate { font-size: 32px; }
+
   /* Text */
   .text-card {
     width: 100%; height: 100%; padding: 8px 12px;
@@ -294,6 +369,30 @@
       <div class="led"></div>
       <div class="label">{{card.label}}</div>
       <div class="status">{{card.text}}</div>
+    </div>
+  </template>
+
+  <template data-card="value">
+    <div class="value-card">
+      <div class="vlabel">{{card.label}}</div>
+      <div class="vmain">{{card.display}}<small>{{card.unit}}</small></div>
+    </div>
+  </template>
+
+  <template data-card="meter">
+    <div class="meter-card" data-style="{{card.settings.style}}">
+      <div class="label">{{card.label}}</div>
+      <div class="ring"><div class="ring-inner">{{card.display}}<small>{{card.unit}}</small></div></div>
+      <div class="mvalue">{{card.display}}<small>{{card.unit}}</small></div>
+      <div class="bar"><div></div></div>
+    </div>
+  </template>
+
+  <template data-card="status">
+    <div class="status-card" style="--on-c: {{card.settings.on_colour}}; --off-c: {{card.settings.off_colour}}">
+      <div class="slabel">{{card.label}}</div>
+      <div class="sstate sstate-on">{{card.settings.on_text}}</div>
+      <div class="sstate sstate-off">{{card.settings.off_text}}</div>
     </div>
   </template>
 

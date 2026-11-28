@@ -56,6 +56,7 @@ fn toggle_feedback(on: bool, settings: &Json) -> Feedback {
 impl ActionModule for LocalModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest {
+            data: vec![],
             id: "local".into(),
             name: "Lighthouse (local state)".into(),
             version: env!("CARGO_PKG_VERSION").into(),

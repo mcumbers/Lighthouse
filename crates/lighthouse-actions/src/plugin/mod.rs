@@ -258,6 +258,7 @@ impl PluginHandle {
             bindings: BTreeMap::new(),
             ctx: None,
             keep_awake: BTreeSet::new(),
+            data: BTreeMap::new(),
             plugin_status: (false, None),
             down_reason: Some("Starting".into()),
         };
@@ -380,6 +381,8 @@ struct Supervisor {
     ctx: Option<(u64, ModuleCtx)>,
     /// Keep-awake reasons the running plugin holds.
     keep_awake: BTreeSet<String>,
+    /// The latest of the running plugin's published values.
+    data: BTreeMap<String, Json>,
     /// What the plugin last said about its own connection.
     plugin_status: (bool, Option<String>),
     /// Why the process isn't running, when it isn't.
@@ -724,6 +727,7 @@ impl Supervisor {
             for reason in &self.keep_awake {
                 ctx.keep_awake(reason, true);
             }
+            ctx.data(self.data.clone());
         }
     }
 
@@ -789,6 +793,21 @@ impl Supervisor {
                 }
                 Err(e) => warn!(plugin = %self.id, "bad keep_awake: {e}"),
             },
+            method::DATA => match serde_json::from_value::<protocol::DataParams>(params) {
+                Ok(p) => {
+                    for (key, value) in &p.values {
+                        if value.is_null() {
+                            self.data.remove(key);
+                        } else {
+                            self.data.insert(key.clone(), value.clone());
+                        }
+                    }
+                    if let Some(ctx) = ctx {
+                        ctx.data(p.values);
+                    }
+                }
+                Err(e) => warn!(plugin = %self.id, "bad data: {e}"),
+            },
             other => debug!(plugin = %self.id, "ignoring notification {other:?}"),
         }
     }
@@ -801,6 +820,11 @@ impl Supervisor {
             }
         }
         self.keep_awake.clear();
+        // Its values went with it.
+        let gone: BTreeMap<String, Json> = std::mem::take(&mut self.data).into_keys().map(|k| (k, Json::Null)).collect();
+        if let Some((_, ctx)) = &self.ctx {
+            ctx.data(gone);
+        }
         self.plugin_status = (false, None);
     }
 

@@ -9,7 +9,7 @@
 use crate::feedback::Feedback;
 use crate::manifest::{ModuleManifest, Slot};
 use async_trait::async_trait;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinHandle;
@@ -59,6 +59,9 @@ pub enum ModuleEvent {
     /// Hold (`on: true`) or release a request that keeps the device from dimming or turning
     /// its screen off. Requests are keyed per module, so one module can hold several.
     KeepAwake { module: String, reason: String, on: bool },
+    /// New values for some of the module's published data (keys without the module id).
+    /// `null` means the value is gone, e.g. because the service disconnected.
+    Data { module: String, values: BTreeMap<String, serde_json::Value> },
 }
 
 /// What a module gets to talk back to the host.
@@ -89,6 +92,14 @@ impl ModuleCtx {
     /// module stops.
     pub fn keep_awake(&self, reason: &str, on: bool) {
         let _ = self.tx.send(ModuleEvent::KeepAwake { module: self.module.clone(), reason: reason.into(), on });
+    }
+
+    /// Publish values declared in the manifest's `data` (only the ones that changed are
+    /// needed). `null` clears one.
+    pub fn data(&self, values: BTreeMap<String, serde_json::Value>) {
+        if !values.is_empty() {
+            let _ = self.tx.send(ModuleEvent::Data { module: self.module.clone(), values });
+        }
     }
 }
 

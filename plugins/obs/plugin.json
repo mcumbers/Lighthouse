@@ -48,5 +48,17 @@
       "settings": [{ "key": "input", "label": "Audio source", "type": "select", "options": "dynamic" }],
       "feedback": { "label": true, "text": true, "active": true, "colour": true }
     }
+  ],
+  "data": [
+    { "key": "scene.current", "label": "Current scene", "type": "text" },
+    { "key": "stream.active", "label": "Streaming", "type": "bool" },
+    { "key": "stream.duration", "label": "Stream time", "type": "duration" },
+    { "key": "stream.dropped", "label": "Dropped frames", "type": "number" },
+    { "key": "record.active", "label": "Recording", "type": "bool" },
+    { "key": "record.paused", "label": "Recording paused", "type": "bool" },
+    { "key": "record.duration", "label": "Recording time", "type": "duration" },
+    { "key": "stats.cpu", "label": "OBS CPU", "type": "number", "unit": "%", "min": 0, "max": 100, "decimals": 1 },
+    { "key": "stats.fps", "label": "FPS", "type": "number", "unit": "fps", "min": 0, "max": 60 },
+    { "key": "stats.render_skipped", "label": "Skipped render frames", "type": "number" }
   ]
 }

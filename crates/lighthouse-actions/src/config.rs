@@ -27,9 +27,10 @@
 //! **Cards.** The screen area above each column is a grid of slots, two wide and four high,
 //! and a column's `cards` place widgets on it: `x` (0-1) and `y` (0-3) are the top-left slot,
 //! `w` and `h` the size in slots. A card can be wider than its column and run on into the
-//! columns after it. `shows` picks the control a card displays (a `dial` or `button`, of this
-//! column or another by its 1-based `column`, or a global button); without it a card shows its
-//! own column's control of the kind its type expects. A column without `cards` gets one ring
+//! columns after it. `shows` picks what a card displays: a `control` (a `dial` or `button`, of
+//! this column or another by its 1-based `column`, or a global button), or a value a module
+//! publishes, as `data` (`obs.stream.duration`). Without it a card shows its own column's
+//! control of the kind its type expects. A column without `cards` gets one ring
 //! card filling it, showing its knob; `"cards": []` leaves it empty. See [`crate::cards`].
 //!
 //! Version 2 configs (pages of controls) are upgraded when read: each page becomes four
@@ -108,11 +109,15 @@ pub struct Card {
     pub settings: serde_json::Value,
 }
 
-/// The control a card displays.
+/// What a card displays: a control, or a value a module publishes.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CardSource {
     /// `dial`, `button`, or a global control (`mix`, `page_left`, `page_right`).
-    pub control: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control: Option<String>,
+    /// A published value, `<module>.<key>`, e.g. `obs.scene.current`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<String>,
     /// For `dial` and `button`: which column, 1-based. None: the card's own column.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub column: Option<usize>,
@@ -310,7 +315,15 @@ fn check_card(where_: &str, c: &Card) -> anyhow::Result<()> {
     anyhow::ensure!((1..=MAX_CARD_WIDTH).contains(&c.w), "{where_}: w must be 1-{MAX_CARD_WIDTH}, got {}", c.w);
     anyhow::ensure!(c.h >= 1 && c.y + c.h <= SLOT_ROWS, "{where_}: h must fit in {SLOT_ROWS} rows (y {} + h {})", c.y, c.h);
     if let Some(s) = &c.shows {
-        anyhow::ensure!(CARD_CONTROLS.contains(&s.control.as_str()), "{where_}: shows unknown control {:?}", s.control);
+        match (&s.control, &s.data) {
+            (Some(control), None) => {
+                anyhow::ensure!(CARD_CONTROLS.contains(&control.as_str()), "{where_}: shows unknown control {control:?}")
+            }
+            (None, Some(data)) => {
+                anyhow::ensure!(data.split_once('.').is_some_and(|(m, k)| !m.is_empty() && !k.is_empty()), "{where_}: data {data:?} should be module.key")
+            }
+            _ => anyhow::bail!("{where_}: shows needs one of control or data"),
+        }
         anyhow::ensure!(s.column != Some(0), "{where_}: columns are numbered from 1");
     }
     anyhow::ensure!(c.settings.is_object(), "{where_}: settings must be an object");
@@ -472,6 +485,9 @@ mod tests {
             (r#"{ "type": "", "w": 1, "h": 1 }"#, "no type"),
             (r#"{ "type": "ring", "w": 1, "h": 1, "shows": { "control": "dial3" } }"#, "unknown control"),
             (r#"{ "type": "ring", "w": 1, "h": 1, "shows": { "control": "dial", "column": 0 } }"#, "column 0"),
+            (r#"{ "type": "value", "w": 1, "h": 1, "shows": { "data": "nodot" } }"#, "data without a module"),
+            (r#"{ "type": "value", "w": 1, "h": 1, "shows": { "data": "obs.x", "control": "dial" } }"#, "both"),
+            (r#"{ "type": "value", "w": 1, "h": 1, "shows": {} }"#, "neither"),
         ] {
             assert!(Config::parse(&cols(&format!(r#"{{ "cards": [{bad}] }}"#))).is_err(), "{why}");
         }

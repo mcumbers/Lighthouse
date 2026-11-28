@@ -262,6 +262,7 @@ fn manifest() -> ModuleManifest {
         },
     ]);
     ModuleManifest {
+        data: vec![],
         id: "system".into(),
         name: "System".into(),
         version: env!("CARGO_PKG_VERSION").into(),

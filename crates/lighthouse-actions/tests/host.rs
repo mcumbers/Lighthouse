@@ -39,6 +39,7 @@ struct Recorder {
 impl ActionModule for Recorder {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest {
+            data: vec![],
             id: "rec".into(),
             name: "Recorder".into(),
             version: String::new(),
@@ -443,6 +444,7 @@ struct Caffeine {
 impl ActionModule for Caffeine {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest {
+            data: vec![],
             id: "caffeine".into(),
             name: "Caffeine".into(),
             version: String::new(),
@@ -644,5 +646,80 @@ async fn a_card_keeps_the_control_it_shows_visible() {
     assert!(!log.lock().unwrap().contains(&HostMsg::Hidden { binding: b.clone() }));
     assert_eq!(host.theme_state()["card1.label"], Value::from("Office"));
     assert!(host.apply(ModuleEvent::Feedback { binding: b.clone(), feedback: Feedback { value: Some(0.0), ..Default::default() } }));
+    host.shutdown().await;
+}
+
+/// A module that publishes values on its own, like a plugin's stats.
+struct Publisher;
+
+#[async_trait]
+impl ActionModule for Publisher {
+    fn manifest(&self) -> ModuleManifest {
+        serde_json::from_value(serde_json::json!({
+            "id": "pub", "name": "Publisher", "actions": [],
+            "data": [
+                { "key": "scene", "label": "Scene" },
+                { "key": "live", "label": "Live", "type": "bool" },
+                { "key": "time", "label": "Time", "type": "duration" },
+                { "key": "cpu", "label": "CPU", "type": "number", "unit": "%", "max": 50, "decimals": 1 }
+            ]
+        }))
+        .unwrap()
+    }
+
+    async fn start(&mut self, ctx: &ModuleCtx) {
+        ctx.data(
+            [("scene", serde_json::json!("Gaming")), ("live", serde_json::json!(true)), ("time", serde_json::json!(3725)), ("cpu", serde_json::json!(12.34))]
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v))
+                .collect(),
+        );
+    }
+
+    async fn handle(&mut self, _msg: HostMsg, _ctx: &ModuleCtx) -> anyhow::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn cards_show_values_modules_publish() {
+    let cfg = config(
+        r#"{ "version": 3, "columns": [
+            { "cards": [
+                { "type": "value", "w": 2, "h": 1, "shows": { "data": "pub.scene" } },
+                { "type": "meter", "y": 1, "w": 2, "h": 2, "shows": { "data": "pub.cpu" }, "settings": { "label": "Load" } },
+                { "type": "status", "y": 3, "w": 1, "h": 1, "shows": { "data": "pub.live" } },
+                { "type": "value", "x": 1, "y": 3, "w": 1, "h": 1, "shows": { "data": "pub.time" } } ] },
+            { "cards": [
+                { "type": "value", "w": 2, "h": 1, "shows": { "data": "pub.nope" } },
+                { "type": "value", "y": 1, "w": 2, "h": 1, "shows": { "data": "gone.x" } },
+                { "type": "value", "y": 2, "w": 2, "h": 1 } ] }
+        ] }"#,
+    );
+    let (mut host, mut rx) = Host::start(&cfg, vec![Box::new(Publisher)]).unwrap();
+    settle(&mut host, &mut rx).await;
+    let problems = host.problems().join("\n");
+    assert!(problems.contains("shows pub.nope, which pub doesn't publish"), "{problems}");
+    assert!(problems.contains("shows gone.x, but there's no module \"gone\""), "{problems}");
+
+    let s = host.theme_state();
+    assert_eq!(s["data.pub.scene"], Value::from("Gaming"), "themes get every value");
+    assert_eq!((&s["card1.label"], &s["card1.display"]), (&Value::from("Scene"), &Value::from("Gaming")));
+    assert_eq!(s["card1.has_data"], Value::from(true));
+    assert_eq!(s["card2.label"], Value::from("Load"), "the label setting wins");
+    assert_eq!((&s["card2.display"], &s["card2.unit"], &s["card2.value"]), (&Value::from("12.3"), &Value::from("%"), &Value::from(25)));
+    assert_eq!(s["card3.on"], Value::from(true));
+    assert_eq!(s["card3.settings.on_text"], Value::from("On"), "status defaults");
+    assert_eq!(s["card4.display"], Value::from("1:02:05"));
+    assert_eq!(s["card5.available"], Value::from(false));
+    assert_eq!(s["card5.display"], Value::from("\u{2013}"), "a dash when there's no value");
+    assert_eq!(s["card7.available"], Value::from(false), "nothing chosen yet");
+
+    // A cleared value goes away, and the change redraws.
+    let clear = ModuleEvent::Data { module: "pub".into(), values: [("live".to_string(), serde_json::Value::Null)].into_iter().collect() };
+    assert!(host.apply(clear.clone()));
+    assert!(!host.apply(clear), "no change the second time");
+    let s = host.theme_state();
+    assert_eq!((&s["card3.on"], &s["card3.available"]), (&Value::from(false), &Value::from(false)));
     host.shutdown().await;
 }

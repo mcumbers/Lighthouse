@@ -29,8 +29,9 @@ straight from disk doesn't work, because the page needs the daemon's API.
   (dropping it on other cards puts it in the nearest free spot) and drag its corner to resize
   it. A card can run on into the next columns. Arrow keys move the selected card, Shift+arrows
   resize it, and Delete removes it. The side panel adds cards (ring, compact knob, button,
-  text, clock) and edits the selected card: its type, which knob or button it shows (any
-  column's, or Mix and the page buttons), and its settings. The device shows the new layout
+  value, meter, status, text, clock) and edits the selected card: its type, what it shows
+  (any column's knob or button, Mix and the page buttons, or, for value, meter and status
+  cards, a value a plugin publishes, listed under the plugin's name), and its settings. The device shows the new layout
   once you save. Moving, inserting or deleting columns keeps cards showing the same columns.
 - **Normal / Alternate.** The Alternate layer edits each control's `alt` bindings, which are
   used while a button bound to **Alternate (hold)** is held. That button is tagged **ALT**.

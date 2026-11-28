@@ -843,6 +843,8 @@
 
   /** What a card shows: { control, column (index, for dial/button), own } or null. */
   function cardShows(col, card) {
+    if (cardType(card.type)?.picks === "nothing") return null;
+    if (card.shows?.data) return { data: card.shows.data };
     const control = card.shows?.control || cardType(card.type)?.shows;
     if (!control) return null;
     if (GLOBAL.includes(control)) return { control };
@@ -850,8 +852,19 @@
     return { control, column: c && c <= columns().length ? c - 1 : col, own: !c };
   }
 
+  /** A published value's module and declaration, from its full key (`obs.scene.current`). */
+  function dataSpec(full) {
+    const dot = full.indexOf(".");
+    const module = state.manifests.find((m) => m.id === full.slice(0, dot));
+    return { module, spec: module?.data?.find((d) => d.key === full.slice(dot + 1)) };
+  }
+
   function describeShows(s) {
     if (!s) return "";
+    if (s.data) {
+      const { module, spec } = dataSpec(s.data);
+      return `${module?.name || s.data.split(".")[0]} · ${spec?.label || s.data}`;
+    }
     if (GLOBAL.includes(s.control)) {
       const cfg = state.config.global?.[s.control];
       const what = cfg?.label || bindings(cfg, s.control).map(([, b]) => summary(b))[0];
@@ -925,7 +938,7 @@
         title: p.skipped ? `Not shown: ${p.skipped}` : shows || type?.description || "",
       },
         el("strong", { textContent: type?.name || `Unknown: ${p.card.type}` }),
-        el("span", { textContent: p.skipped ? `Not shown: ${p.skipped}` : p.card.type === "text" ? p.card.settings?.text || "" : shows }),
+        el("span", { textContent: p.skipped ? `Not shown: ${p.skipped}` : p.card.type === "text" ? p.card.settings?.text || "" : shows || (type?.picks === "anything" ? "Choose what it shows" : "") }),
         el("span", { class: "resize", "aria-hidden": "true" }),
       );
       node.addEventListener("pointerdown", (e) => startDrag(e, node, p));
@@ -1104,15 +1117,17 @@
       commit((c) => {
         Object.assign(c, { type: next.id, w, h });
         delete c.settings;
-        if (c.shows && !next.shows) delete c.shows;
+        // Keep what it shows if the new type can show it.
+        if (next.picks === "nothing" || (c.shows?.data && next.picks !== "anything")) delete c.shows;
       });
     });
     host.append(el("label", { class: "field" }, el("span", { textContent: "Type" }), typeSelect));
 
     // What it shows.
     const shows = cardShows(sel.col, card);
-    if (shows) {
+    if (type && type.picks !== "nothing") {
       const select = el("select");
+      if (!shows) select.append(el("option", { value: "", textContent: "Choose what it shows…" }));
       const ownGroup = el("optgroup", { label: "Under this card" });
       for (const c of ["dial", "button"]) {
         const o = el("option", { value: `own:${c}`, textContent: `This column's ${c === "dial" ? "knob" : "button"} · ${describeShows({ control: c, column: sel.col }).split(" · ")[1]}` });
@@ -1129,11 +1144,34 @@
       const globals = el("optgroup", { label: "Other buttons" });
       for (const g of GLOBAL) globals.append(el("option", { value: g, textContent: describeShows({ control: g }) }));
       select.append(globals);
-      select.value = GLOBAL.includes(shows.control) ? shows.control : shows.own ? `own:${shows.control}` : `col:${shows.column}:${shows.control}`;
+      // Values modules publish (OBS's scene, timers, stats...), for the cards that take them.
+      if (type.picks === "anything") {
+        for (const m of state.manifests) {
+          if (!m.data?.length) continue;
+          const group = el("optgroup", { label: m.name });
+          for (const d of m.data) group.append(el("option", { value: `data:${m.id}.${d.key}`, textContent: d.label }));
+          select.append(group);
+        }
+        // A value from a module that isn't loaded: keep it selectable.
+        if (shows?.data && !dataSpec(shows.data).spec) select.append(el("option", { value: `data:${shows.data}`, textContent: `${shows.data} (not available)` }));
+      }
+      select.value = !shows
+        ? ""
+        : shows.data
+          ? `data:${shows.data}`
+          : GLOBAL.includes(shows.control)
+            ? shows.control
+            : shows.own
+              ? `own:${shows.control}`
+              : `col:${shows.column}:${shows.control}`;
       select.addEventListener("change", () =>
         commit((c) => {
           const v = select.value;
-          if (v.startsWith("own:")) {
+          if (v === "") {
+            delete c.shows;
+          } else if (v.startsWith("data:")) {
+            c.shows = { data: v.slice(5) };
+          } else if (v.startsWith("own:")) {
             const control = v.slice(4);
             if (control === type?.shows) delete c.shows;
             else c.shows = { control };

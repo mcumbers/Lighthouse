@@ -1,4 +1,4 @@
-﻿//! Conformance tests: the daemon's plugin supervisor driving a plugin written with this SDK,
+//! Conformance tests: the daemon's plugin supervisor driving a plugin written with this SDK,
 //! over in-memory pipes, through a real `Host`.
 
 use lighthouse_actions::Host;
@@ -17,10 +17,12 @@ use tokio::io::BufReader;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 /// Counts turns per binding; shows the count as the value and `start` from the settings.
+/// Publishes the number of turns so far as `turns`.
 #[derive(Default)]
 struct Counter {
     start: i64,
     counts: std::collections::HashMap<String, i64>,
+    turns: i64,
 }
 
 impl Counter {
@@ -35,6 +37,7 @@ impl Plugin for Counter {
     async fn initialize(&mut self, settings: Json, host: &PluginHost) -> anyhow::Result<()> {
         self.start = settings.get("start").and_then(|v| v.as_i64()).unwrap_or(0);
         host.status(true, Some("Counting"));
+        host.data([("turns", json!(0))]);
         Ok(())
     }
     async fn binding_added(&mut self, b: Binding, host: &PluginHost) {
@@ -43,6 +46,8 @@ impl Plugin for Counter {
     async fn turn(&mut self, binding: &str, delta: i32, host: &PluginHost) {
         *self.counts.entry(binding.into()).or_insert(self.start) += delta as i64;
         self.report(binding, host);
+        self.turns += delta.abs() as i64;
+        host.data([("turns", json!(self.turns))]);
     }
     async fn press(&mut self, binding: &str, host: &PluginHost) {
         self.counts.insert(binding.into(), 0);
@@ -55,6 +60,7 @@ impl Plugin for Counter {
 
 fn manifest() -> ModuleManifest {
     ModuleManifest {
+        data: vec![serde_json::from_value(json!({ "key": "turns", "label": "Turns", "type": "number" })).unwrap()],
         id: "counter".into(),
         name: "Counter".into(),
         version: "1".into(),
@@ -127,6 +133,10 @@ fn text(host: &Host, control: &str) -> String {
     }
 }
 
+fn turns(host: &Host) -> Option<Value> {
+    host.theme_state().get("data.counter.turns").cloned()
+}
+
 fn connected(host: &Host) -> bool {
     matches!(host.theme_state().get("module.counter.connected"), Some(Value::Bool(true)))
 }
@@ -148,6 +158,7 @@ async fn bindings_turns_and_feedback_flow_through_a_plugin() {
     host.input(turn(1, 2));
     until(&mut host, &mut rx, |h| text(h, "dial1") == "15").await;
     assert_eq!(text(&host, "dial2"), "10");
+    until(&mut host, &mut rx, |h| turns(h) == Some(Value::from(5))).await;
     assert_eq!(plugin.state().message.as_deref(), Some("Counting"));
 
     let options = plugin.options("count", "thing", json!({})).await.unwrap();
@@ -171,6 +182,8 @@ async fn a_new_host_takes_over_without_restarting_the_plugin() {
     let (mut new, mut new_rx) = Host::start(&config(), vec![plugin.module()]).unwrap();
     old.shutdown().await;
     until(&mut new, &mut new_rx, |h| text(h, "dial1") == "4" && connected(h)).await;
+    // Its published values came along too.
+    until(&mut new, &mut new_rx, |h| turns(h) == Some(Value::from(4))).await;
 
     // The old host leaving didn't remove the bindings the new one owns.
     new.input(turn(1, 1));
@@ -191,9 +204,13 @@ async fn a_crashed_plugin_restarts_and_gets_its_bindings_back() {
     until(&mut host, &mut rx, |h| text(h, "dial1") == "7" && connected(h)).await;
     assert_eq!(l.launches.load(Ordering::SeqCst), 2);
 
-    // New settings restart it at once.
+    host.input(turn(1, 3));
+    until(&mut host, &mut rx, |h| turns(h) == Some(Value::from(3))).await;
+
+    // New settings restart it at once. The old run's values are cleared, then the new run
+    // publishes its own.
     plugin.configure(json!({ "start": 2 }));
-    until(&mut host, &mut rx, |h| text(h, "dial1") == "2").await;
+    until(&mut host, &mut rx, |h| text(h, "dial1") == "2" && turns(h) == Some(Value::from(0))).await;
     assert_eq!(l.launches.load(Ordering::SeqCst), 3);
 
     host.shutdown().await;

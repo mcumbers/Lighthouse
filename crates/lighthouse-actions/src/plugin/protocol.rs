@@ -3,17 +3,18 @@
 //!
 //! | Direction | Method | Kind | Params |
 //! |---|---|---|---|
-//! | host â†’ plugin | `initialize` | request | `{ lighthouse, protocol, settings }` |
-//! | host â†’ plugin | `binding.added` | notification | `{ binding, action, control, settings }` |
-//! | host â†’ plugin | `binding.removed`, `binding.visible`, `binding.hidden` | notification | `{ binding }` |
-//! | host â†’ plugin | `press`, `release` | notification | `{ binding }` |
-//! | host â†’ plugin | `turn` | request (the reply is the ack) | `{ binding, delta }` |
-//! | host â†’ plugin | `options` | request | `{ action, field, settings }` â†’ `[{ value, label }]` |
-//! | host â†’ plugin | `shutdown` | request | `{}` |
-//! | plugin â†’ host | `feedback` | notification | `{ binding, value?, label?, text?, active?, colour?, data? }` |
-//! | plugin â†’ host | `status` | notification | `{ connected, message? }` |
-//! | plugin â†’ host | `wake` | notification | `{}` |
-//! | plugin â†’ host | `keep_awake` | notification | `{ reason, on }` |
+//! | host → plugin | `initialize` | request | `{ lighthouse, protocol, settings }` |
+//! | host → plugin | `binding.added` | notification | `{ binding, action, control, settings }` |
+//! | host → plugin | `binding.removed`, `binding.visible`, `binding.hidden` | notification | `{ binding }` |
+//! | host → plugin | `press`, `release` | notification | `{ binding }` |
+//! | host → plugin | `turn` | request (the reply is the ack) | `{ binding, delta }` |
+//! | host → plugin | `options` | request | `{ action, field, settings }` → `[{ value, label }]` |
+//! | host → plugin | `shutdown` | request | `{}` |
+//! | plugin → host | `feedback` | notification | `{ binding, value?, label?, text?, active?, colour?, data? }` |
+//! | plugin → host | `status` | notification | `{ connected, message? }` |
+//! | plugin → host | `wake` | notification | `{}` |
+//! | plugin → host | `keep_awake` | notification | `{ reason, on }` |
+//! | plugin → host | `data` | notification | `{ values: { key: value or null } }` |
 
 use crate::feedback::Feedback;
 use crate::manifest::Slot;
@@ -39,6 +40,7 @@ pub mod method {
     pub const STATUS: &str = "status";
     pub const WAKE: &str = "wake";
     pub const KEEP_AWAKE: &str = "keep_awake";
+    pub const DATA: &str = "data";
 }
 
 /// JSON-RPC error codes used here.
@@ -182,6 +184,11 @@ pub struct StatusParams {
 pub struct KeepAwakeParams {
     pub reason: String,
     pub on: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DataParams {
+    pub values: std::collections::BTreeMap<String, Json>,
 }
 
 #[cfg(test)]

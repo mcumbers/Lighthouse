@@ -8,6 +8,11 @@
 //! - `mute`: mute or unmute an audio source; red while muted.
 //!
 //! Everything follows OBS: changes made in OBS itself show up on the device too.
+//!
+//! Published values for cards (plugin.json `data`): the current scene, whether streaming and
+//! recording are on and for how long, dropped and skipped frames, OBS's CPU use and frame
+//! rate. Events update them at once; the timers and stats are polled every second. They're
+//! cleared while OBS is offline.
 
 mod obs;
 
@@ -16,6 +21,7 @@ use obs::{Event, Obs};
 use serde_json::{Value as Json, json};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
@@ -73,6 +79,8 @@ struct State {
     recording: bool,
     streaming: bool,
     audio: HashMap<String, Audio>,
+    /// Values last sent to Lighthouse, so only changes are sent.
+    published: HashMap<String, Json>,
 }
 
 impl State {
@@ -141,6 +149,31 @@ impl State {
         }
     }
 
+    /// Send the values that changed.
+    fn publish(&mut self, host: &Host, values: Vec<(&str, Json)>) {
+        let changed: Vec<(String, Json)> = values
+            .into_iter()
+            .filter(|(k, v)| self.published.get(*k) != Some(v))
+            .map(|(k, v)| (k.to_string(), v))
+            .collect();
+        for (k, v) in &changed {
+            self.published.insert(k.clone(), v.clone());
+        }
+        host.data(changed);
+    }
+
+    /// The values that follow OBS's events.
+    fn publish_state(&mut self, host: &Host) {
+        let scene = self.scene.clone().map(Json::from).unwrap_or(Json::Null);
+        let values = vec![("scene.current", scene), ("stream.active", json!(self.streaming)), ("record.active", json!(self.recording))];
+        self.publish(host, values);
+    }
+
+    /// OBS went away: clear everything published.
+    fn unpublish(&mut self, host: &Host) {
+        host.data(self.published.drain().map(|(k, _)| (k, Json::Null)));
+    }
+
     fn report(&self, host: &Host, filter: impl Fn(&Act) -> bool) {
         for (id, act) in &self.bindings {
             if filter(act) {
@@ -148,6 +181,11 @@ impl State {
             }
         }
     }
+}
+
+/// OBS's durations are in milliseconds.
+fn seconds(ms: &Json) -> u64 {
+    ms.as_u64().unwrap_or(0) / 1000
 }
 
 fn input_label(input: &str) -> String {
@@ -188,6 +226,7 @@ struct ObsPlugin {
     state: Arc<Mutex<State>>,
     obs: Option<Obs>,
     events: Option<JoinHandle<()>>,
+    poll: Option<JoinHandle<()>>,
 }
 
 impl ObsPlugin {
@@ -233,7 +272,44 @@ impl ObsPlugin {
         for input in inputs {
             Self::fetch_audio(obs, state, &input).await;
         }
-        state.lock().unwrap().report(host, |_| true);
+        let mut s = state.lock().unwrap();
+        s.report(host, |_| true);
+        s.publish_state(host);
+    }
+
+    /// Every second while connected: the stream and recording timers and OBS's stats.
+    async fn poll(obs: Obs, state: Arc<Mutex<State>>, host: Host) {
+        let mut tick = tokio::time::interval(Duration::from_secs(1));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tick.tick().await;
+            if !state.lock().unwrap().connected {
+                continue;
+            }
+            let (stats, stream, record) = tokio::join!(
+                obs.request("GetStats", json!({})),
+                obs.request("GetStreamStatus", json!({})),
+                obs.request("GetRecordStatus", json!({})),
+            );
+            let mut values = Vec::new();
+            if let Ok(v) = stats {
+                values.push(("stats.cpu", json!(v["cpuUsage"].as_f64().unwrap_or(0.0))));
+                values.push(("stats.fps", json!(v["activeFps"].as_f64().unwrap_or(0.0).round())));
+                values.push(("stats.render_skipped", json!(v["renderSkippedFrames"].as_u64().unwrap_or(0))));
+            }
+            if let Ok(v) = stream {
+                values.push(("stream.duration", json!(seconds(&v["outputDuration"]))));
+                values.push(("stream.dropped", json!(v["outputSkippedFrames"].as_u64().unwrap_or(0))));
+            }
+            if let Ok(v) = record {
+                values.push(("record.duration", json!(seconds(&v["outputDuration"]))));
+                values.push(("record.paused", json!(v["outputPaused"].as_bool().unwrap_or(false))));
+            }
+            let mut s = state.lock().unwrap();
+            if s.connected {
+                s.publish(&host, values);
+            }
+        }
     }
 
     /// Follow the connection and OBS's events.
@@ -256,7 +332,9 @@ impl ObsPlugin {
                         last_reason = reason;
                     }
                     if was {
-                        state.lock().unwrap().report(&host, |_| true);
+                        let mut s = state.lock().unwrap();
+                        s.report(&host, |_| true);
+                        s.unpublish(&host);
                     }
                 }
                 Event::Obs { kind, data } => {
@@ -266,14 +344,19 @@ impl ObsPlugin {
                         "CurrentProgramSceneChanged" => {
                             s.scene = data["sceneName"].as_str().map(String::from);
                             s.report(&host, |a| matches!(a, Act::Scene { .. }));
+                            s.publish_state(&host);
                         }
                         "RecordStateChanged" => {
                             s.recording = data["outputActive"].as_bool().unwrap_or(false);
                             s.report(&host, |a| *a == Act::Record);
+                            let paused = data["outputState"].as_str() == Some("OBS_WEBSOCKET_OUTPUT_PAUSED");
+                            s.publish(&host, vec![("record.paused", json!(paused))]);
+                            s.publish_state(&host);
                         }
                         "StreamStateChanged" => {
                             s.streaming = data["outputActive"].as_bool().unwrap_or(false);
                             s.report(&host, |a| *a == Act::Stream);
+                            s.publish_state(&host);
                         }
                         "InputVolumeChanged" => {
                             if let Some(a) = s.audio.get_mut(&name) {
@@ -304,6 +387,7 @@ impl Plugin for ObsPlugin {
         let obs = Obs::start(url.clone(), password, tx);
         host.status(false, Some(&format!("Connecting to {url}")));
         self.events = Some(tokio::spawn(Self::follow(rx, obs.clone(), self.state.clone(), host.clone())));
+        self.poll = Some(tokio::spawn(Self::poll(obs.clone(), self.state.clone(), host.clone())));
         self.obs = Some(obs);
         Ok(())
     }
@@ -412,7 +496,7 @@ impl Plugin for ObsPlugin {
 
     async fn shutdown(&mut self, _host: &Host) {
         self.obs = None; // closes the connection
-        if let Some(t) = self.events.take() {
+        for t in [self.events.take(), self.poll.take()].into_iter().flatten() {
             t.abort();
         }
     }
@@ -420,7 +504,7 @@ impl Plugin for ObsPlugin {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> anyhow::Result<()> {
-    let plugin = ObsPlugin { state: Default::default(), obs: None, events: None };
+    let plugin = ObsPlugin { state: Default::default(), obs: None, events: None, poll: None };
     lighthouse_plugin::run(plugin).await
 }
 

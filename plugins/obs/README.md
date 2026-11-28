@@ -15,6 +15,23 @@ device too.
 Scenes and audio sources are picked from lists that come from OBS, so OBS has to be running
 while you set them up.
 
+It also publishes these values for screen cards (Value, Meter and Status cards, under
+"OBS Studio" in **Shows**). The scene and on/off states update the moment they change in
+OBS; the timers and stats update every second. While OBS is offline, cards show a dash.
+
+| Value | Key | Type |
+|---|---|---|
+| Current scene | `obs.scene.current` | text |
+| Streaming | `obs.stream.active` | on/off |
+| Stream time | `obs.stream.duration` | duration |
+| Dropped frames | `obs.stream.dropped` | number (frames the stream skipped) |
+| Recording | `obs.record.active` | on/off |
+| Recording paused | `obs.record.paused` | on/off |
+| Recording time | `obs.record.duration` | duration |
+| OBS CPU | `obs.stats.cpu` | number, % |
+| FPS | `obs.stats.fps` | number |
+| Skipped render frames | `obs.stats.render_skipped` | number |
+
 ## Setup
 
 1. In OBS (version 28 or later), open **Tools → WebSocket Server Settings** and turn on

@@ -50,7 +50,7 @@ bindings are sent to the running process, so connections such as OBS's stay up.
 |---|---|
 | Lighthouse starts | Each plugin starts and gets `initialize`, then a `binding.added` for each of its bindings |
 | A config is saved | The plugin gets `binding.added` for the new bindings and `binding.removed` for the ones that are gone. An id it already had may be added again, which is a replace |
-| It crashes or exits | It is restarted after 1 s, then 2, 4, up to 30 s between tries. The delay resets after it has run for a minute. Each restart replays every binding. Meanwhile the module shows as disconnected, with the reason |
+| It crashes or exits | It is restarted after 1 s, then 2, 4, up to 30 s between tries. The delay resets after it has run for a minute. Each restart replays every binding. Meanwhile the module shows as disconnected, with the reason, and its published values are cleared |
 | Its settings are saved | It gets `shutdown` and is started again at once with the new settings |
 | Lighthouse stops | It gets `shutdown`. Two seconds later its stdin is closed, and it is ended if it's still running |
 
@@ -91,6 +91,7 @@ Logs go to **stderr**. Each line lands in Lighthouse's log, tagged with the plug
 | `run` | The program and its arguments, started in the plugin's folder. A path (`./run.sh`, `bin/tool`) is relative to the folder. A bare name is looked for in the folder, then next to the Lighthouse executable (where plugins built with Lighthouse end up), then on the PATH. `["python", "main.py"]` works too |
 | `settings` | The plugin's own settings form; its values arrive in `initialize` |
 | `actions` | What can be bound, in the same format as built-in modules' manifests ([`actions-design.md`](actions-design.md), "What a module declares") |
+| `data` | Optional: values the plugin publishes for cards to show, not tied to any knob or button (see below) |
 
 **Form fields** (`settings` of the plugin and of each action):
 - **Types:** `text`, `number`, `select`, `checkbox`, `colour`, `secret`.
@@ -110,6 +111,30 @@ Logs go to **stderr**. Each line lands in Lighthouse's log, tagged with the plug
 **Feedback.** `feedback` says which fields an action reports. `value` gives a range:
 `{ "min", "max", "optimistic", "per_tick", "per_tick_setting" }`. With `optimistic`, the
 screen moves the value as soon as the knob turns, before the plugin answers.
+
+**Published values.** `data` lists values the plugin knows about on its own, such as OBS's
+current scene or how long it's been streaming. Screen cards (Value, Meter and Status) can show
+any of them; the settings UI lists them under the plugin's name.
+
+```json
+"data": [
+  { "key": "scene.current", "label": "Current scene", "type": "text" },
+  { "key": "stream.active", "label": "Streaming", "type": "bool" },
+  { "key": "stream.duration", "label": "Stream time", "type": "duration" },
+  { "key": "stats.cpu", "label": "OBS CPU", "type": "number", "unit": "%", "min": 0, "max": 100, "decimals": 1 }
+]
+```
+
+- **`key`:** letters, digits, `.`, `_` and `-`. A card refers to it as `<plugin id>.<key>`,
+  e.g. `obs.stream.duration`.
+- **`type`:** `text` (the default), `number`, `bool` or `duration` (seconds, shown as
+  `1:02:05` or `4:05`).
+- **Numbers:** `unit` is shown after the value, `decimals` sets the decimal places (default
+  0), and `min`/`max` give the range a Meter card fills (default 0-100).
+
+Send values with the `data` notification below, whenever they change. Send `null` for a value
+that no longer means anything, such as when the plugin loses its service: cards then show a
+dash. Lighthouse keeps the latest of each, so a value sent once stays shown.
 
 ## Protocol
 
@@ -138,6 +163,7 @@ report feedback.
 | `status` | `{ connected, message? }` | The plugin's own connection (to OBS, a server, ...), shown in the settings UI and to themes as `module.<id>.connected` / `.message` |
 | `wake` | `{}` | Wake the device from dimming or screen-off |
 | `keep_awake` | `{ reason, on }` | Hold or release a request that stops the device dimming or turning its screen off. Released automatically if the plugin stops |
+| `data` | `{ values: { key: value } }` | New values for keys declared in `data` (only the ones that changed are needed). `null` clears one. All of them are cleared if the plugin stops. The screen always shows the latest, so more than about 15 updates a second is wasted |
 
 A session, abridged:
 
@@ -150,6 +176,7 @@ A session, abridged:
 
 {"jsonrpc":"2.0","method":"binding.added","params":{"binding":"c0.button.press","action":"record","control":"button","settings":{}}}
 {"jsonrpc":"2.0","method":"feedback","params":{"binding":"c0.button.press","label":"Record","text":"Stopped","active":false}}
+{"jsonrpc":"2.0","method":"data","params":{"values":{"scene.current":"Gaming","stream.active":false}}}
 
 {"jsonrpc":"2.0","id":2,"method":"turn","params":{"binding":"c1.dial.knob","delta":3}}
 {"jsonrpc":"2.0","method":"feedback","params":{"binding":"c1.dial.knob","value":62,"text":"-8.1 dB"}}

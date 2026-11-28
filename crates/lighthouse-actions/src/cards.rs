@@ -13,11 +13,27 @@ pub struct CardType {
     pub default_size: (u8, u8),
     /// Smallest size the theme lays out properly.
     pub min_size: (u8, u8),
-    /// The control kind shown when `shows` isn't set (`dial` or `button`); None for cards
-    /// that show no control.
+    /// The control kind shown when `shows` isn't set (`dial` or `button`).
     pub shows: Option<&'static str>,
+    /// What `shows` may pick.
+    pub picks: Picks,
     /// Settings form, in the same field format as action settings.
     pub settings: Vec<Value>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Picks {
+    /// The card shows nothing (text, clock).
+    Nothing,
+    /// A knob or button.
+    Controls,
+    /// A knob, a button, or a value a module publishes.
+    Anything,
+}
+
+fn label_field() -> Value {
+    json!({ "key": "label", "label": "Label", "type": "text", "placeholder": "From what it shows" })
 }
 
 pub fn card_types() -> Vec<CardType> {
@@ -29,6 +45,7 @@ pub fn card_types() -> Vec<CardType> {
             default_size: (2, 4),
             min_size: (2, 3),
             shows: Some("dial"),
+            picks: Picks::Controls,
             settings: vec![],
         },
         CardType {
@@ -38,6 +55,7 @@ pub fn card_types() -> Vec<CardType> {
             default_size: (2, 2),
             min_size: (2, 1),
             shows: Some("dial"),
+            picks: Picks::Controls,
             settings: vec![],
         },
         CardType {
@@ -47,7 +65,50 @@ pub fn card_types() -> Vec<CardType> {
             default_size: (1, 1),
             min_size: (1, 1),
             shows: Some("button"),
+            picks: Picks::Controls,
             settings: vec![],
+        },
+        CardType {
+            id: "value",
+            name: "Value",
+            description: "A value as text with its label, such as a scene name or a stream's time.",
+            default_size: (2, 1),
+            min_size: (1, 1),
+            shows: None,
+            picks: Picks::Anything,
+            settings: vec![label_field()],
+        },
+        CardType {
+            id: "meter",
+            name: "Meter",
+            description: "A number as a ring or a bar, such as CPU use or a level.",
+            default_size: (2, 2),
+            min_size: (1, 1),
+            shows: None,
+            picks: Picks::Anything,
+            settings: vec![
+                label_field(),
+                json!({ "key": "style", "label": "Style", "type": "select", "default": "ring", "options": [
+                    { "value": "ring", "label": "Ring" },
+                    { "value": "bar", "label": "Bar" },
+                ] }),
+            ],
+        },
+        CardType {
+            id: "status",
+            name: "Status",
+            description: "On or off, in a colour of your choice, such as LIVE or REC.",
+            default_size: (1, 1),
+            min_size: (1, 1),
+            shows: None,
+            picks: Picks::Anything,
+            settings: vec![
+                label_field(),
+                json!({ "key": "on_text", "label": "Text when on", "type": "text", "default": "On" }),
+                json!({ "key": "off_text", "label": "Text when off", "type": "text", "default": "Off" }),
+                json!({ "key": "on_colour", "label": "Colour when on", "type": "colour", "default": "#e5394f" }),
+                json!({ "key": "off_colour", "label": "Colour when off", "type": "colour", "default": "#2a2638" }),
+            ],
         },
         CardType {
             id: "text",
@@ -56,6 +117,7 @@ pub fn card_types() -> Vec<CardType> {
             default_size: (2, 1),
             min_size: (1, 1),
             shows: None,
+            picks: Picks::Nothing,
             settings: vec![
                 json!({ "key": "text", "label": "Text", "type": "text", "placeholder": "e.g. Stream" }),
                 json!({ "key": "size", "label": "Size", "type": "select", "default": "medium", "options": [
@@ -72,6 +134,7 @@ pub fn card_types() -> Vec<CardType> {
             default_size: (2, 1),
             min_size: (2, 1),
             shows: None,
+            picks: Picks::Nothing,
             settings: vec![
                 json!({ "key": "format", "label": "Format", "type": "select", "default": "24h", "options": [
                     { "value": "24h", "label": "24-hour (14:05)" },

@@ -181,9 +181,19 @@ next ones, so the whole config is one grid two slots per column wide.
   older configs look as they did. `"cards": []` leaves a column empty. The settings UI only
   writes `cards` for columns whose layout has changed.
 - **Card types** (`crates/lighthouse-actions/src/cards.rs`, `GET /api/cards`): `ring` (2×4 by
-  default, at least 2×3), `knob` (compact, 2×2, at least 2×1), `button` (1×1), `text` (2×1,
+  default, at least 2×3), `knob` (compact, 2×2, at least 2×1), `button` (1×1), `value` (2×1),
+  `meter` (2×2, a ring or a bar), `status` (1×1, on/off texts and colours), `text` (2×1,
   settings `text` and `size`) and `clock` (2×1, settings `format` 12h/24h and `date`). Each
-  type lists its default and smallest sizes and its settings form.
+  type lists its default and smallest sizes, its settings form, and what it can show
+  (`picks`: nothing, controls, or anything).
+- **Published values** (added 2026-11-28). Modules can publish values that aren't tied to a
+  binding, declared in their manifest's `data` (key, label, type text/number/bool/duration,
+  unit, min/max, decimals) and sent with `ModuleCtx::data` (plugins: the `data`
+  notification). The host keeps the latest of each. Value, meter and status cards show one
+  with `"shows": { "data": "obs.stream.duration" }`, and themes also get every value as
+  `data.<module>.<key>`. A plugin's values are cleared when it stops. Value, meter and status
+  cards can show a control too: its text (or a knob's value), its 0-100 value, and whether
+  it's active. See [`plugins.md`](plugins.md).
 - **Height.** Cards normally sit under the group heading strip. A card whose columns are all
   ungrouped also gets the heading's space, so its rows are a little taller. A card that
   touches a grouped column uses the grouped rows.

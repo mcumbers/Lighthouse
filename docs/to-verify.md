@@ -4,6 +4,12 @@ Things that were committed before they could be tested on the Mix Create, OBS or
 MacBook. Check an item off (or note what went wrong) once it's been tried, and delete it once
 it's settled.
 
+## Plugin values on cards (2026-11-28)
+
+Windows with OBS and the Mix Create: confirmed 2026-11-28.
+
+- [ ] MacBook: OBS's values on Value, Meter and Status cards, and the example plugin's values with `--plugins examples/plugins` (after changing `python` to `python3`).
+
 ## Screen cards (2026-11-28)
 
 Windows with the Mix Create: confirmed 2026-11-28.

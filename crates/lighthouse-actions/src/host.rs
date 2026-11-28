@@ -25,7 +25,9 @@
 //! partly on screen: its position relative to the window (it may start off the left edge),
 //! whether it can use the full height (every column it covers is ungrouped), and the state of
 //! the control it shows, wherever that control's column is. Bindings shown by a visible card
-//! count as on screen.
+//! count as on screen. A card can show a value a module publishes instead (its manifest's
+//! `data`); the host keeps the latest of each, and themes get them all as `data.<module>.<key>`
+//! too.
 //!
 //! **Screen actions.** The host also provides `lighthouse.screen_brightness` (knob: turn to
 //! change the Mix Create's screen brightness; whole-knob press turns the screen on or off) and
@@ -55,6 +57,7 @@ pub const HOST_MODULE: &str = "lighthouse";
 /// The host's own actions, listed alongside module manifests (e.g. for the settings UI).
 pub fn host_manifest() -> ModuleManifest {
     ModuleManifest {
+        data: vec![],
         id: HOST_MODULE.into(),
         name: "Lighthouse".into(),
         version: env!("CARGO_PKG_VERSION").into(),
@@ -192,6 +195,8 @@ enum CardShows {
     Column { index: usize, button: bool },
     /// `mix`, `page_left` or `page_right`.
     Global(String),
+    /// A value a module publishes: (module, key).
+    Data(String, String),
 }
 
 /// A card placed on the grid of all the columns' slots.
@@ -227,6 +232,8 @@ pub struct Host {
     feedback: HashMap<BindingId, Feedback>,
     status: BTreeMap<String, Status>,
     cards: Vec<PlacedCard>,
+    /// The latest value of everything modules publish, by module then key.
+    data: BTreeMap<String, BTreeMap<String, serde_json::Value>>,
     /// Column bindings currently shown: the window's columns and what visible cards show.
     on_screen: HashSet<BindingId>,
     /// Index of the leftmost visible column.
@@ -273,6 +280,7 @@ impl Host {
             feedback: HashMap::new(),
             status: BTreeMap::new(),
             cards: Vec::new(),
+            data: BTreeMap::new(),
             on_screen: HashSet::new(),
             offset: 0,
             pressed: [false; 4],
@@ -339,10 +347,23 @@ impl Host {
                     taken[c] = true;
                 }
 
-                let control = card.shows.as_ref().map(|s| s.control.as_str()).or(kind.shows);
-                let shows = match control {
-                    None => CardShows::Nothing,
-                    Some(c @ ("dial" | "button")) => {
+                let data = card.shows.as_ref().and_then(|s| s.data.as_deref());
+                let control = card.shows.as_ref().and_then(|s| s.control.as_deref()).or(kind.shows);
+                let shows = match (data, control) {
+                    _ if kind.picks == cards::Picks::Nothing => CardShows::Nothing,
+                    (Some(full), _) => {
+                        let (module, key) = full.split_once('.').unwrap_or((full, ""));
+                        match self.modules.get(module) {
+                            None => self.problems.push(format!("{where_}: shows {full}, but there's no module {module:?}")),
+                            Some(m) if m.manifest.data_spec(key).is_none() => {
+                                self.problems.push(format!("{where_}: shows {full}, which {module} doesn't publish"))
+                            }
+                            Some(_) => {}
+                        }
+                        CardShows::Data(module.to_string(), key.to_string())
+                    }
+                    (None, None) => CardShows::Nothing,
+                    (None, Some(c @ ("dial" | "button"))) => {
                         let wanted = card.shows.as_ref().and_then(|s| s.column).map(|c| c - 1);
                         let index = match wanted {
                             Some(w) if w >= n => {
@@ -354,7 +375,7 @@ impl Host {
                         };
                         CardShows::Column { index, button: c == "button" }
                     }
-                    Some(global) => CardShows::Global(global.to_string()),
+                    (None, Some(global)) => CardShows::Global(global.to_string()),
                 };
 
                 // Settings with defaults from the card type's form.
@@ -790,6 +811,14 @@ impl Host {
                 }
                 false
             }
+            ModuleEvent::Data { module, values } => {
+                let store = self.data.entry(module).or_default();
+                let mut changed = false;
+                for (key, value) in values {
+                    changed |= if value.is_null() { store.remove(&key).is_some() } else { store.insert(key, value.clone()) != Some(value) };
+                }
+                changed
+            }
         }
     }
 
@@ -892,6 +921,11 @@ impl Host {
         for (module, st) in &self.status {
             s.insert(format!("module.{module}.connected"), Value::from(st.connected));
             s.insert(format!("module.{module}.message"), Value::from(st.message.clone().unwrap_or_default()));
+        }
+        for (module, values) in &self.data {
+            for (key, v) in values {
+                s.insert(format!("data.{module}.{key}"), json_value(v));
+            }
         }
         self.cards_state(&mut s, &chrono::Local::now());
         s
@@ -1000,8 +1034,11 @@ impl Host {
                     };
                     (self.global.get(id), false, name.to_string(), false, None)
                 }
+                CardShows::Data(..) => (None, false, String::new(), false, None),
             };
-            s.insert(k("has_control"), Value::from(card.shows != CardShows::Nothing));
+            let shows_control = matches!(card.shows, CardShows::Column { .. } | CardShows::Global(_));
+            s.insert(k("has_control"), Value::from(shows_control));
+            s.insert(k("has_data"), Value::from(matches!(card.shows, CardShows::Data(..))));
             self.control_state(s, &p, layout.unwrap_or(&empty), knob, default_label);
             if let Some(button) = column_button {
                 let fb = self.fb(button.press.as_ref());
@@ -1019,6 +1056,55 @@ impl Host {
                 _ => Rgb(42, 38, 56),
             };
             s.insert(k("colour"), Value::from(format!("#{:02x}{:02x}{:02x}", colour.0, colour.1, colour.2)));
+
+            // One reading for the value, meter and status cards, from a control or a value:
+            // `display` (text), `value` (0-100), `on`, `unit` and `available`.
+            let get = |field: &str| s.get(&k(field)).cloned();
+            let (display, percent, on, unit, available, label) = match &card.shows {
+                CardShows::Data(module, key) => {
+                    let spec = self.modules.get(module).and_then(|m| m.manifest.data_spec(key));
+                    let v = self.data.get(module).and_then(|d| d.get(key));
+                    let display = match (spec, v) {
+                        (Some(spec), Some(v)) => spec.format(v),
+                        (None, Some(v)) => json_value(v).display(),
+                        _ => String::new(),
+                    };
+                    let percent = spec.zip(v).and_then(|(spec, v)| spec.percent(v)).unwrap_or(0.0);
+                    let on = v.is_some_and(|v| match v {
+                        serde_json::Value::Bool(b) => *b,
+                        serde_json::Value::Number(n) => n.as_f64().unwrap_or(0.0) != 0.0,
+                        serde_json::Value::String(t) => !t.is_empty(),
+                        _ => false,
+                    });
+                    let unit = spec.and_then(|s| s.unit.clone()).unwrap_or_default();
+                    let label = spec.map(|s| s.label.clone()).unwrap_or_else(|| key.clone());
+                    (display, percent, on, unit, v.is_some(), label)
+                }
+                _ => {
+                    let text = get("text").map(|v| v.display()).unwrap_or_default();
+                    let value = match get("value") {
+                        Some(Value::Number(n)) => n,
+                        _ => 0.0,
+                    };
+                    // A knob without text of its own shows its value as a percentage.
+                    let (display, unit) = match (text.is_empty(), knob) {
+                        (false, _) => (text, ""),
+                        (true, true) => (value.to_string(), "%"),
+                        (true, false) => (String::new(), ""),
+                    };
+                    let on = get("active") == Some(Value::from(true));
+                    let bound = get("bound") == Some(Value::from(true));
+                    let label = get("label").map(|v| v.display()).unwrap_or_default();
+                    (display, value, on, unit.to_string(), bound, label)
+                }
+            };
+            let label = card.settings.get("label").and_then(|l| l.as_str()).filter(|l| !l.trim().is_empty()).map(String::from).unwrap_or(label);
+            s.insert(k("label"), Value::from(label));
+            s.insert(k("display"), Value::from(if available { display } else { "\u{2013}".to_string() }));
+            s.insert(k("value"), Value::from(percent.round()));
+            s.insert(k("on"), Value::from(on));
+            s.insert(k("unit"), Value::from(if available { unit } else { String::new() }));
+            s.insert(k("available"), Value::from(available));
 
             if let Some(settings) = card.settings.as_object() {
                 for (key, v) in settings {
