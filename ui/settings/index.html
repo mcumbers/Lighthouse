@@ -25,9 +25,9 @@
     </div>
 
     <div class="save-area">
-      <span class="dirty-note" id="dirty-note" hidden>Unsaved changes</span>
-      <button type="button" class="ghost" id="revert" disabled>Revert</button>
-      <button type="button" class="primary" id="save" disabled>Save</button>
+      <span class="save-state" id="save-state" role="status" aria-live="polite"></span>
+      <button type="button" class="ghost" id="undo" disabled title="Undo (Ctrl+Z)">Undo</button>
+      <button type="button" class="ghost" id="redo" disabled title="Redo (Ctrl+Y or Ctrl+Shift+Z)">Redo</button>
     </div>
   </header>
 

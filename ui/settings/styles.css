@@ -363,7 +363,9 @@ dialog form { display: flex; flex-direction: column; max-height: calc(100vh - 66
 .save-area { display: flex; align-items: center; gap: 8px; }
 .status { margin-left: auto; }
 .status.preview .dot { background: #7aa7ff; }
-.dirty-note { color: var(--accent); font-size: 13px; }
+.save-state { color: var(--muted); font-size: 13px; white-space: nowrap; }
+.save-state.pending { color: var(--accent); }
+.save-state.error { color: var(--danger); max-width: 360px; overflow: hidden; text-overflow: ellipsis; }
 
 .offline {
   margin: 16px 24px 0; padding: 12px 16px; border-radius: var(--radius);

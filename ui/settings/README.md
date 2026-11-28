@@ -32,7 +32,7 @@ straight from disk doesn't work, because the page needs the daemon's API.
   value, meter, status, text, clock) and edits the selected card: its type, what it shows
   (any column's knob or button, Mix and the page buttons, or, for value, meter and status
   cards, a value a plugin publishes, listed under the plugin's name), and its settings. The device shows the new layout
-  once you save. Moving, inserting or deleting columns keeps cards showing the same columns.
+  as you make it. Moving, inserting or deleting columns keeps cards showing the same columns.
 - **Normal / Alternate.** The Alternate layer edits each control's `alt` bindings, which are
   used while a button bound to **Alternate (hold)** is held. That button is tagged **ALT**.
 - **Editor.** Click a control to choose its action:
@@ -49,9 +49,15 @@ straight from disk doesn't work, because the page needs the daemon's API.
   action that isn't connected says so under the action picker, and `"options": "dynamic"`
   selects ask the plugin for their choices (e.g. OBS scenes), with **Reload** to ask again.
 - **Live screen.** The device's screen updates about three times a second (`/api/frame.jpg`).
-- **Save.** Saving sends the config to the daemon, which writes it to the config file and
-  applies it immediately. Bindings it had to skip are listed in the side panel. **Revert**
-  discards unsaved edits, and the page warns before you leave with unsaved changes.
+- **Saving.** Every change is saved as you make it: the page sends the config to the daemon
+  half a second after you stop changing things, and the daemon writes it to the config file
+  and applies it at once, so the device follows along. The header says when it's saving, and
+  shows the reason if a change couldn't be saved. Bindings the daemon had to skip are listed
+  in the side panel.
+- **Undo and Redo.** The header's **Undo** goes back through the last five saved changes,
+  and **Redo** steps forward again (Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z, or Cmd on a Mac,
+  outside text fields). A burst of changes saved together, such as typing a label or dragging a slider,
+  is one step. Undoing a change that couldn't be saved just drops it.
 - **Offline.** If the daemon stops, a banner says so and editing pauses. The page reconnects
   by itself.
 

@@ -12,8 +12,9 @@
 //   PUT /api/plugins/:id/settings   save a plugin's settings (restarts it)
 //   POST /api/options   a dynamic select's choices, from its plugin
 //
-// Edits happen on a working copy of the config; Save sends it to the daemon, which applies it
-// immediately. See docs/actions-design.md for the config format.
+// Edits happen on a working copy of the config, which is saved to the daemon half a second
+// after the last change; the daemon applies it immediately. The last five saved changes can be
+// undone. See docs/actions-design.md for the config format.
 
 (() => {
   "use strict";
@@ -63,6 +64,11 @@
     cardTypes: [], // from /api/cards
     layoutMode: false, // arranging the screen's cards
     selectedCard: null, // { col, k }: column index and position in its cards list
+    undo: [], // configs (JSON) before each saved change, newest last
+    redo: [], // configs (JSON) undone, newest last
+    saving: false, // a save is in flight
+    saveError: null, // why the last save failed
+    failed: null, // the config (JSON) that failed to save, so it isn't sent again unchanged
   };
 
   const isDirty = () => !!state.config && JSON.stringify(state.config) !== state.saved;
@@ -94,17 +100,117 @@
     renderAll();
   }
 
-  async function save() {
-    $("#save").disabled = true;
+  // ---------- saving, undo and redo ----------
+
+  const HISTORY = 5; // undo steps kept
+  const SAVE_DELAY = 500; // ms after the last change
+  let saveTimer = null;
+  let saveAgain = false;
+
+  /** Save soon, once changes stop for a moment (so typing or dragging is one change). */
+  function scheduleSave(delay = SAVE_DELAY) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    if (isDirty() && state.online) saveTimer = setTimeout(() => save(), delay);
+    renderSaveState();
+  }
+
+  /** Send the config to the daemon. `record`: whether it can be undone (not for undo/redo). */
+  async function save(record = true) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    if (state.saving) {
+      saveAgain = true;
+      return;
+    }
+    if (!isDirty() || !state.online) return renderSaveState();
+    state.saving = true;
+    const body = JSON.stringify(state.config);
+    const before = state.saved;
+    renderSaveState();
     try {
-      const result = await api("/api/config", { method: "PUT", body: JSON.stringify(state.config) });
-      state.saved = JSON.stringify(state.config);
+      const result = await api("/api/config", { method: "PUT", body });
+      state.saved = body;
+      state.saveError = null;
+      state.failed = null;
+      if (record) {
+        state.undo.push(before);
+        if (state.undo.length > HISTORY) state.undo.shift();
+        state.redo = [];
+      }
+      if (result.problems.length) toast(`Saved, but ${result.problems.length} binding(s) were skipped.`);
       state.status = await api("/api/status");
-      toast(result.problems.length ? `Saved, but ${result.problems.length} binding(s) were skipped.` : "Saved and applied.");
+      // The daemon keeps its own view of the columns. While the change was unsaved it couldn't
+      // show columns it didn't have yet, so bring it to the ones being edited.
+      if (state.status.offset !== state.offset) await api("/api/view", { method: "PUT", body: JSON.stringify({ offset: state.offset }) });
     } catch (e) {
+      state.saveError = e.message;
+      state.failed = body;
       toast(`Couldn't save: ${e.message}`, true);
     }
+    state.saving = false;
     renderAll();
+    if (saveAgain) {
+      saveAgain = false;
+      scheduleSave(0);
+    }
+  }
+
+  /** Go back one saved change. A change that's waiting to be saved (or couldn't be) is
+   *  simply dropped. */
+  function undo() {
+    if (state.saving) return;
+    if (isDirty()) {
+      state.config = JSON.parse(state.saved);
+      state.saveError = null;
+      state.failed = null;
+      afterHistory();
+      return;
+    }
+    const prev = state.undo.pop();
+    if (prev === undefined) return;
+    state.redo.push(state.saved);
+    state.config = JSON.parse(prev);
+    afterHistory(true);
+  }
+
+  function redo() {
+    if (state.saving || isDirty()) return;
+    const next = state.redo.pop();
+    if (next === undefined) return;
+    state.undo.push(state.saved);
+    state.config = JSON.parse(next);
+    afterHistory(true);
+  }
+
+  function afterHistory(send = false) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    state.offset = Math.min(state.offset, maxOffset());
+    if (send) save(false);
+    renderAll();
+  }
+
+  function renderSaveState() {
+    const node = $("#save-state");
+    const pending = isDirty();
+    const failed = pending && state.failed === JSON.stringify(state.config);
+    node.classList.toggle("pending", pending && !failed);
+    node.classList.toggle("error", failed);
+    node.textContent = !state.config
+      ? ""
+      : !state.online
+        ? pending ? "Not saved: Lighthouse isn't running" : ""
+        : state.saving
+          ? "Saving…"
+          : failed
+            ? `Not saved: ${state.saveError}`
+            : pending
+              ? "Unsaved changes"
+              : "All changes saved";
+    node.title = node.textContent;
+    $("#undo").disabled = state.saving || !state.online || (!pending && !state.undo.length);
+    $("#redo").disabled = state.saving || !state.online || pending || !state.redo.length;
   }
 
   // ---------- manifests ----------
@@ -216,10 +322,10 @@
     renderList();
     renderLayout();
     renderProblems();
-    const dirty = isDirty();
-    $("#save").disabled = !dirty || !state.online;
-    $("#revert").disabled = !dirty || !state.online;
-    $("#dirty-note").hidden = !dirty;
+    // Every change ends up here, so this is where saving starts. A failed save waits for the
+    // next change (or Undo) rather than retrying the same thing.
+    if (isDirty() && !saveTimer && !state.saving && JSON.stringify(state.config) !== state.failed) scheduleSave();
+    else renderSaveState();
     $("#config-path").textContent = state.status?.config_path ? `Saved to ${state.status.config_path}` : "";
   }
 
@@ -906,7 +1012,7 @@
     $("#layout-view").hidden = !on;
     if (!on || !state.config) return;
     $("#panel-title").textContent = "Screen layout";
-    $("#hint").textContent = "Arrange the screen's cards. The device shows them once you save.";
+    $("#hint").textContent = "Arrange the screen's cards. Changes show on the device as you make them.";
 
     const grid = $("#card-layout");
     grid.replaceChildren();
@@ -1205,10 +1311,7 @@
           if (Object.keys(values).length) list[sel.k].settings = values;
           else delete list[sel.k].settings;
         });
-        const dirty = isDirty();
-        $("#save").disabled = !dirty || !state.online;
-        $("#revert").disabled = !dirty || !state.online;
-        $("#dirty-note").hidden = !dirty;
+        scheduleSave();
       });
       host.append(fields);
     }
@@ -1281,7 +1384,10 @@
       const wasOffline = !state.online;
       state.status = status;
       setOnline(true);
-      if (state.config && status.offset !== state.offset && !editor.open) {
+      // Follow the device's view (e.g. the page buttons), except while a change is on its way:
+      // the daemon can't show columns it doesn't have yet.
+      const settled = !isDirty() && !state.saving && !saveTimer;
+      if (state.config && status.offset !== state.offset && !editor.open && settled) {
         state.offset = status.offset;
         renderTabs();
         renderDevice();
@@ -1329,11 +1435,17 @@
     }),
   );
 
-  $("#save").addEventListener("click", save);
-  $("#revert").addEventListener("click", () => {
-    state.config = JSON.parse(state.saved);
-    scrollTo(state.offset);
-    renderAll();
+  $("#undo").addEventListener("click", undo);
+  $("#redo").addEventListener("click", redo);
+  document.addEventListener("keydown", (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+    // Text fields keep their own undo.
+    if (e.target.closest("input, textarea, select, [contenteditable]") || document.querySelector("dialog[open]")) return;
+    const key = e.key.toLowerCase();
+    if (key === "z" && !e.shiftKey) undo();
+    else if (key === "y" || (key === "z" && e.shiftKey)) redo();
+    else return;
+    e.preventDefault();
   });
 
   // ---------- device settings ----------
@@ -1509,7 +1621,7 @@
   });
 
   window.addEventListener("beforeunload", (e) => {
-    if (isDirty()) e.preventDefault();
+    if (isDirty() || state.saving) e.preventDefault();
   });
 
   buildChannels();

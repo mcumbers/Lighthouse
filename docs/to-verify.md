@@ -4,6 +4,14 @@ Things that were committed before they could be tested on the Mix Create, OBS or
 MacBook. Check an item off (or note what went wrong) once it's been tried, and delete it once
 it's settled.
 
+## Settings UI saves as you go (2026-11-28)
+
+Tried in the browser against a daemon without the device.
+
+- [ ] Changes reach the Mix Create about half a second after you make them, including dragging cards and the device settings sliders.
+- [ ] Adding columns and then editing their knobs and buttons no longer jumps back to an earlier page.
+- [ ] Undo and Redo (buttons, Ctrl+Z / Ctrl+Y) step through the last five changes; on the MacBook, Cmd+Z and Cmd+Shift+Z.
+
 ## Plugin values on cards (2026-11-28)
 
 Windows with OBS and the Mix Create: confirmed 2026-11-28.
