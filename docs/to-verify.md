@@ -12,7 +12,8 @@ Before testing on either machine, build everything with `cargo build --release`.
 Windows: all confirmed 2026-11-28.
 
 **MacBook**
-- [ ] It builds, and OBS connects.
-- [ ] Saving the OBS password stores it in the login keychain. Note whether macOS asks to allow access, and whether it asks again after a rebuild.
-- [ ] Spot-check scenes, record, and volume.
+Building, connecting, reconnecting, the controls, and saving and forgetting the password
+(no keychain prompt): all confirmed 2026-11-28.
+- [ ] After the next rebuild that changes the daemon (pull, then `cargo build --release`), OBS
+  still connects with the saved password. Note whether macOS asks for keychain access.
 - [ ] Optional: the Python example plugin (`--plugins examples/plugins`) after changing `"python"` to `"python3"` in its `plugin.json`.

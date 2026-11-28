@@ -37,8 +37,9 @@ in the settings UI's **Plugins** panel.
   Manager on Windows, the login keychain on macOS. They are never written to the config file
   and never sent back to the settings page. The keychain entry's service is `Lighthouse` and
   its account is `<plugin id>.<field>`.
-  - On macOS, the keychain may ask whether Lighthouse can read the password. That can happen
-    again after rebuilding, because the program has changed.
+  - On macOS, saving, reading and forgetting a secret worked without a keychain prompt when
+    tested. A rebuilt program could still be asked once for access, because macOS ties a
+    keychain entry to the program that created it.
 
 ## Lifecycle
 
