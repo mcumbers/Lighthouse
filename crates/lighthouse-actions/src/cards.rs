@@ -41,9 +41,9 @@ pub fn card_types() -> Vec<CardType> {
         CardType {
             id: "ring",
             name: "Ring",
-            description: "A knob's value as a ring, with its label and status.",
+            description: "A knob's value as a ring, with its label, and its text in the middle.",
             default_size: (2, 4),
-            min_size: (2, 3),
+            min_size: (2, 2),
             shows: Some("dial"),
             picks: Picks::Controls,
             settings: vec![],

@@ -181,7 +181,7 @@ next ones, so the whole config is one grid two slots per column wide.
   older configs look as they did. `"cards": []` leaves a column empty. The settings UI only
   writes `cards` for columns whose layout has changed.
 - **Card types** (`crates/lighthouse-actions/src/cards.rs`, `GET /api/cards`): `ring` (2×4 by
-  default, at least 2×3), `knob` (compact, 2×2, at least 2×1), `button` (1×1), `value` (2×1),
+  default, at least 2×2; the knob's text, or else its value, inside the ring), `knob` (compact, 2×2, at least 2×1), `button` (1×1), `value` (2×1),
   `meter` (2×2, a ring or a bar), `status` (1×1, on/off texts and colours), `text` (2×1,
   settings `text` and `size`) and `clock` (2×1, settings `format` 12h/24h and `date`). Each
   type lists its default and smallest sizes, its settings form, and what it can show

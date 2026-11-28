@@ -164,9 +164,17 @@
     display: grid; place-items: center;
     font-size: 30px; font-weight: 700; font-variant-numeric: tabular-nums;
   }
-  .lh-card[data-card="ring"][data-h="3"] .fill { padding: 12px 10px 10px; }
-  .lh-card[data-card="ring"][data-h="3"] .ring { width: 112px; height: 112px; }
-  .lh-card[data-card="ring"][data-h="3"] .ring-inner { width: 88px; height: 88px; font-size: 26px; }
+  /* The ring card: its label, and the ring with the knob's own text (or its value) inside. */
+  .ring-card { justify-content: center; gap: 14px; padding: 12px 10px; }
+  .ring-card .ring-inner {
+    display: flex; align-items: center; justify-content: center; gap: 2px;
+    padding: 0 8px; font-size: 22px; text-align: center; white-space: nowrap; overflow: hidden;
+  }
+  .ring-card .ring-inner small { font-size: 14px; color: #8f88aa; font-weight: 600; }
+  .lh-card[data-card="ring"][data-h="3"] .ring-card,
+  .lh-card[data-card="ring"][data-h="4"] .ring-card { gap: 24px; }
+  .lh-card[data-card="ring"][data-h="4"] .ring { width: 140px; height: 140px; }
+  .lh-card[data-card="ring"][data-h="4"] .ring-inner { width: 110px; height: 110px; font-size: 26px; }
 
   /* Compact knob */
   .knob { padding: 12px 12px 14px; justify-content: center; gap: 10px; }
@@ -347,11 +355,9 @@
   </div>
 
   <template data-card="ring">
-    <div class="fill">
+    <div class="fill ring-card">
       <div class="label">{{card.label}}<span class="badge">MUTED</span></div>
-      <div class="ring"><div class="ring-inner">{{card.value}}</div></div>
-      <div class="bar"><div></div></div>
-      <div class="status">{{card.text}}</div>
+      <div class="ring"><div class="ring-inner">{{card.display}}<small>{{card.unit}}</small></div></div>
     </div>
   </template>
 
