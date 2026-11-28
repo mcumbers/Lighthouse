@@ -6,6 +6,7 @@
 //! | `system.mute` | button, knob_press | Toggle mute of the output, mic or an app |
 //! | `system.keystroke` | button, knob_press | Send a shortcut such as `Ctrl+Shift+M` |
 //! | `system.keystroke_turn` | knob_turn | One shortcut per tick left, another per tick right |
+//! | `system.display_brightness` | knob, knob_turn | The computer's display brightness (Windows: laptop panels via WMI and DDC/CI monitors; macOS: built-in display) |
 //! | `system.scroll` | knob, knob_turn | Scroll vertically or horizontally; whole-knob press switches direction |
 //! | `system.media` | button, knob_press | Play/pause, next, previous |
 //! | `system.launch` | button, knob_press | Start a program with arguments |
@@ -16,6 +17,7 @@
 //! times a second, so the screen follows changes made elsewhere (taskbar, keyboard keys).
 
 pub mod audio;
+pub mod display;
 pub mod keys;
 pub mod scroll;
 
@@ -59,6 +61,7 @@ enum Binding {
     Keystroke(Shortcut),
     KeystrokeTurn { left: Shortcut, right: Shortcut },
     Scroll(Scroll),
+    DisplayBrightness { step: f32 },
     Media(Shortcut),
     Launch { program: String, args: Vec<String> },
     Open(String),
@@ -122,6 +125,20 @@ fn manifest() -> ModuleManifest {
             controls: press.clone(),
             settings: mute_settings,
             feedback: FeedbackSpec { active: true, text: true, colour: true, label: true, ..Default::default() },
+        });
+    }
+    if display::SUPPORTED {
+        actions.push(ActionManifest {
+            id: "display_brightness".into(),
+            name: "Display brightness".into(),
+            controls: vec![Slot::Knob, Slot::KnobTurn],
+            settings: vec![json!({ "key": "step", "label": "Step per tick (%)", "type": "number", "default": 5, "min": 1, "max": 25 })],
+            feedback: FeedbackSpec {
+                value: Some(ValueSpec { min: 0.0, max: 100.0, optimistic: true, per_tick: 5.0, per_tick_setting: Some("step".into()) }),
+                label: true,
+                text: true,
+                ..Default::default()
+            },
         });
     }
     actions.extend([
@@ -255,6 +272,21 @@ fn describe(action: &str, settings: &Json) -> Option<String> {
     })
 }
 
+/// Report the display's brightness, or "Not supported" if it can't be read or set.
+fn report_display(binding: &BindingId, level: anyhow::Result<f32>, ctx: &ModuleCtx) {
+    let fb = match level {
+        Ok(v) => {
+            let percent = (v * 100.0).round();
+            Feedback { value: Some(percent as f64), text: Some(format!("{percent}%")), label: Some("Display".into()), ..Default::default() }
+        }
+        Err(e) => {
+            debug!("display brightness unavailable: {e:#}");
+            Feedback { value: Some(0.0), text: Some("Not supported".into()), label: Some("Display".into()), ..Default::default() }
+        }
+    };
+    ctx.feedback(binding, fb);
+}
+
 fn report_scroll(binding: &BindingId, s: &Scroll, ctx: &ModuleCtx) {
     let text = if s.invert { format!("{} (inverted)", s.direction.label()) } else { s.direction.label().to_string() };
     ctx.feedback(binding, Feedback { label: Some("Scroll".into()), text: Some(text), ..Default::default() });
@@ -348,6 +380,11 @@ impl ActionModule for SystemModule {
                     "keystroke_turn" => {
                         Binding::KeystrokeTurn { left: shortcut(&settings, "left")?, right: shortcut(&settings, "right")? }
                     }
+                    "display_brightness" => {
+                        let step = settings.get("step").and_then(Json::as_f64).unwrap_or(5.0).clamp(1.0, 25.0) as f32;
+                        report_display(&binding, blocking(display::brightness).await, ctx);
+                        Binding::DisplayBrightness { step }
+                    }
                     "scroll" => {
                         let s = Scroll::from_settings(&settings)?;
                         report_scroll(&binding, &s, ctx);
@@ -380,6 +417,9 @@ impl ActionModule for SystemModule {
                 self.audio.lock().unwrap().remove(&binding);
             }
             HostMsg::Visible { binding } => {
+                if matches!(self.bindings.get(&binding), Some(Binding::DisplayBrightness { .. })) {
+                    report_display(&binding, blocking(display::brightness).await, ctx);
+                }
                 if let Some(b) = self.audio.lock().unwrap().get_mut(&binding) {
                     b.visible = true;
                     b.last = None; // report on the next poll even if unchanged
@@ -411,6 +451,15 @@ impl ActionModule for SystemModule {
                 Some(Binding::Scroll(s)) => {
                     let s = *s;
                     blocking(move || s.send(delta)).await?;
+                }
+                Some(Binding::DisplayBrightness { step }) => {
+                    let change = delta as f32 * *step / 100.0;
+                    let result = blocking(move || display::set_brightness(display::brightness()? + change)).await;
+                    let failed = result.as_ref().err().map(|e| format!("{e:#}"));
+                    report_display(&binding, result, ctx);
+                    if let Some(e) = failed {
+                        anyhow::bail!(e);
+                    }
                 }
                 Some(Binding::KeystrokeTurn { left, right }) => {
                     let (shortcut, times) = if delta < 0 { (left.clone(), -delta) } else { (right.clone(), delta) };

@@ -1,5 +1,10 @@
 {
   "version": 2,
+  "device": {
+    "brightness": 40,
+    "dim_after_secs": 180,
+    "jpeg_quality": 100
+  },
   "global": {
     "mix": {
       "press": {

@@ -18,7 +18,6 @@ use tokio::sync::watch;
 use tracing::{debug, error, info, warn};
 
 pub struct Settings {
-    pub quality: u8,
     pub diff: DiffSettings,
     /// Receives every rendered frame, for the settings UI's live preview.
     pub shared: Arc<crate::app::Shared>,
@@ -40,6 +39,7 @@ pub fn spawn<C: Controller>(
             let mut shown: Option<Frame> = None;
             let mut warned_missing = false;
             let mut stats = Stats::default();
+            let mut last_quality = 0u8;
 
             states.mark_changed(); // draw the initial state immediately
             while rt.block_on(states.changed()).is_ok() {
@@ -61,6 +61,19 @@ pub fn spawn<C: Controller>(
                 let t1 = Instant::now();
                 *settings.shared.frame.lock().unwrap() = Some(Arc::new(frame.clone()));
 
+                // Screen turned off: keep rendering for the preview, but don't send (drawing
+                // would turn the screen back on), and redraw fully once it's back.
+                if !settings.shared.screen_on.load(std::sync::atomic::Ordering::Relaxed) {
+                    shown = None;
+                    continue;
+                }
+                // A new picture quality applies to the whole screen at once.
+                let quality = settings.shared.quality.load(std::sync::atomic::Ordering::Relaxed);
+                if quality != last_quality {
+                    shown = None;
+                    last_quality = quality;
+                }
+
                 let update = plan_update(shown.as_ref(), &frame, settings.diff);
                 let areas = match &update {
                     Update::Nothing => Vec::new(),
@@ -71,7 +84,7 @@ pub fn spawn<C: Controller>(
                 let mut ok = true;
                 for area in &areas {
                     let sent = frame
-                        .encode_jpeg(*area, settings.quality)
+                        .encode_jpeg(*area, quality)
                         .and_then(|jpeg| rt.block_on(dev.draw_jpeg(*area, jpeg)));
                     if let Err(e) = sent {
                         error!("sending {area:?} failed: {e:#}");

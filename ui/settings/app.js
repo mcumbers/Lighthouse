@@ -659,6 +659,46 @@
     renderAll();
   });
 
+  // ---------- device settings ----------
+
+  const DEVICE_DEFAULTS = { brightness: 40, dim_after_secs: 180, jpeg_quality: 100 };
+  const deviceDialog = $("#device-settings");
+
+  function drawDevice() {
+    const d = { ...DEVICE_DEFAULTS, ...(state.config.device || {}) };
+    $("#device-brightness").value = d.brightness;
+    $("#brightness-out").textContent = `${d.brightness}%`;
+    $("#device-timeout").value = String(d.dim_after_secs);
+    $("#device-quality").value = d.jpeg_quality;
+    $("#quality-out").textContent = String(d.jpeg_quality);
+  }
+
+  function readDevice() {
+    state.config.device = {
+      brightness: Number($("#device-brightness").value),
+      dim_after_secs: Number($("#device-timeout").value),
+      jpeg_quality: Number($("#device-quality").value),
+    };
+    drawDevice();
+    renderAll();
+  }
+
+  $("#open-device").addEventListener("click", () => {
+    if (!state.config) return;
+    drawDevice();
+    deviceDialog.showModal();
+  });
+  for (const id of ["#device-brightness", "#device-timeout", "#device-quality"]) $(id).addEventListener("input", readDevice);
+  $("#device-defaults").addEventListener("click", () => {
+    state.config.device = { ...DEVICE_DEFAULTS };
+    drawDevice();
+    renderAll();
+  });
+  $("#device-close").addEventListener("click", () => deviceDialog.close());
+  deviceDialog.addEventListener("click", (e) => {
+    if (e.target === deviceDialog) deviceDialog.close();
+  });
+
   $("#view-json").addEventListener("click", () => {
     $("#json-output").textContent = JSON.stringify(state.config, null, 2);
     $("#json-path").textContent = state.status?.config_path || "Config";

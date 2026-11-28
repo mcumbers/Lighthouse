@@ -16,6 +16,11 @@
 //! Releases always go to whichever binding received the press, so letting go of Alt first
 //! never leaves a key stuck down. Themes get `alt.held` and `<control>.alt.*` to show what
 //! the alternates are.
+//!
+//! **Screen actions.** The host also provides `lighthouse.screen_brightness` (knob: turn to
+//! change the Mix Create's screen brightness; whole-knob press turns the screen on or off) and
+//! `lighthouse.screen` (button: screen on or off). The device belongs to the daemon, so these
+//! queue [`DeviceCommand`]s that the daemon collects with [`Host::take_device_commands`].
 
 use crate::config::{self, Config, ControlConfig};
 use crate::feedback::Feedback;
@@ -43,14 +48,46 @@ pub fn host_manifest() -> ModuleManifest {
         name: "Lighthouse".into(),
         version: env!("CARGO_PKG_VERSION").into(),
         settings: vec![],
-        actions: vec![ActionManifest {
-            id: "alt".into(),
-            name: "Alternate (hold)".into(),
-            controls: vec![Slot::Button, Slot::KnobPress],
-            settings: vec![],
-            feedback: FeedbackSpec::default(),
-        }],
+        actions: vec![
+            ActionManifest {
+                id: "alt".into(),
+                name: "Alternate (hold)".into(),
+                controls: vec![Slot::Button, Slot::KnobPress],
+                settings: vec![],
+                feedback: FeedbackSpec::default(),
+            },
+            ActionManifest {
+                id: "screen_brightness".into(),
+                name: "Screen brightness".into(),
+                controls: vec![Slot::Knob, Slot::KnobTurn],
+                settings: vec![serde_json::json!({
+                    "key": "step", "label": "Step per tick (%)", "type": "number", "default": 5, "min": 1, "max": 25
+                })],
+                feedback: FeedbackSpec {
+                    value: Some(ValueSpec { min: 0.0, max: 100.0, optimistic: false, per_tick: 5.0, per_tick_setting: None }),
+                    label: true,
+                    text: true,
+                    active: true,
+                    ..Default::default()
+                },
+            },
+            ActionManifest {
+                id: "screen".into(),
+                name: "Screen on/off".into(),
+                controls: vec![Slot::Button, Slot::KnobPress],
+                settings: vec![],
+                feedback: FeedbackSpec { label: true, text: true, active: true, ..Default::default() },
+            },
+        ],
     }
+}
+
+/// Something the host wants done to the device; the daemon carries these out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeviceCommand {
+    /// Screen brightness, 1-100.
+    Brightness(u8),
+    Screen(bool),
 }
 
 #[derive(Debug, Clone)]
@@ -59,6 +96,10 @@ enum Target {
     Module { module: String, settings: serde_json::Value, value: Option<ValueSpec>, name: String },
     /// `lighthouse.alt`.
     Alt,
+    /// `lighthouse.screen_brightness`.
+    ScreenBrightness { step: i32 },
+    /// `lighthouse.screen`.
+    Screen,
 }
 
 /// The effective bindings of one control on one page.
@@ -112,6 +153,10 @@ pub struct Host {
     held: HashMap<String, Option<BindingId>>,
     /// How many `lighthouse.alt` buttons are held.
     alt_held: usize,
+    /// The Mix Create's screen, as the host has set it.
+    screen_brightness: u8,
+    screen_on: bool,
+    device_commands: Vec<DeviceCommand>,
     problems: Vec<String>,
 }
 
@@ -144,6 +189,9 @@ impl Host {
             pressed: [false; 4],
             held: HashMap::new(),
             alt_held: 0,
+            screen_brightness: config.device.brightness,
+            screen_on: true,
+            device_commands: Vec::new(),
             problems: Vec::new(),
         };
 
@@ -156,6 +204,7 @@ impl Host {
         for p in &host.problems {
             warn!("config: {p}");
         }
+        host.refresh_screen_feedback();
 
         // Globals are always on screen; then the first page.
         let globals: Vec<BindingId> = host.bindings.keys().filter(|b| b.starts_with("g.")).cloned().collect();
@@ -188,11 +237,17 @@ impl Host {
             let target = if module_id == HOST_MODULE {
                 let manifest = host_manifest();
                 match manifest.action(action_id) {
-                    Some(a) if a.controls.contains(&slot) && action_id == "alt" && prefix.is_empty() => Target::Alt,
                     Some(_) if action_id == "alt" && !prefix.is_empty() => {
                         self.problems.push(format!("{id}: lighthouse.alt can't be an alternate action itself"));
                         continue;
                     }
+                    Some(a) if a.controls.contains(&slot) => match action_id {
+                        "alt" => Target::Alt,
+                        "screen_brightness" => Target::ScreenBrightness {
+                            step: b.settings.get("step").and_then(|v| v.as_i64()).unwrap_or(5).clamp(1, 25) as i32,
+                        },
+                        _ => Target::Screen,
+                    },
                     Some(_) => {
                         self.problems.push(format!("{id}: {} can't be bound as {slot:?}", b.action));
                         continue;
@@ -312,10 +367,60 @@ impl Host {
                 self.send(&t, HostMsg::Press { binding: t.clone() });
                 false
             }
+            Some(Target::Screen | Target::ScreenBrightness { .. }) => {
+                self.set_screen(!self.screen_on);
+                true
+            }
             None => false,
         };
         self.held.insert(control, target);
         changed
+    }
+
+    fn set_screen(&mut self, on: bool) {
+        self.screen_on = on;
+        self.device_commands.push(DeviceCommand::Screen(on));
+        self.refresh_screen_feedback();
+    }
+
+    /// Commands for the device queued by screen actions, oldest first.
+    pub fn take_device_commands(&mut self) -> Vec<DeviceCommand> {
+        std::mem::take(&mut self.device_commands)
+    }
+
+    pub fn screen_on(&self) -> bool {
+        self.screen_on
+    }
+
+    /// Keep every screen binding's feedback in step with the screen state.
+    fn refresh_screen_feedback(&mut self) {
+        let (b, on) = (self.screen_brightness, self.screen_on);
+        let updates: Vec<(BindingId, Feedback)> = self
+            .bindings
+            .iter()
+            .filter_map(|(id, t)| {
+                let fb = match t {
+                    Target::ScreenBrightness { .. } => Feedback {
+                        value: Some(b as f64),
+                        label: Some("Screen".into()),
+                        text: Some(if on { format!("{b}%") } else { "Off".into() }),
+                        active: Some(on),
+                        ..Default::default()
+                    },
+                    Target::Screen => Feedback {
+                        label: Some("Screen".into()),
+                        text: Some(if on { "On" } else { "Off" }.into()),
+                        active: Some(on),
+                        ..Default::default()
+                    },
+                    _ => return None,
+                };
+                Some((id.clone(), fb))
+            })
+            .collect();
+        for (id, fb) in updates {
+            self.feedback.entry(id).or_default().merge(fb);
+        }
     }
 
     fn release(&mut self, control: &str) -> bool {
@@ -329,7 +434,7 @@ impl Host {
                 self.send(&target, HostMsg::Release { binding: target.clone() });
                 false
             }
-            None => false,
+            Some(Target::Screen | Target::ScreenBrightness { .. }) | None => false,
         }
     }
 
@@ -342,6 +447,20 @@ impl Host {
                 let Some(target) = self.active(&control_id(dial)).and_then(|l| l.turn_target()).cloned() else {
                     return false;
                 };
+                if let Some(Target::ScreenBrightness { step }) = self.bindings.get(&target) {
+                    let next = (self.screen_brightness as i32 + delta * step).clamp(1, 100) as u8;
+                    // Turning brightness up wakes a screen that was turned off.
+                    if !self.screen_on && delta > 0 {
+                        self.set_screen(true);
+                    }
+                    if next == self.screen_brightness {
+                        return false;
+                    }
+                    self.screen_brightness = next;
+                    self.device_commands.push(DeviceCommand::Brightness(next));
+                    self.refresh_screen_feedback();
+                    return true;
+                }
                 self.send(&target, HostMsg::Turn { binding: target.clone(), delta });
                 self.optimistic_turn(&target, delta)
             }
@@ -431,6 +550,8 @@ impl Host {
         match self.bindings.get(b) {
             Some(Target::Module { name, .. }) => name.clone(),
             Some(Target::Alt) => "Alternate".into(),
+            Some(Target::ScreenBrightness { .. }) => "Screen brightness".into(),
+            Some(Target::Screen) => "Screen on/off".into(),
             None => String::new(),
         }
     }

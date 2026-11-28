@@ -35,9 +35,31 @@ pub const VERSION: u32 = 2;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Config {
     pub version: u32,
+    /// Settings for the device itself (screen brightness, timeout, picture quality).
+    #[serde(default)]
+    pub device: DeviceSettings,
     #[serde(default)]
     pub global: BTreeMap<String, ControlConfig>,
     pub pages: Vec<Page>,
+}
+
+/// The Mix Create's own settings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DeviceSettings {
+    /// Screen brightness, 1-100.
+    pub brightness: u8,
+    /// Seconds without input before the screen dims, 30-300.
+    pub dim_after_secs: u32,
+    /// JPEG quality of what's sent to the screen, 1-100. Lower sends less data but shows
+    /// compression artefacts around text.
+    pub jpeg_quality: u8,
+}
+
+impl Default for DeviceSettings {
+    fn default() -> Self {
+        Self { brightness: 40, dim_after_secs: 180, jpeg_quality: 100 }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -127,6 +149,10 @@ impl Config {
     pub fn check(&self) -> anyhow::Result<()> {
         anyhow::ensure!(self.version == VERSION, "config version {} is not supported (expected {VERSION})", self.version);
         anyhow::ensure!(!self.pages.is_empty(), "config needs at least one page");
+        let d = &self.device;
+        anyhow::ensure!((1..=100).contains(&d.brightness), "device brightness must be 1-100, got {}", d.brightness);
+        anyhow::ensure!((30..=300).contains(&d.dim_after_secs), "screen timeout must be 30-300 seconds, got {}", d.dim_after_secs);
+        anyhow::ensure!((1..=100).contains(&d.jpeg_quality), "picture quality must be 1-100, got {}", d.jpeg_quality);
         let sections = std::iter::once(("global".to_string(), &self.global))
             .chain(self.pages.iter().enumerate().map(|(i, p)| (format!("page {}", i + 1), &p.controls)));
         for (where_, controls) in sections {
@@ -194,6 +220,12 @@ mod tests {
         assert!(parse(r#"{ "version": 1, "pages": [{}] }"#).is_err(), "old version");
         assert!(parse(r#"{ "version": 2, "pages": [] }"#).is_err(), "no pages");
         assert!(parse(&page(r#"{ "dial9": {} }"#)).is_err(), "unknown control");
+        let device = |d: &str| format!(r#"{{ "version": 2, "device": {d}, "pages": [{{}}] }}"#);
+        assert!(parse(&device(r#"{ "brightness": 0 }"#)).is_err(), "brightness 0");
+        assert!(parse(&device(r#"{ "dim_after_secs": 10 }"#)).is_err(), "timeout too short");
+        assert!(parse(&device(r#"{ "jpeg_quality": 101 }"#)).is_err(), "quality > 100");
+        let ok = parse(&device(r#"{ "brightness": 70 }"#)).unwrap();
+        assert_eq!(ok.device, DeviceSettings { brightness: 70, ..Default::default() }, "missing fields use defaults");
         assert!(parse(&page(r#"{ "dial1": { "knob": { "action": "a.b" }, "turn": { "action": "a.c" } } }"#)).is_err(), "knob + turn");
         assert!(parse(&page(r#"{ "mute1": { "turn": { "action": "a.b" } } }"#)).is_err(), "turn on a button");
         assert!(parse(&page(r#"{ "mute1": { "press": { "action": "nodot" } } }"#)).is_err(), "action without module");

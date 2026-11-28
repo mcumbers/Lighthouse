@@ -7,8 +7,10 @@
 //! immediately. Modules keep running across device reconnects. Ctrl+C shuts down cleanly: the
 //! in-flight image finishes, then the device is blanked and released, then modules stop.
 //!
-//! Usage: lighthoused [--config bindings.json] [--theme index.html] [--quality 1-100]
+//! Usage: lighthoused [--config bindings.json] [--theme index.html]
 //!                    [--port 4747] [--no-api] [--no-device] [--exit-after SECONDS]
+//!
+//! Screen brightness, timeout and picture quality are device settings in the config.
 //!
 //! - Without `--config`, the config lives in the user's config directory and is created from
 //!   `config/default.json` on first run.
@@ -23,6 +25,7 @@ mod display;
 
 use anyhow::Context;
 use app::{App, Command, DeviceInfo, Shared};
+use lighthouse_actions::DeviceCommand;
 use lighthouse_actions::config::Config;
 use lighthouse_beacn::{MixCreate, OpenError};
 use lighthouse_core::device::{Controller, DeviceEvent};
@@ -41,7 +44,6 @@ use tracing::{error, info, warn};
 struct Args {
     config: Option<PathBuf>,
     theme: PathBuf,
-    quality: u8,
     port: Option<u16>,
     no_device: bool,
     /// Shut down cleanly after this long (for testing without killing the process).
@@ -52,7 +54,6 @@ fn parse_args() -> Args {
     let mut a = Args {
         config: None,
         theme: repo_file("themes/default/index.html"),
-        quality: 80,
         port: Some(4747),
         no_device: false,
         exit_after: None,
@@ -62,7 +63,6 @@ fn parse_args() -> Args {
         match arg.as_str() {
             "--config" => a.config = it.next().map(PathBuf::from),
             "--theme" => a.theme = it.next().map(PathBuf::from).unwrap_or(a.theme),
-            "--quality" => a.quality = it.next().and_then(|v| v.parse().ok()).unwrap_or(80).clamp(1, 100),
             "--port" => a.port = it.next().and_then(|v| v.parse().ok()),
             "--no-api" => a.port = None,
             "--no-device" => a.no_device = true,
@@ -89,7 +89,7 @@ async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "info,lighthoused=info".into()),
+                .unwrap_or_else(|_| "info,enigo=warn".into()),
         )
         .init();
 
@@ -139,7 +139,7 @@ async fn main() -> anyhow::Result<()> {
         }
     });
 
-    let session = || Session { theme: theme.clone(), quality: args.quality };
+    let session = || Session { theme: theme.clone() };
     if args.no_device {
         info!("--no-device: rendering for the preview only");
         let (dev, events) = NullDevice::new();
@@ -248,6 +248,12 @@ impl Controller for NullDevice {
     async fn set_brightness(&self, _: u8) -> anyhow::Result<()> {
         Ok(())
     }
+    async fn set_dim_timeout(&self, _: Duration) -> anyhow::Result<()> {
+        Ok(())
+    }
+    async fn set_screen(&self, _: bool) -> anyhow::Result<()> {
+        Ok(())
+    }
     async fn keep_alive(&self) -> anyhow::Result<()> {
         Ok(())
     }
@@ -263,7 +269,6 @@ enum Ended {
 
 struct Session {
     theme: Theme,
-    quality: u8,
 }
 
 async fn run<C: Controller>(
@@ -285,11 +290,12 @@ async fn run<C: Controller>(
         session.theme,
         state_rx,
         tokio::runtime::Handle::current(),
-        display::Settings { quality: session.quality, diff: DiffSettings::default(), shared: app.shared.clone() },
+        display::Settings { diff: DiffSettings::default(), shared: app.shared.clone() },
     );
 
     let mut lights: HashMap<Light, Rgb> = HashMap::new();
     sync_lights(&*dev, app, &mut lights).await;
+    apply_device_settings(&*dev, app).await;
 
     let mut keepalive = tokio::time::interval(Duration::from_secs(1));
     let ended = loop {
@@ -302,6 +308,10 @@ async fn run<C: Controller>(
             Some(ev) = app.events.recv() => app.host.apply(ev),
             Some(cmd) = commands.recv() => {
                 app.handle(cmd).await;
+                // A saved config may change device settings (and restarts the host, which
+                // turns the screen back on); redraw fully at the new quality.
+                apply_device_settings(&*dev, app).await;
+                state_tx.send_modify(|_| {});
                 true
             }
             _ = keepalive.tick() => {
@@ -312,6 +322,9 @@ async fn run<C: Controller>(
             }
         };
         if changed {
+            for cmd in app.host.take_device_commands() {
+                run_device_command(&*dev, app, cmd, &state_tx).await;
+            }
             publish(&state_tx, app);
             sync_lights(&*dev, app, &mut lights).await;
             app.sync_status();
@@ -334,6 +347,46 @@ async fn run<C: Controller>(
         Err(_) => error!("device still in use at shutdown; it may not be blanked"),
     }
     ended
+}
+
+/// Apply the config's device settings: brightness, dim timeout, and screen on.
+async fn apply_device_settings(dev: &impl Controller, app: &mut App) {
+    let d = app.device_settings();
+    app.host.take_device_commands(); // the host just started from these settings
+    app.shared.screen_on.store(true, std::sync::atomic::Ordering::Relaxed);
+    for (what, result) in [
+        ("screen on", dev.set_screen(true).await),
+        ("brightness", dev.set_brightness(d.brightness).await),
+        ("screen timeout", dev.set_dim_timeout(Duration::from_secs(d.dim_after_secs as u64)).await),
+    ] {
+        if let Err(e) = result {
+            warn!("setting {what}: {e:#}");
+        }
+    }
+}
+
+/// Carry out a screen action's command.
+async fn run_device_command(
+    dev: &impl Controller,
+    app: &App,
+    cmd: DeviceCommand,
+    state_tx: &watch::Sender<lighthouse_core::theme::State>,
+) {
+    let result = match cmd {
+        DeviceCommand::Brightness(b) => dev.set_brightness(b).await,
+        DeviceCommand::Screen(on) => {
+            app.shared.screen_on.store(on, std::sync::atomic::Ordering::Relaxed);
+            let r = dev.set_screen(on).await;
+            if on {
+                // The display loop skipped sending while the screen was off; redraw now.
+                state_tx.send_modify(|_| {});
+            }
+            r
+        }
+    };
+    if let Err(e) = result {
+        warn!("{cmd:?}: {e:#}");
+    }
 }
 
 /// Hand the display loop new state only if it differs. A module confirming the value the

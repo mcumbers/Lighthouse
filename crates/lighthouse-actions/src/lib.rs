@@ -17,5 +17,5 @@ pub mod manifest;
 pub mod module;
 
 pub use feedback::{Colour, Feedback};
-pub use host::Host;
+pub use host::{DeviceCommand, Host};
 pub use module::{ActionModule, BindingId, HostMsg, ModuleCtx, ModuleEvent};

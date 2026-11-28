@@ -264,6 +264,9 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 }
 .panel-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
 .panel-head h2 { margin: 0; font-size: 14px; }
+.field-note { color: var(--muted); font-size: 12px; }
+.field output { color: var(--accent); margin-left: 6px; font-variant-numeric: tabular-nums; }
+.field input[type="range"] { padding: 0; accent-color: var(--accent); }
 .panel-actions { display: flex; gap: 6px; }
 
 .mapping-list { list-style: none; margin: 0; padding: 0; }

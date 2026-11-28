@@ -14,6 +14,7 @@ use lighthouse_core::frame::Frame;
 use lighthouse_system::SystemModule;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use tokio::sync::{mpsc, oneshot};
 use tracing::{info, warn};
@@ -44,13 +45,30 @@ pub struct Status {
 }
 
 /// What the API can read without going through the main loop.
-#[derive(Default)]
 pub struct Shared {
     pub status: RwLock<Status>,
     pub config: RwLock<Option<Config>>,
     pub manifests: RwLock<Vec<ModuleManifest>>,
     /// The latest rendered frame, for the settings UI's live preview.
     pub frame: Mutex<Option<Arc<Frame>>>,
+    /// JPEG quality for the device (from the config's device settings).
+    pub quality: AtomicU8,
+    /// False while a screen action has turned the screen off: the display loop keeps
+    /// rendering (for the preview) but stops sending, since drawing turns the screen back on.
+    pub screen_on: AtomicBool,
+}
+
+impl Default for Shared {
+    fn default() -> Self {
+        Shared {
+            status: Default::default(),
+            config: Default::default(),
+            manifests: Default::default(),
+            frame: Default::default(),
+            quality: AtomicU8::new(100),
+            screen_on: AtomicBool::new(true),
+        }
+    }
 }
 
 /// Requests from the API that the main loop carries out.
@@ -69,6 +87,7 @@ impl App {
     pub fn start(config: Config, config_path: PathBuf, shared: Arc<Shared>) -> anyhow::Result<Self> {
         let (host, events) = Host::start(&config, builtin_modules())?;
         let app = App { host, events, config_path, shared };
+        app.shared.quality.store(config.device.jpeg_quality, Ordering::Relaxed);
         *app.shared.config.write().unwrap() = Some(config);
         *app.shared.manifests.write().unwrap() = app.host.manifests();
         app.sync_status();
@@ -95,6 +114,7 @@ impl App {
         old.shutdown().await;
         let problems = self.host.problems().to_vec();
         info!("config saved and applied ({} pages, {} problem(s))", config.pages.len(), problems.len());
+        self.shared.quality.store(config.device.jpeg_quality, Ordering::Relaxed);
         *self.shared.config.write().unwrap() = Some(config);
         self.sync_status();
         Ok(problems)
@@ -110,6 +130,10 @@ impl App {
                 let _ = reply.send(result);
             }
         }
+    }
+
+    pub fn device_settings(&self) -> lighthouse_actions::config::DeviceSettings {
+        self.shared.config.read().unwrap().as_ref().map(|c| c.device.clone()).unwrap_or_default()
     }
 
     pub fn set_device(&self, device: Option<DeviceInfo>) {

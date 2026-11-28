@@ -81,7 +81,10 @@
     <aside class="panel" aria-label="Mapping overview">
       <div class="panel-head">
         <h2 id="panel-title">Mappings</h2>
-        <button type="button" class="ghost" id="view-json">View config</button>
+        <div class="panel-actions">
+          <button type="button" class="ghost" id="open-device">Device</button>
+          <button type="button" class="ghost" id="view-json">View config</button>
+        </div>
       </div>
       <ul class="mapping-list" id="mapping-list"><!-- filled by app.js --></ul>
       <div class="problems" id="problems" hidden>
@@ -123,6 +126,48 @@
         <span class="spacer"></span>
         <button type="button" class="ghost" id="editor-cancel">Cancel</button>
         <button type="submit" class="primary" value="save">Done</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- Device settings -->
+  <dialog id="device-settings" aria-labelledby="device-title">
+    <form method="dialog" id="device-form">
+      <header class="dialog-head">
+        <div>
+          <p class="eyebrow">BEACN Mix Create</p>
+          <h2 id="device-title">Device settings</h2>
+        </div>
+        <button type="button" class="icon-btn" id="device-close" aria-label="Close">&times;</button>
+      </header>
+      <div class="dialog-body">
+        <label class="field">
+          <span>Screen brightness <output id="brightness-out"></output></span>
+          <input type="range" id="device-brightness" min="1" max="100" step="1">
+        </label>
+        <label class="field">
+          <span>Dim the screen after</span>
+          <select id="device-timeout">
+            <option value="30">30 seconds</option>
+            <option value="60">1 minute</option>
+            <option value="120">2 minutes</option>
+            <option value="180">3 minutes</option>
+            <option value="240">4 minutes</option>
+            <option value="300">5 minutes</option>
+          </select>
+          <small class="field-note">With no input for this long, the screen dims until you touch a control.</small>
+        </label>
+        <label class="field">
+          <span>Picture quality <output id="quality-out"></output></span>
+          <input type="range" id="device-quality" min="50" max="100" step="1">
+          <small class="field-note">100 is sharpest. Lower sends less data, but shows blocky edges around text.</small>
+        </label>
+        <p class="section-note">These apply when you save. Brightness can also be bound to a knob with the Screen brightness action.</p>
+      </div>
+      <footer class="dialog-foot">
+        <button type="button" class="ghost" id="device-defaults">Defaults</button>
+        <span class="spacer"></span>
+        <button type="submit" class="primary" value="done">Done</button>
       </footer>
     </form>
   </dialog>

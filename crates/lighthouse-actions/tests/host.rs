@@ -384,3 +384,50 @@ async fn alt_cannot_be_its_own_alternate() {
     assert!(host.manifests().iter().any(|m| m.id == "lighthouse" && m.action("alt").is_some()));
     host.shutdown().await;
 }
+
+// ---------- screen actions (lighthouse.screen_brightness / lighthouse.screen) ----------
+
+#[tokio::test]
+async fn screen_actions_queue_device_commands_and_report_state() {
+    use lighthouse_actions::DeviceCommand;
+    let cfg = config(
+        r#"{ "version": 2, "device": { "brightness": 40 }, "pages": [{ "controls": {
+            "dial1": { "knob": { "action": "lighthouse.screen_brightness", "settings": { "step": 10 } } },
+            "mute1": { "press": { "action": "lighthouse.screen" } },
+            "mute2": { "alt": { "press": { "action": "lighthouse.screen" } } },
+            "mix": { "press": { "action": "lighthouse.alt" } } } }] }"#,
+    );
+    let (mut host, _rx) = Host::start(&cfg, vec![]).unwrap();
+    assert!(host.problems().is_empty(), "{:?}", host.problems());
+    let s = host.theme_state();
+    assert_eq!(s["dial1.value"], Value::from(40));
+    assert_eq!(s["dial1.text"], Value::from("40%"));
+    assert_eq!(s["mute1.active"], Value::from(true), "screen starts on");
+
+    assert!(host.input(InputEvent::DialTurned { dial: d(1), delta: 2 }));
+    assert_eq!(host.take_device_commands(), vec![DeviceCommand::Brightness(60)]);
+    assert_eq!(host.theme_state()["dial1.value"], Value::from(60));
+    host.input(InputEvent::DialTurned { dial: d(1), delta: -20 });
+    assert_eq!(host.take_device_commands(), vec![DeviceCommand::Brightness(1)], "clamped to 1, never 0");
+
+    // Whole-knob press turns the screen off; the button binding shows it too.
+    host.input(InputEvent::ButtonDown(Button::DialPress(d(1))));
+    host.input(InputEvent::ButtonUp(Button::DialPress(d(1))));
+    assert_eq!(host.take_device_commands(), vec![DeviceCommand::Screen(false)]);
+    assert!(!host.screen_on());
+    assert_eq!(host.theme_state()["dial1.text"], Value::from("Off"));
+    assert_eq!(host.theme_state()["mute1.text"], Value::from("Off"));
+
+    // Turning brightness up wakes the screen.
+    host.input(InputEvent::DialTurned { dial: d(1), delta: 1 });
+    assert_eq!(host.take_device_commands(), vec![DeviceCommand::Screen(true), DeviceCommand::Brightness(11)]);
+
+    // The button toggles, and works as an alternate too.
+    host.input(InputEvent::ButtonDown(Button::Mute(d(1))));
+    host.input(InputEvent::ButtonUp(Button::Mute(d(1))));
+    host.input(InputEvent::ButtonDown(Button::Mix));
+    host.input(InputEvent::ButtonDown(Button::Mute(d(2))));
+    assert_eq!(host.take_device_commands(), vec![DeviceCommand::Screen(false), DeviceCommand::Screen(true)]);
+    assert_eq!(host.theme_state()["mute2.alt.label"], Value::from("Screen"));
+    host.shutdown().await;
+}

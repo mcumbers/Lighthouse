@@ -29,6 +29,12 @@ pub trait Controller: Send + Sync + 'static {
     /// Display brightness, 1-100.
     fn set_brightness(&self, percent: u8) -> impl Future<Output = anyhow::Result<()>> + Send;
 
+    /// How long without input before the screen dims.
+    fn set_dim_timeout(&self, after: std::time::Duration) -> impl Future<Output = anyhow::Result<()>> + Send;
+
+    /// Turn the screen on or off. Note: on the Mix Create, drawing an image turns it back on.
+    fn set_screen(&self, on: bool) -> impl Future<Output = anyhow::Result<()>> + Send;
+
     /// Called periodically while idle so the device knows the host is alive.
     fn keep_alive(&self) -> impl Future<Output = anyhow::Result<()>> + Send;
 

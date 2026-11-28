@@ -140,6 +140,16 @@ impl Controller for MixCreate {
         self.send(Message::DisplayBrightness(percent.clamp(1, 100))).await
     }
 
+    async fn set_dim_timeout(&self, after: std::time::Duration) -> anyhow::Result<()> {
+        // beacn-lib accepts 30-300 s.
+        let secs = after.as_secs().clamp(30, 300);
+        self.send(Message::DisplayDimTime(std::time::Duration::from_secs(secs))).await
+    }
+
+    async fn set_screen(&self, on: bool) -> anyhow::Result<()> {
+        self.send(Message::Enabled(on)).await
+    }
+
     async fn keep_alive(&self) -> anyhow::Result<()> {
         self.send(Message::KeepAlive).await
     }

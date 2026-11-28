@@ -113,6 +113,20 @@ Buttons get the equivalent keys (`mute1.active`, `mix.active`, ...). A module's 
 - Each button's LED comes from that button's binding.
 - If nothing provides a field, theme defaults apply.
 
+## Device settings and screen actions (added 2026-11-27)
+
+- The config has a `device` section: `brightness` (1–100), `dim_after_secs` (30–300) and `jpeg_quality` (1–100, default 100). The daemon applies it on connect and whenever a config is saved; a quality change redraws the whole screen. The settings UI edits it in its **Device** panel.
+- The host provides two more actions of its own, since the daemon owns the device:
+  - `lighthouse.screen_brightness` (knob): turning changes the Mix Create's brightness (1–100, `step` per tick). Turning up also wakes a screen that's off, and a whole-knob press turns the screen on or off.
+  - `lighthouse.screen` (button): turns the screen on or off.
+
+  They queue `DeviceCommand`s that the daemon carries out. While the screen is off, the display loop keeps rendering for the preview but stops sending, because drawing turns the Mix Create's screen back on. It redraws fully when the screen comes back. Brightness changed from a knob isn't saved to the config.
+- `system.display_brightness` (knob) sets the **computer's** display brightness:
+  - **Windows:** laptop panels through WMI, and external monitors over DDC/CI. Every display that answers is set together.
+  - **macOS:** the built-in display, via DisplayServices.
+
+  Displays that can't be controlled show "Not supported".
+
 ## Alternate layer (added 2026-11-27)
 
 The host provides one action itself: **`lighthouse.alt`, "Alternate (hold)"**. It lives in the host because it changes routing, which modules can't do. It's offered like any other action and is bound to nothing by default.

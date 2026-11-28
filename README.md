@@ -28,7 +28,7 @@ and open the settings UI at <http://127.0.0.1:4747/> to map the knobs and button
   preview only, which is handy for UI and theme work.
 - `--port N` changes the settings UI port, and `--no-api` turns it off.
 - `--theme path/to/index.html` renders a different theme (default: `themes/default/index.html`).
-- `--quality 1-100` sets the JPEG quality (default 80).
+- Screen brightness, dim timeout and picture (JPEG) quality are **device settings**. Set them in the settings UI's **Device** panel, or in the config's `device` section (defaults: brightness 40, dim after 180 s, quality 100).
 - `--exit-after SECONDS` shuts down cleanly after a while; useful for testing.
 - `RUST_LOG=lighthoused=debug` logs every frame with its render and send times.
 
