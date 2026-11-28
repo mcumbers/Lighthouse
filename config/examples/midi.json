@@ -1,0 +1,100 @@
+{
+  "version": 3,
+  "device": {
+    "brightness": 40,
+    "dim_after_secs": 180,
+    "off_after_secs": 900,
+    "lights_off_with_screen": true,
+    "jpeg_quality": 100
+  },
+  "global": {},
+  "columns": [
+    {
+      "group": "MIDI",
+      "dial": {
+        "turn": {
+          "action": "system.midi_note_pitch",
+          "settings": {
+            "step": 1
+          }
+        }
+      },
+      "button": {
+        "press": {
+          "action": "system.midi_note",
+          "settings": {
+            "note": 60,
+            "velocity": 100,
+            "channel": 1,
+            "port": ""
+          }
+        }
+      }
+    },
+    {
+      "group": "MIDI",
+      "dial": {
+        "turn": {
+          "action": "system.midi_note_velocity",
+          "settings": {
+            "step": 8
+          }
+        }
+      },
+      "button": {
+        "press": {
+          "action": "system.midi_note",
+          "settings": {
+            "note": 64,
+            "velocity": 100,
+            "channel": 1,
+            "port": ""
+          }
+        }
+      }
+    },
+    {
+      "group": "MIDI",
+      "dial": {
+        "knob": {
+          "action": "system.midi_note_pitch",
+          "settings": {
+            "step": 12,
+            "link": "Bass"
+          }
+        }
+      },
+      "button": {
+        "press": {
+          "action": "system.midi_note",
+          "settings": {
+            "note": 36,
+            "velocity": 110,
+            "channel": 2,
+            "port": "",
+            "link": "Bass"
+          }
+        }
+      }
+    },
+    {
+      "dial": {
+        "knob": {
+          "action": "system.volume",
+          "settings": {
+            "target": "output",
+            "step": 2
+          }
+        }
+      },
+      "button": {
+        "press": {
+          "action": "system.mute",
+          "settings": {
+            "target": "output"
+          }
+        }
+      }
+    }
+  ]
+}

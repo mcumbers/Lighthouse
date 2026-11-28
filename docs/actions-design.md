@@ -113,6 +113,17 @@ Buttons get the equivalent keys (`mute1.active`, `mix.active`, ...). A module's 
 - Each button's LED comes from that button's binding.
 - If nothing provides a field, theme defaults apply.
 
+## MIDI notes (added 2026-11-28)
+
+- `system.midi_note` (button) sends note-on when pressed and note-off when released, with note, velocity, channel and output settings.
+- `system.midi_note_pitch` (knob) moves a note by semitones. A note that's sounding moves immediately.
+- `system.midi_note_velocity` (knob) sets the velocity for the next press.
+- **Linking:** pitch and velocity knobs control the note in **their own column** by default. A "shared note name" links controls in different columns. Pressing a whole-knob pitch or velocity binding plays the note itself.
+- **macOS:** an empty port creates a virtual "Lighthouse" output that any DAW sees.
+- **Windows:** Lighthouse sends to an existing output, using the first one with "loopback" in its name when the port is empty. On Windows 11, the built-in MIDI service's own loopbacks are diagnostic endpoints that apps can't open. A user loopback has to be created with Microsoft's **Windows MIDI Services** tools (MIDI Settings), or with loopMIDI. Lighthouse can then send to it, and a DAW can listen on the other end.
+- Every sounding note gets a note-off when Lighthouse stops.
+- Example: `config/examples/midi.json`.
+
 ## Columns (config version 3, added 2026-11-28)
 
 Lighthouse doesn't process audio, so it has no audience mix. Its unit of layout is the **column**: one of the device's four slots, made of the knob, the button under it, and the screen area above them. The config is a list of columns plus the global buttons:
@@ -265,6 +276,7 @@ Nothing has been saved in the old format beyond browser storage, so no migration
 | Scroll (vertical or horizontal, notches per tick, invert) | knob, knob_turn | `SendInput` wheel events to the window under the pointer | `CGEvent` scroll events |
 | Media keys (play/pause, next, previous) | button, knob_press | `SendInput` media virtual keys | media key events |
 | HTTP request | button, knob_press | `reqwest` | `reqwest` |
+| MIDI note (play while held), note pitch, note velocity | button, knob_press / knob | `midir` to a chosen output: a Windows MIDI Services loopback, loopMIDI, or hardware | `midir`; empty port = a virtual "Lighthouse" port |
 
 Platform differences are handled inside the module behind the brief's planned `InputInjector`-style traits. Actions that can't work on a platform are left out of the manifest there, so the settings UI never offers them.
 

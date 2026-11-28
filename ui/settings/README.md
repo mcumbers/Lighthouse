@@ -31,7 +31,7 @@ straight from disk doesn't work, because the page needs the daemon's API.
     separate **Turn** and **Press** actions.
   - Action lists are grouped by module and only show actions that fit that control.
   - Each action's settings form comes from its manifest. Field types are text, number,
-    select, checkbox, colour and secret, and a field's `when` shows it only for matching
+    select, checkbox, colour and secret. A text field's `suggestions` offers choices (such as MIDI ports) while still accepting anything, and a field's `when` shows it only for matching
     values of another field.
 - **Live screen.** The device's screen updates about three times a second (`/api/frame.jpg`).
 - **Save.** Saving sends the config to the daemon, which writes it to the config file and

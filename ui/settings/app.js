@@ -566,6 +566,12 @@
           input = el("input", { type: "text" });
           input.value = value ?? "";
           wrap.append(input);
+          // Text fields can suggest values (e.g. MIDI ports found at startup) but accept anything.
+          if (Array.isArray(f.suggestions) && f.suggestions.length) {
+            const listId = `suggest-${f.key}-${Math.random().toString(36).slice(2, 8)}`;
+            input.setAttribute("list", listId);
+            wrap.append(el("datalist", { id: listId }, ...f.suggestions.map((v) => el("option", { value: v }))));
+          }
       }
       if (f.placeholder && !input.placeholder && input.type !== "checkbox" && input.type !== "color") input.placeholder = f.placeholder;
       input.dataset.key = f.key;

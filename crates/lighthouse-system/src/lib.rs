@@ -9,6 +9,9 @@
 //! | `system.display_brightness` | knob, knob_turn | The computer's display brightness (Windows: laptop panels via WMI and DDC/CI monitors; macOS: built-in display) |
 //! | `system.scroll` | knob, knob_turn | Scroll vertically or horizontally; whole-knob press switches direction |
 //! | `system.media` | button, knob_press | Play/pause, next, previous |
+//! | `system.midi_note` | button, knob_press | Play a MIDI note while held |
+//! | `system.midi_note_pitch` | knob, knob_turn | Move that note (same column, or a shared name) by semitones |
+//! | `system.midi_note_velocity` | knob, knob_turn | Set that note's velocity |
 //! | `system.launch` | button, knob_press | Start a program with arguments |
 //! | `system.open` | button, knob_press | Open a URL or file with its default app |
 //!
@@ -19,6 +22,7 @@
 pub mod audio;
 pub mod display;
 pub mod keys;
+pub mod midi;
 pub mod scroll;
 
 use async_trait::async_trait;
@@ -67,16 +71,27 @@ enum Binding {
     Open(String),
 }
 
-#[derive(Default)]
 pub struct SystemModule {
     bindings: HashMap<BindingId, Binding>,
     audio: Arc<Mutex<HashMap<BindingId, AudioBinding>>>,
     poller: Option<JoinHandle<()>>,
+    midi: midi::Midi,
+}
+
+impl Default for SystemModule {
+    fn default() -> Self {
+        Self::with_midi(Box::new(midi::MidirSink::default()))
+    }
 }
 
 impl SystemModule {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// With a different MIDI output (tests capture what would be sent).
+    pub fn with_midi(sink: Box<dyn midi::Sink>) -> Self {
+        SystemModule { bindings: HashMap::new(), audio: Default::default(), poller: None, midi: midi::Midi::new(sink) }
     }
 }
 
@@ -184,6 +199,51 @@ fn manifest() -> ModuleManifest {
             feedback: FeedbackSpec::default(),
         },
         ActionManifest {
+            id: "midi_note".into(),
+            name: "MIDI note".into(),
+            controls: press.clone(),
+            settings: vec![
+                json!({ "key": "note", "label": "Note (60 = middle C)", "type": "number", "default": 60, "min": 0, "max": 127 }),
+                json!({ "key": "velocity", "label": "Velocity", "type": "number", "default": 100, "min": 1, "max": 127 }),
+                json!({ "key": "channel", "label": "Channel", "type": "number", "default": 1, "min": 1, "max": 16 }),
+                midi_port_field(),
+                json!({ "key": "link", "label": "Shared note name (optional)", "type": "text", "placeholder": "Same column" }),
+            ],
+            feedback: FeedbackSpec { label: true, text: true, active: true, ..Default::default() },
+        },
+        ActionManifest {
+            id: "midi_note_pitch".into(),
+            name: "MIDI note pitch".into(),
+            controls: vec![Slot::Knob, Slot::KnobTurn],
+            settings: vec![
+                json!({ "key": "step", "label": "Semitones per tick", "type": "number", "default": 1, "min": 1, "max": 12 }),
+                json!({ "key": "link", "label": "Shared note name (optional)", "type": "text", "placeholder": "Same column" }),
+            ],
+            feedback: FeedbackSpec {
+                value: Some(ValueSpec { min: 0.0, max: 127.0, optimistic: false, per_tick: 1.0, per_tick_setting: None }),
+                label: true,
+                text: true,
+                active: true,
+                ..Default::default()
+            },
+        },
+        ActionManifest {
+            id: "midi_note_velocity".into(),
+            name: "MIDI note velocity".into(),
+            controls: vec![Slot::Knob, Slot::KnobTurn],
+            settings: vec![
+                json!({ "key": "step", "label": "Velocity per tick", "type": "number", "default": 8, "min": 1, "max": 32 }),
+                json!({ "key": "link", "label": "Shared note name (optional)", "type": "text", "placeholder": "Same column" }),
+            ],
+            feedback: FeedbackSpec {
+                value: Some(ValueSpec { min: 0.0, max: 127.0, optimistic: false, per_tick: 8.0, per_tick_setting: None }),
+                label: true,
+                text: true,
+                active: true,
+                ..Default::default()
+            },
+        },
+        ActionManifest {
             id: "launch".into(),
             name: "Launch program".into(),
             controls: press.clone(),
@@ -208,6 +268,16 @@ fn manifest() -> ModuleManifest {
         settings: vec![],
         actions,
     }
+}
+
+/// The MIDI output field, suggesting the ports present when Lighthouse started.
+fn midi_port_field() -> Json {
+    let placeholder = if cfg!(target_os = "macos") {
+        "Empty: a virtual \"Lighthouse\" port"
+    } else {
+        "Empty: the first loopback port"
+    };
+    json!({ "key": "port", "label": "MIDI output", "type": "text", "placeholder": placeholder, "suggestions": midi::output_names() })
 }
 
 fn setting<'a>(settings: &'a Json, key: &str) -> Option<&'a str> {
@@ -385,6 +455,12 @@ impl ActionModule for SystemModule {
                         report_display(&binding, blocking(display::brightness).await, ctx);
                         Binding::DisplayBrightness { step }
                     }
+                    "midi_note" | "midi_note_pitch" | "midi_note_velocity" => {
+                        for (id, fb) in self.midi.add(&binding, &action, &settings) {
+                            ctx.feedback(&id, fb);
+                        }
+                        return Ok(());
+                    }
                     "scroll" => {
                         let s = Scroll::from_settings(&settings)?;
                         report_scroll(&binding, &s, ctx);
@@ -413,6 +489,7 @@ impl ActionModule for SystemModule {
                 self.bindings.insert(binding, b);
             }
             HostMsg::BindingRemoved { binding } => {
+                self.midi.remove(&binding);
                 self.bindings.remove(&binding);
                 self.audio.lock().unwrap().remove(&binding);
             }
@@ -428,6 +505,21 @@ impl ActionModule for SystemModule {
             HostMsg::Hidden { binding } => {
                 if let Some(b) = self.audio.lock().unwrap().get_mut(&binding) {
                     b.visible = false;
+                }
+            }
+            HostMsg::Turn { binding, delta } if self.midi.handles(&binding) => {
+                for (id, fb) in self.midi.turn(&binding, delta)? {
+                    ctx.feedback(&id, fb);
+                }
+            }
+            HostMsg::Press { binding } if self.midi.handles(&binding) => {
+                for (id, fb) in self.midi.press(&binding)? {
+                    ctx.feedback(&id, fb);
+                }
+            }
+            HostMsg::Release { binding } if self.midi.handles(&binding) => {
+                for (id, fb) in self.midi.release(&binding)? {
+                    ctx.feedback(&id, fb);
                 }
             }
             HostMsg::Turn { binding, delta } => match self.bindings.get(&binding) {
@@ -504,6 +596,7 @@ impl ActionModule for SystemModule {
             },
             HostMsg::Release { .. } => {}
             HostMsg::Shutdown => {
+                self.midi.all_off();
                 if let Some(p) = self.poller.take() {
                     p.abort();
                 }
