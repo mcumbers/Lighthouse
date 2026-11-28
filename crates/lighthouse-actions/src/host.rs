@@ -19,18 +19,27 @@
 //! never leaves a key stuck down. Themes get `alt.held` and `<control>.alt.*` to show what
 //! the alternates are.
 //!
+//! **Cards.** Each column's slots (two across, four down) hold cards from the config. The
+//! host places them on one grid across all the columns, skipping any that overlap or use an
+//! unknown type, and gives the theme `cards.count` and `cardN.*` for each card at least
+//! partly on screen: its position relative to the window (it may start off the left edge),
+//! whether it can use the full height (every column it covers is ungrouped), and the state of
+//! the control it shows, wherever that control's column is. Bindings shown by a visible card
+//! count as on screen.
+//!
 //! **Screen actions.** The host also provides `lighthouse.screen_brightness` (knob: turn to
 //! change the Mix Create's screen brightness; whole-knob press turns the screen on or off) and
 //! `lighthouse.screen` (button: screen on or off). The device belongs to the daemon, so these
 //! queue [`DeviceCommand`]s that the daemon collects with [`Host::take_device_commands`].
 
-use crate::config::{self, Config, ControlConfig, WINDOW};
+use crate::cards;
+use crate::config::{self, Config, ControlConfig, SLOT_COLUMNS, SLOT_ROWS, WINDOW};
 use crate::feedback::Feedback;
 use crate::manifest::{ActionManifest, FeedbackSpec, ModuleManifest, Slot, ValueSpec};
 use crate::module::{self, ActionModule, BindingId, HostMsg, ModuleEvent, Running};
 use lighthouse_core::input::{Button, Dial, InputEvent, Light, Rgb};
 use lighthouse_core::theme::{State, Value};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tracing::warn;
@@ -175,6 +184,34 @@ struct ColumnLayout {
     button: ControlLayout,
 }
 
+/// What a card displays.
+#[derive(Debug, Clone, PartialEq)]
+enum CardShows {
+    Nothing,
+    /// A column's knob (`button: false`) or button.
+    Column { index: usize, button: bool },
+    /// `mix`, `page_left` or `page_right`.
+    Global(String),
+}
+
+/// A card placed on the grid of all the columns' slots.
+#[derive(Debug, Clone)]
+struct PlacedCard {
+    kind: String,
+    /// The column it's configured in.
+    column: usize,
+    /// Slot position across all the columns (two per column), and down.
+    x: usize,
+    y: u8,
+    w: usize,
+    h: u8,
+    shows: CardShows,
+    /// Settings with the card type's defaults filled in.
+    settings: serde_json::Value,
+    /// Every column it covers is ungrouped, so it can use the heading's space too.
+    tall: bool,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 struct Status {
     connected: bool,
@@ -189,6 +226,9 @@ pub struct Host {
     bindings: HashMap<BindingId, Target>,
     feedback: HashMap<BindingId, Feedback>,
     status: BTreeMap<String, Status>,
+    cards: Vec<PlacedCard>,
+    /// Column bindings currently shown: the window's columns and what visible cards show.
+    on_screen: HashSet<BindingId>,
     /// Index of the leftmost visible column.
     offset: usize,
     pressed: [bool; 4],
@@ -232,6 +272,8 @@ impl Host {
             bindings: HashMap::new(),
             feedback: HashMap::new(),
             status: BTreeMap::new(),
+            cards: Vec::new(),
+            on_screen: HashSet::new(),
             offset: 0,
             pressed: [false; 4],
             held: HashMap::new(),
@@ -255,6 +297,7 @@ impl Host {
             let group = col.group.clone().filter(|g| !g.trim().is_empty());
             host.columns.push(ColumnLayout { group, dial, button });
         }
+        host.place_cards(config);
         for p in &host.problems {
             warn!("config: {p}");
         }
@@ -265,8 +308,115 @@ impl Host {
         for b in globals {
             host.send(&b, HostMsg::Visible { binding: b.clone() });
         }
-        host.set_window_visible(true);
+        host.update_on_screen();
         Ok((host, rx))
+    }
+
+    /// Put every column's cards on one grid, skipping (and reporting) cards that can't be shown.
+    fn place_cards(&mut self, config: &Config) {
+        let n = self.columns.len();
+        let across = n * SLOT_COLUMNS as usize;
+        let mut taken = vec![false; across * SLOT_ROWS as usize];
+        for (i, col) in config.columns.iter().enumerate() {
+            for (k, card) in col.cards().into_iter().enumerate() {
+                let where_ = format!("column {}, card {}", i + 1, k + 1);
+                let Some(kind) = cards::card_type(&card.kind) else {
+                    self.problems.push(format!("{where_}: unknown card type {:?}", card.kind));
+                    continue;
+                };
+                let x = i * SLOT_COLUMNS as usize + card.x as usize;
+                let mut w = card.w as usize;
+                if x + w > across {
+                    self.problems.push(format!("{where_}: runs past the last column; cut to fit"));
+                    w = across - x;
+                }
+                let cells = || (x..x + w).flat_map(|cx| (card.y..card.y + card.h).map(move |cy| cy as usize * across + cx));
+                if cells().any(|c| taken[c]) {
+                    self.problems.push(format!("{where_}: overlaps another card; not shown"));
+                    continue;
+                }
+                for c in cells() {
+                    taken[c] = true;
+                }
+
+                let control = card.shows.as_ref().map(|s| s.control.as_str()).or(kind.shows);
+                let shows = match control {
+                    None => CardShows::Nothing,
+                    Some(c @ ("dial" | "button")) => {
+                        let wanted = card.shows.as_ref().and_then(|s| s.column).map(|c| c - 1);
+                        let index = match wanted {
+                            Some(w) if w >= n => {
+                                self.problems.push(format!("{where_}: shows column {}, which doesn't exist", w + 1));
+                                i
+                            }
+                            Some(w) => w,
+                            None => i,
+                        };
+                        CardShows::Column { index, button: c == "button" }
+                    }
+                    Some(global) => CardShows::Global(global.to_string()),
+                };
+
+                // Settings with defaults from the card type's form.
+                let mut settings = card.settings.as_object().cloned().unwrap_or_default();
+                for f in &kind.settings {
+                    if let (Some(key), Some(default)) = (f.get("key").and_then(|k| k.as_str()), f.get("default")) {
+                        settings.entry(key.to_string()).or_insert_with(|| default.clone());
+                    }
+                }
+
+                let first_col = x / SLOT_COLUMNS as usize;
+                let last_col = (x + w - 1) / SLOT_COLUMNS as usize;
+                let tall = (first_col..=last_col).all(|c| self.columns[c].group.is_none());
+                self.cards.push(PlacedCard {
+                    kind: card.kind.clone(),
+                    column: i,
+                    x,
+                    y: card.y,
+                    w,
+                    h: card.h,
+                    shows,
+                    settings: serde_json::Value::Object(settings),
+                    tall,
+                });
+            }
+        }
+    }
+
+    /// Cards at least partly inside the window.
+    fn visible_cards(&self) -> impl Iterator<Item = &PlacedCard> {
+        let left = self.offset * SLOT_COLUMNS as usize;
+        let right = left + WINDOW * SLOT_COLUMNS as usize;
+        self.cards.iter().filter(move |c| c.x < right && c.x + c.w > left)
+    }
+
+    /// Column bindings on screen now: the window's columns and whatever visible cards show.
+    fn displayed(&self) -> HashSet<BindingId> {
+        let mut out: HashSet<BindingId> = HashSet::new();
+        for col in self.window() {
+            out.extend(col.dial.all().chain(col.button.all()).cloned());
+        }
+        for card in self.visible_cards() {
+            if let CardShows::Column { index, button } = card.shows
+                && let Some(col) = self.columns.get(index)
+            {
+                let layout = if button { &col.button } else { &col.dial };
+                out.extend(layout.all().cloned());
+            }
+        }
+        out
+    }
+
+    /// Tell modules which bindings came into view or left it.
+    fn update_on_screen(&mut self) {
+        let next = self.displayed();
+        for b in self.on_screen.difference(&next) {
+            self.send(b, HostMsg::Hidden { binding: b.clone() });
+        }
+        for b in next.difference(&self.on_screen) {
+            self.send(b, HostMsg::Visible { binding: b.clone() });
+        }
+        self.on_screen = next;
     }
 
     /// Register one control's bindings, normal and alternate.
@@ -380,9 +530,8 @@ impl Host {
         if offset == self.offset {
             return false;
         }
-        self.set_window_visible(false);
         self.offset = offset;
-        self.set_window_visible(true);
+        self.update_on_screen();
         true
     }
 
@@ -431,15 +580,6 @@ impl Host {
             return self.columns.get(i).map(|c| &c.button);
         }
         self.global.get(control)
-    }
-
-    fn set_window_visible(&self, visible: bool) {
-        for col in self.window() {
-            for b in col.dial.all().chain(col.button.all()) {
-                let msg = if visible { HostMsg::Visible { binding: b.clone() } } else { HostMsg::Hidden { binding: b.clone() } };
-                self.send(b, msg);
-            }
-        }
     }
 
     /// Press `control`: route to its press target in the active layer and remember it, so the
@@ -654,7 +794,7 @@ impl Host {
     }
 
     fn is_on_screen(&self, binding: &BindingId) -> bool {
-        binding.starts_with("g.") || self.window().iter().any(|c| c.dial.all().chain(c.button.all()).any(|b| b == binding))
+        binding.starts_with("g.") || self.on_screen.contains(binding)
     }
 
     fn fb(&self, binding: Option<&BindingId>) -> Option<&Feedback> {
@@ -726,49 +866,8 @@ impl Host {
             let layout = self.normal(control).unwrap_or(&empty);
             let k = |field: &str| format!("{control}.{field}");
             let knob = config::is_knob(control);
-            let (main, press) =
-                if knob { (layout.turn_target(), layout.press_target()) } else { (layout.press.as_ref(), layout.press.as_ref()) };
-            let main_fb = self.fb(main);
-            let press_fb = self.fb(press);
-
             let default_label = control.strip_prefix("dial").map(|n| format!("Knob {n}")).unwrap_or_default();
-            let label = layout
-                .label
-                .clone()
-                .or_else(|| main_fb.and_then(|f| f.label.clone()))
-                .or_else(|| press_fb.and_then(|f| f.label.clone()))
-                .unwrap_or(default_label);
-            s.insert(k("label"), Value::from(label));
-            s.insert(k("bound"), Value::from(layout.is_bound()));
-            let text = main_fb.and_then(|f| f.text.clone()).or_else(|| press_fb.and_then(|f| f.text.clone()));
-            s.insert(k("text"), Value::from(text.unwrap_or_default()));
-            let active = main_fb.and_then(|f| f.active).or_else(|| press_fb.and_then(|f| f.active));
-            s.insert(k("active"), Value::from(active.unwrap_or(false)));
-            // Muting is explicit (an action's `data.muted`), not inferred from `active`: a
-            // screen-on button is active without being a mute.
-            let muted = [main_fb, press_fb].into_iter().flatten().find_map(|f| f.data.get("muted").and_then(|m| m.as_bool()));
-            s.insert(k("muted"), Value::from(muted.unwrap_or(false)));
-
-            let percent = main.and_then(|b| {
-                let v = self.feedback.get(b)?.value?;
-                Some(match self.bindings.get(b) {
-                    Some(Target::Module { value: Some(spec), .. }) => spec.to_percent(v),
-                    _ => v.clamp(0.0, 100.0),
-                })
-            });
-            s.insert(k("value"), Value::from(percent.unwrap_or(0.0).round()));
-
-            if let Some(fb) = main_fb {
-                for (key, v) in &fb.data {
-                    let v = match v {
-                        serde_json::Value::Bool(b) => Value::from(*b),
-                        serde_json::Value::Number(n) => Value::from(n.as_f64().unwrap_or(0.0)),
-                        serde_json::Value::String(t) => Value::from(t.as_str()),
-                        other => Value::from(other.to_string()),
-                    };
-                    s.insert(k(&format!("data.{key}")), v);
-                }
-            }
+            self.control_state(&mut s, control, layout, knob, default_label);
             if let Some(n) = control.strip_prefix("dial").and_then(|n| n.parse::<u8>().ok()) {
                 s.insert(k("pressed"), Value::from(self.pressed[(n - 1) as usize]));
             }
@@ -794,7 +893,146 @@ impl Host {
             s.insert(format!("module.{module}.connected"), Value::from(st.connected));
             s.insert(format!("module.{module}.message"), Value::from(st.message.clone().unwrap_or_default()));
         }
+        self.cards_state(&mut s, &chrono::Local::now());
         s
+    }
+
+    /// A control's display state under `prefix`: label, bound, text, active, muted, value
+    /// (0-100) and `data.*`.
+    fn control_state(&self, s: &mut State, prefix: &str, layout: &ControlLayout, knob: bool, default_label: String) {
+        let k = |field: &str| format!("{prefix}.{field}");
+        let (main, press) =
+            if knob { (layout.turn_target(), layout.press_target()) } else { (layout.press.as_ref(), layout.press.as_ref()) };
+        let main_fb = self.fb(main);
+        let press_fb = self.fb(press);
+
+        let label = layout
+            .label
+            .clone()
+            .or_else(|| main_fb.and_then(|f| f.label.clone()))
+            .or_else(|| press_fb.and_then(|f| f.label.clone()))
+            .unwrap_or(default_label);
+        s.insert(k("label"), Value::from(label));
+        s.insert(k("bound"), Value::from(layout.is_bound()));
+        let text = main_fb.and_then(|f| f.text.clone()).or_else(|| press_fb.and_then(|f| f.text.clone()));
+        s.insert(k("text"), Value::from(text.unwrap_or_default()));
+        let active = main_fb.and_then(|f| f.active).or_else(|| press_fb.and_then(|f| f.active));
+        s.insert(k("active"), Value::from(active.unwrap_or(false)));
+        // Muting is explicit (an action's `data.muted`), not inferred from `active`: a
+        // screen-on button is active without being a mute.
+        let muted = [main_fb, press_fb].into_iter().flatten().find_map(|f| f.data.get("muted").and_then(|m| m.as_bool()));
+        s.insert(k("muted"), Value::from(muted.unwrap_or(false)));
+
+        let percent = main.and_then(|b| {
+            let v = self.feedback.get(b)?.value?;
+            Some(match self.bindings.get(b) {
+                Some(Target::Module { value: Some(spec), .. }) => spec.to_percent(v),
+                _ => v.clamp(0.0, 100.0),
+            })
+        });
+        s.insert(k("value"), Value::from(percent.unwrap_or(0.0).round()));
+
+        if let Some(fb) = main_fb {
+            for (key, v) in &fb.data {
+                s.insert(k(&format!("data.{key}")), json_value(v));
+            }
+        }
+    }
+
+    /// `cards.count` and `cardN.*` for each card at least partly on screen.
+    fn cards_state<T: chrono::Datelike + chrono::Timelike>(&self, s: &mut State, now: &T) {
+        let left = (self.offset * SLOT_COLUMNS as usize) as i64;
+        let per_col = SLOT_COLUMNS as i64;
+        let empty = ControlLayout::default();
+        let mut count = 0u32;
+        for card in self.visible_cards() {
+            count += 1;
+            let p = format!("card{count}");
+            let k = |field: &str| format!("{p}.{field}");
+            // Position in slots, relative to the window's left edge.
+            let x = card.x as i64 - left;
+            let end = x + card.w as i64 - 1;
+            s.insert(k("type"), Value::from(card.kind.as_str()));
+            for (field, v) in [
+                ("x", x),
+                ("y", card.y as i64),
+                ("w", card.w as i64),
+                ("h", card.h as i64),
+                ("col0", x.div_euclid(per_col)),
+                ("half0", x.rem_euclid(per_col)),
+                ("col1", end.div_euclid(per_col)),
+                ("half1", end.rem_euclid(per_col)),
+                ("column", card.column as i64 + 1),
+            ] {
+                s.insert(k(field), Value::from(v as f64));
+            }
+            s.insert(k("tall"), Value::from(card.tall));
+
+            let tone_column = match card.shows {
+                CardShows::Column { index, .. } => index,
+                _ => card.column,
+            };
+            s.insert(k("tone"), Value::from((tone_column % WINDOW) as u32 + 1));
+
+            // The control it shows.
+            let (layout, knob, default_label, pressed, column_button) = match &card.shows {
+                CardShows::Nothing => (None, false, String::new(), false, None),
+                CardShows::Column { index, button } => {
+                    let col = self.columns.get(*index);
+                    let slot = index.checked_sub(self.offset).filter(|s| *s < WINDOW);
+                    let name = match (button, slot) {
+                        (false, Some(s)) => format!("Knob {}", s + 1),
+                        (true, Some(s)) => format!("Button {}", s + 1),
+                        (false, None) => format!("Column {} knob", index + 1),
+                        (true, None) => format!("Column {} button", index + 1),
+                    };
+                    let pressed = !button && slot.is_some_and(|s| self.pressed[s]);
+                    let layout = col.map(|c| if *button { &c.button } else { &c.dial });
+                    // A knob's card also shows its column's button muting (e.g. volume + mute).
+                    let column_button = if *button { None } else { col.map(|c| &c.button) };
+                    (layout, !button, name, pressed, column_button)
+                }
+                CardShows::Global(id) => {
+                    let name = match id.as_str() {
+                        "mix" => "Mix",
+                        "page_left" => "Page left",
+                        _ => "Page right",
+                    };
+                    (self.global.get(id), false, name.to_string(), false, None)
+                }
+            };
+            s.insert(k("has_control"), Value::from(card.shows != CardShows::Nothing));
+            self.control_state(s, &p, layout.unwrap_or(&empty), knob, default_label);
+            if let Some(button) = column_button {
+                let fb = self.fb(button.press.as_ref());
+                if fb.and_then(|f| f.data.get("muted")).and_then(|m| m.as_bool()) == Some(true) {
+                    s.insert(k("muted"), Value::from(true));
+                }
+            }
+            s.insert(k("pressed"), Value::from(pressed));
+            // The colour of its light, as the LED rules pick it (for button cards).
+            let press = layout.and_then(|l| if knob { l.press_target() } else { l.press.as_ref() });
+            let colour = match self.fb(press) {
+                Some(Feedback { colour: Some(c), .. }) => c.0,
+                Some(Feedback { active: Some(true), .. }) => ACCENT,
+                _ if press.is_some() => DIM,
+                _ => Rgb(42, 38, 56),
+            };
+            s.insert(k("colour"), Value::from(format!("#{:02x}{:02x}{:02x}", colour.0, colour.1, colour.2)));
+
+            if let Some(settings) = card.settings.as_object() {
+                for (key, v) in settings {
+                    s.insert(k(&format!("settings.{key}")), json_value(v));
+                }
+            }
+            if card.kind == "clock" {
+                let (time, ampm, date) = cards::clock_text(now, &card.settings);
+                s.insert(k("time"), Value::from(time));
+                s.insert(k("ampm"), Value::from(ampm));
+                s.insert(k("date"), Value::from(date));
+            }
+        }
+        s.insert("cards.count".into(), Value::from(count));
     }
 
     /// LED colours for the current page. While Alt is held, the Alt button is lit and the other
@@ -848,6 +1086,15 @@ impl Host {
                 warn!("module {id} did not stop within 2 s");
             }
         }
+    }
+}
+
+fn json_value(v: &serde_json::Value) -> Value {
+    match v {
+        serde_json::Value::Bool(b) => Value::from(*b),
+        serde_json::Value::Number(n) => Value::from(n.as_f64().unwrap_or(0.0)),
+        serde_json::Value::String(t) => Value::from(t.as_str()),
+        other => Value::from(other.to_string()),
     }
 }
 

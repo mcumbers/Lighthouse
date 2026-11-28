@@ -4,6 +4,12 @@ Things that were committed before they could be tested on the Mix Create, OBS or
 MacBook. Check an item off (or note what went wrong) once it's been tried, and delete it once
 it's settled.
 
+## Screen cards (2026-11-28)
+
+Windows with the Mix Create: confirmed 2026-11-28.
+
+- [ ] MacBook: the screen renders the same (fonts, the cards' positions), and the Screen layout editor works.
+
 ## Plugin host and OBS plugin (committed 2026-11-28)
 
 Before testing on either machine, build everything with `cargo build --release`.

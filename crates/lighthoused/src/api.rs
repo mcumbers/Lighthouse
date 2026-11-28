@@ -49,6 +49,7 @@ pub async fn serve(port: u16, ui_dir: PathBuf, shared: Arc<Shared>, commands: mp
     let app = Router::new()
         .route("/api/status", get(status))
         .route("/api/actions", get(actions))
+        .route("/api/cards", get(cards))
         .route("/api/config", get(get_config).put(put_config))
         .route("/api/view", axum::routing::put(put_view))
         .route("/api/plugins", get(plugins))
@@ -174,6 +175,11 @@ async fn options(State(api): State<Api>, Json(req): Json<OptionsRequest>) -> Res
         Ok(items) => Json(items).into_response(),
         Err(e) => (StatusCode::BAD_GATEWAY, Json(json!({ "error": e }))).into_response(),
     }
+}
+
+/// The card types the screen can show, with their sizes and settings forms.
+async fn cards() -> Response {
+    Json(lighthouse_actions::cards::card_types()).into_response()
 }
 
 async fn actions(State(api): State<Api>) -> Response {

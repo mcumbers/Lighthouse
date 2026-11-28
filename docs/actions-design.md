@@ -154,6 +154,54 @@ Lighthouse doesn't process audio, so it has no audience mix. Its unit of layout 
 - **Upgrading.** Version 2 configs are upgraded when loaded: each page becomes four columns grouped under the page's name, and the old default "audience mix" toggle on Mix is removed. The next save writes version 3.
 - **Settings UI.** It navigates columns by four or by one, and edits each column's group, position, insertion and deletion. Scrolling in the settings UI scrolls the device too (`PUT /api/view`), so the live preview matches.
 
+## Cards (added 2026-11-28)
+
+The screen area above each column is a grid of **slots**, two across and four down, and a
+column's `cards` place widgets on it. A card can be wider than its column and run on into the
+next ones, so the whole config is one grid two slots per column wide.
+
+```json
+{ "group": "Desk",
+  "dial": { "knob": { "action": "system.volume" } },
+  "cards": [
+    { "type": "knob", "x": 0, "y": 0, "w": 2, "h": 2 },
+    { "type": "button", "x": 0, "y": 2, "w": 1, "h": 1 },
+    { "type": "button", "x": 1, "y": 2, "w": 1, "h": 1, "shows": { "control": "button", "column": 2 } },
+    { "type": "text", "x": 0, "y": 3, "w": 4, "h": 1, "settings": { "text": "Desk audio" } } ] }
+```
+
+- **Position.** `x` (0-1) and `y` (0-3) are the card's top-left slot in its column, and `w` and
+  `h` its size in slots. `w` can be up to 8 (the whole screen).
+- **What it shows.** `shows` picks a control: `dial` or `button`, of this column or another by
+  its 1-based `column`, or a global button (`mix`, `page_left`, `page_right`). Without it, a
+  card shows its own column's control of the kind its type expects, so a card moved to
+  another column follows the knob under it. A knob card is also shown muted when that
+  column's button reports `data.muted`, as the single card did before.
+- **Defaults.** A column without `cards` gets one ring card filling it, showing its knob, so
+  older configs look as they did. `"cards": []` leaves a column empty. The settings UI only
+  writes `cards` for columns whose layout has changed.
+- **Card types** (`crates/lighthouse-actions/src/cards.rs`, `GET /api/cards`): `ring` (2×4 by
+  default, at least 2×3), `knob` (compact, 2×2, at least 2×1), `button` (1×1), `text` (2×1,
+  settings `text` and `size`) and `clock` (2×1, settings `format` 12h/24h and `date`). Each
+  type lists its default and smallest sizes and its settings form.
+- **Height.** Cards normally sit under the group heading strip. A card whose columns are all
+  ungrouped also gets the heading's space, so its rows are a little taller. A card that
+  touches a grouped column uses the grouped rows.
+- **Scrolling.** Cards belong to the columns they cover and scroll with them. A card cut by
+  the window's edge shows the part that's on screen. Bindings shown by a visible card count
+  as visible (modules get `binding.visible`), even when their own column is off screen.
+- **Problems.** The host places cards column by column and skips a card that overlaps an
+  earlier one or has an unknown type, and cuts a card that runs past the last column. Each
+  is listed with the skipped bindings. The settings UI never makes overlaps, but moving
+  columns can.
+- **Themes** get `cards.count` and `cardN.*` for each card on screen, and draw them from
+  `<template data-card="TYPE">` elements at a `{{cards}}` placeholder; see the default theme's
+  header comment. Clock cards are redrawn when the minute changes.
+- **Settings UI.** **Screen layout** shows the slot grid over the live preview. Cards are
+  dragged to move them (onto the nearest free spot if the drop point is taken) and by their
+  corner to resize them; the arrow keys do the same. The side panel adds cards and edits the
+  selected one: its type, what it shows, and its settings.
+
 ## Device settings and screen actions (added 2026-11-27)
 
 - The config has a `device` section:

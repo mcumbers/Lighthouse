@@ -9,7 +9,8 @@ modules** through a bindings config of columns, and renders their feedback to th
 levels, keystrokes, scrolling, media keys, launching apps; per-app volume is Windows-only) and `local`.
 **Plugins** add more actions from separate programs in any language. The first is OBS Studio
 (scenes, recording, streaming, audio). The settings UI is served by the daemon and edits the
-live config. See [`docs/BEACN_PROJECT_BRIEF.md`](docs/BEACN_PROJECT_BRIEF.md) for the
+live config, including the screen's layout: cards (rings, compact knobs, buttons, text,
+a clock) placed on a grid of slots, which can span columns. See [`docs/BEACN_PROJECT_BRIEF.md`](docs/BEACN_PROJECT_BRIEF.md) for the
 plan and [`docs/actions-design.md`](docs/actions-design.md) for how actions work.
 
 ## Run the daemon
@@ -59,7 +60,7 @@ Windows builds need the MSVC toolchain (Visual Studio Build Tools, C++ workload)
 | `crates/lighthoused` | The daemon |
 | `plugins/obs` | OBS Studio plugin ([setup](plugins/obs/README.md)) |
 | `examples/plugins/counter` | A whole plugin in plain Python, for writing your own |
-| `config/examples/` | Example configs, e.g. `alternate.json` for the Alternate (hold) layer |
+| `config/examples/` | Example configs, e.g. `alternate.json` for the Alternate (hold) layer and `cards.json` for a screen layout |
 | `config/default.json` | Default bindings: a Desk group (system audio, scrolling, media keys), a Demo group of `local` knobs, and screen and display brightness columns |
 | `themes/default` | Default theme. Its header comment documents the state a theme can use |
 | `ui/settings` | Settings UI, served by the daemon |

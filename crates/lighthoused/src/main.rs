@@ -358,6 +358,8 @@ async fn run<C: Controller>(
                 if ticks % 60 == 0 {
                     neutralise_builtin_dimming(&*dev).await;
                 }
+                // Clock cards change on the minute; this renders only when something did.
+                publish(&state_tx, app);
                 match power.tick(Instant::now(), app.host.keep_awake()) {
                     Some(state) => {
                         tracing::debug!("idle: {state:?}");
@@ -503,6 +505,11 @@ mod tests {
             host.scroll_to(offset);
             let bound = theme.bind(&host.theme_state());
             assert!(bound.missing.is_empty(), "offset {offset}: missing {:?}", bound.missing);
+        }
+        // Every card type has a template in the default theme.
+        let types: Vec<&str> = theme.card_types().collect();
+        for t in lighthouse_actions::cards::card_types() {
+            assert!(types.contains(&t.id), "no template for card type {}", t.id);
         }
         let _ = (Button::PageRight, InputEvent::ButtonDown(Button::PageRight));
         host.shutdown().await;

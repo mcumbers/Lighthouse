@@ -47,6 +47,7 @@
           <button type="button" class="ghost small" id="nav-page-next" title="Next four columns" aria-label="Next four columns">&#9654;&#9654;</button>
           <button type="button" class="ghost small" id="add-column">+ Column</button>
         </div>
+        <button type="button" class="ghost" id="layout-toggle" aria-pressed="false" title="Arrange the cards on the screen">Screen layout</button>
         <div class="layer-switch" role="radiogroup" aria-label="Layer">
           <button type="button" role="radio" class="layer active" data-layer="normal" aria-checked="true">Normal</button>
           <button type="button" role="radio" class="layer" data-layer="alt" aria-checked="false">Alternate</button>
@@ -63,6 +64,8 @@
           <div class="screen" id="screen" aria-label="Device screen">
             <img id="live" alt="Live view of the device screen" hidden>
             <div class="screen-empty" id="screen-empty">No screen image yet</div>
+            <!-- Screen layout mode: the slot grid and the cards on it, drawn over the preview. -->
+            <div class="card-layout" id="card-layout" hidden></div>
           </div>
         </div>
 
@@ -106,7 +109,16 @@
           <button type="button" class="ghost" id="view-json">View config</button>
         </div>
       </div>
-      <ul class="mapping-list" id="mapping-list"><!-- filled by app.js --></ul>
+      <div id="mapping-view">
+        <ul class="mapping-list" id="mapping-list"><!-- filled by app.js --></ul>
+      </div>
+      <div id="layout-view" hidden>
+        <p class="section-note">Drag a card to move it and its corner to resize it. Cards can run
+          on into the next columns. Click one to choose what it shows.</p>
+        <h3 class="sub-head">Add a card</h3>
+        <div class="card-palette" id="card-palette"><!-- filled by app.js --></div>
+        <div class="card-inspector" id="card-inspector"><!-- filled by app.js --></div>
+      </div>
       <div class="problems" id="problems" hidden>
         <h3>Skipped bindings</h3>
         <ul id="problem-list"></ul>

@@ -24,6 +24,14 @@
 //! with the same shape, minus a nested `alt`: those bindings replace the normal ones while a
 //! button bound to `lighthouse.alt` is held.
 //!
+//! **Cards.** The screen area above each column is a grid of slots, two wide and four high,
+//! and a column's `cards` place widgets on it: `x` (0-1) and `y` (0-3) are the top-left slot,
+//! `w` and `h` the size in slots. A card can be wider than its column and run on into the
+//! columns after it. `shows` picks the control a card displays (a `dial` or `button`, of this
+//! column or another by its 1-based `column`, or a global button); without it a card shows its
+//! own column's control of the kind its type expects. A column without `cards` gets one ring
+//! card filling it, showing its knob; `"cards": []` leaves it empty. See [`crate::cards`].
+//!
 //! Version 2 configs (pages of controls) are upgraded when read: each page becomes four
 //! columns grouped under the page's name.
 
@@ -66,6 +74,66 @@ pub struct Column {
     pub dial: Option<ControlConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub button: Option<ControlConfig>,
+    /// The cards drawn from this column's slots. None: one ring card filling the column.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cards: Option<Vec<Card>>,
+}
+
+/// Slots per column, across and down.
+pub const SLOT_COLUMNS: u8 = 2;
+pub const SLOT_ROWS: u8 = 4;
+/// The widest a card can be: the whole screen.
+pub const MAX_CARD_WIDTH: u8 = SLOT_COLUMNS * WINDOW as u8;
+
+/// Controls a card can show: a column's knob or button, or a global button.
+pub const CARD_CONTROLS: [&str; 5] = ["dial", "button", "mix", "page_left", "page_right"];
+
+/// One card on a column's slot grid.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Card {
+    /// The card type, e.g. `ring` (see [`crate::cards::card_types`]).
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// Top-left slot: 0-1 across, 0-3 down.
+    #[serde(default)]
+    pub x: u8,
+    #[serde(default)]
+    pub y: u8,
+    /// Size in slots. `w` can run past the column into the next ones.
+    pub w: u8,
+    pub h: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shows: Option<CardSource>,
+    #[serde(default = "empty_object", skip_serializing_if = "is_empty_object")]
+    pub settings: serde_json::Value,
+}
+
+/// The control a card displays.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CardSource {
+    /// `dial`, `button`, or a global control (`mix`, `page_left`, `page_right`).
+    pub control: String,
+    /// For `dial` and `button`: which column, 1-based. None: the card's own column.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub column: Option<usize>,
+}
+
+impl Card {
+    /// What a column without `cards` shows: a ring filling it, for its knob.
+    pub fn column_default() -> Self {
+        Card { kind: "ring".into(), x: 0, y: 0, w: SLOT_COLUMNS, h: SLOT_ROWS, shows: None, settings: empty_object() }
+    }
+}
+
+impl Column {
+    /// The column's cards, with the default when it has none configured.
+    pub fn cards(&self) -> Vec<Card> {
+        self.cards.clone().unwrap_or_else(|| vec![Card::column_default()])
+    }
+}
+
+fn is_empty_object(v: &serde_json::Value) -> bool {
+    v.as_object().is_some_and(|o| o.is_empty())
 }
 
 /// The Mix Create's own settings.
@@ -225,9 +293,28 @@ impl Config {
             if let Some(button) = &col.button {
                 check_with_alt(&where_, "button", button)?;
             }
+            for (n, card) in col.cards.iter().flatten().enumerate() {
+                check_card(&format!("{where_}, card {}", n + 1), card)?;
+            }
         }
         Ok(())
     }
+}
+
+/// Shape only: whether cards overlap or fit depends on the columns around them, so the host
+/// checks that and skips the ones that don't.
+fn check_card(where_: &str, c: &Card) -> anyhow::Result<()> {
+    anyhow::ensure!(!c.kind.trim().is_empty(), "{where_}: no card type");
+    anyhow::ensure!(c.x < SLOT_COLUMNS, "{where_}: x must be 0-{}, got {}", SLOT_COLUMNS - 1, c.x);
+    anyhow::ensure!(c.y < SLOT_ROWS, "{where_}: y must be 0-{}, got {}", SLOT_ROWS - 1, c.y);
+    anyhow::ensure!((1..=MAX_CARD_WIDTH).contains(&c.w), "{where_}: w must be 1-{MAX_CARD_WIDTH}, got {}", c.w);
+    anyhow::ensure!(c.h >= 1 && c.y + c.h <= SLOT_ROWS, "{where_}: h must fit in {SLOT_ROWS} rows (y {} + h {})", c.y, c.h);
+    if let Some(s) = &c.shows {
+        anyhow::ensure!(CARD_CONTROLS.contains(&s.control.as_str()), "{where_}: shows unknown control {:?}", s.control);
+        anyhow::ensure!(s.column != Some(0), "{where_}: columns are numbered from 1");
+    }
+    anyhow::ensure!(c.settings.is_object(), "{where_}: settings must be an object");
+    Ok(())
 }
 
 fn check_with_alt(where_: &str, id: &str, c: &ControlConfig) -> anyhow::Result<()> {
@@ -293,6 +380,7 @@ fn upgrade_v2(v2: V2) -> Config {
             group,
             dial: pick(page, &format!("dial{n}")),
             button: pick(page, &format!("mute{n}")),
+            cards: None,
         })
         .collect();
 
@@ -357,6 +445,36 @@ mod tests {
         assert!(Config::parse(&cols(r#"{ "button": { "press": { "action": "nodot" } } }"#)).is_err(), "action without module");
         assert!(Config::parse(&cols(r#"{ "button": { "alt": { "alt": {} } } }"#)).is_err(), "nested alt");
         assert!(Config::parse(&cols(r#"{ "dial": { "turn": { "action": "a.b" }, "alt": { "knob": { "action": "a.c" } } } }"#)).is_ok());
+    }
+
+    #[test]
+    fn parses_and_checks_cards() {
+        let cols = |c: &str| format!(r#"{{ "version": 3, "columns": [{c}] }}"#);
+        let c = Config::parse(&cols(
+            r#"{ "cards": [ { "type": "knob", "w": 2, "h": 2 },
+                            { "type": "button", "x": 1, "y": 2, "w": 3, "h": 1, "shows": { "control": "button", "column": 2 } } ] },
+               { "cards": [] }, {}"#,
+        ))
+        .unwrap();
+        let cards = c.columns[0].cards();
+        assert_eq!((cards[0].x, cards[0].y, cards[0].w, cards[0].h), (0, 0, 2, 2), "x and y default to 0");
+        assert_eq!(cards[1].shows.as_ref().unwrap().column, Some(2));
+        assert!(c.columns[1].cards().is_empty(), "an empty list stays empty");
+        assert_eq!(c.columns[2].cards(), vec![Card::column_default()], "no list: one ring");
+        let saved = serde_json::to_value(&c.columns[0]).unwrap();
+        assert!(saved["cards"][0].get("settings").is_none(), "empty settings aren't saved");
+
+        for (bad, why) in [
+            (r#"{ "type": "ring", "x": 2, "w": 1, "h": 1 }"#, "x past the column"),
+            (r#"{ "type": "ring", "y": 3, "w": 1, "h": 2 }"#, "taller than the grid"),
+            (r#"{ "type": "ring", "w": 0, "h": 1 }"#, "zero width"),
+            (r#"{ "type": "ring", "w": 9, "h": 1 }"#, "wider than the screen"),
+            (r#"{ "type": "", "w": 1, "h": 1 }"#, "no type"),
+            (r#"{ "type": "ring", "w": 1, "h": 1, "shows": { "control": "dial3" } }"#, "unknown control"),
+            (r#"{ "type": "ring", "w": 1, "h": 1, "shows": { "control": "dial", "column": 0 } }"#, "column 0"),
+        ] {
+            assert!(Config::parse(&cols(&format!(r#"{{ "cards": [{bad}] }}"#))).is_err(), "{why}");
+        }
     }
 
     #[test]

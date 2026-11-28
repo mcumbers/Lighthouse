@@ -6,7 +6,8 @@
   Lighthouse default theme (generic mode), 800x480.
 
   The screen shows four columns: a window onto all the columns in the config. Knob N and
-  button N belong to the Nth visible column.
+  button N belong to the Nth visible column. Above each column is a grid of slots, two across
+  and four down, and the config's cards sit on it (a card can span several columns).
 
   State available to themes (filled from the bound actions; see docs/actions-design.md and
   crates/lighthouse-actions/src/host.rs):
@@ -33,6 +34,29 @@
   Unbound knobs get the label "Knob N". Every number and bool is also a CSS custom property:
   dial1.value -> var(--dial1-value).
 
+  Cards: the "cards" placeholder below is replaced by one <div class="lh-card"> per card on
+  screen, holding the template (data-card="TYPE") for its type. Inside a template, a card.KEY
+  placeholder is that card's state, and the wrapper has its numbers and bools as properties
+  (--card-KEY). Placeholders work in comments too, so this one doesn't write them out:
+    card.type                        ring, knob, button, text, clock
+    card.x, .y, .w, .h               position and size in slots; x is relative to the window
+                                     and is negative for a card that starts off the left edge
+    card.col0, .half0                the visible column (0-3, can be negative) and half (0-1)
+                                     of its left edge; .col1, .half1 for its right edge
+    card.tall                        bool, every column it covers is ungrouped, so it can use
+                                     the heading's space as well
+    card.tone                        colour slot 1-4 of the column it shows (or sits in)
+    card.label, .text, .value, .active, .bound, .muted, .data.<key>
+                                     the control it shows, as for <control> above; a knob's
+                                     card is also muted when its column's button is
+    card.pressed                     bool, the knob it shows is held down
+    card.colour                      "#rrggbb", the light colour of the button it shows
+    card.has_control                 bool, the card shows a control at all
+    card.settings.<key>              its settings (text: text, size; clock: format, date)
+    card.time, .ampm, .date          clock cards only
+  The wrapper also gets data-card, data-x, data-y, data-w, data-h, data-tall, data-tone,
+  data-bound, data-active, data-muted, data-pressed and data-has-control.
+
   Blitz notes: write gradient hard stops with the position repeated (red 30%, #444 30%),
   and use flex gaps or padding instead of horizontal margins on inline elements.
 -->
@@ -45,67 +69,83 @@
     color: #eceaf5;
   }
 
-  .cols {
-    position: absolute; left: 0; top: 0; right: 0; bottom: 0;
-    display: grid; grid-template-columns: repeat(4, 1fr);
-    gap: 14px; padding: 14px 18px 16px;
+  /* Group headings: one strip across the top, in the same four columns as the cards. */
+  .heads {
+    position: absolute; left: 18px; right: 18px; top: 14px; height: 30px;
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px;
   }
-  .col { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-  .col:nth-child(1) { --v: var(--dial1-value); }
-  .col:nth-child(2) { --v: var(--dial2-value); }
-  .col:nth-child(3) { --v: var(--dial3-value); }
-  .col:nth-child(4) { --v: var(--dial4-value); }
-  /* Colours stay with the column (not the slot) as the window scrolls. */
-  .col[data-tone="1"] { --c: #00c8ff; }
-  .col[data-tone="2"] { --c: #78ff78; }
-  .col[data-tone="3"] { --c: #ffc800; }
-  .col[data-tone="4"] { --c: #ff50a0; }
-  .col[data-exists="false"] { opacity: 0; }
-
-  /* Group heading: only on grouped columns. A run of same-group columns shares one bar
-     (each cell reaches across the gap to its neighbour), with the name at the start. */
   .head {
-    display: none;
     height: 30px; padding: 0 12px;
-    align-items: center;
+    display: flex; align-items: center;
     border-radius: 10px;
     background: #2a2145;
     font-size: 14px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
     color: #d6cdf5; white-space: nowrap; overflow: hidden;
   }
-  .col[data-grouped="true"] .head { display: flex; }
-  .col[data-group-end="false"] .head { margin-right: -14px; border-top-right-radius: 0; border-bottom-right-radius: 0; }
-  .col[data-group-start="false"] .head { border-top-left-radius: 0; border-bottom-left-radius: 0; color: #2a2145; }
+  .head[data-grouped="false"] { visibility: hidden; }
+  /* A run of same-group columns shares one bar, with the name at the start. */
+  .head[data-group-end="false"] { margin-right: -14px; border-top-right-radius: 0; border-bottom-right-radius: 0; }
+  .head[data-group-start="false"] { border-top-left-radius: 0; border-bottom-left-radius: 0; color: #2a2145; }
 
-  /* The column card fills whatever height is left: all of it when ungrouped. */
-  .card {
-    flex: 1;
+  /* The slot grid. Columns are 180.5px wide with 14px between them; each holds two
+     86.25px slots 8px apart. Rows start under the heading strip (or at the top for cards
+     whose columns are all ungrouped) and share the height left above the scrollbar. */
+  .lh-card {
+    position: absolute;
+    --col: 194.5px;  /* column width + gap */
+    --half: 94.25px; /* slot width + gap */
+    --slot: 86.25px;
+    --top: calc(52px - 38px * var(--card-tall));
+    --row: calc((388px + 38px * var(--card-tall)) / 4);
+    left: calc(18px + var(--card-col0) * var(--col) + var(--card-half0) * var(--half));
+    width: calc((var(--card-col1) - var(--card-col0)) * var(--col) + (var(--card-half1) - var(--card-half0)) * var(--half) + var(--slot));
+    top: calc(var(--top) + var(--card-y) * (var(--row) + 8px));
+    height: calc(var(--card-h) * var(--row) + (var(--card-h) - 1) * 8px);
+
     border-radius: 16px;
     background: linear-gradient(180deg, #1a1726, #141220);
     box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    border: 2px solid transparent;
+    overflow: hidden;
+  }
+  .lh-card[data-h="1"], .lh-card[data-w="1"] { border-radius: 12px; }
+  /* Colours stay with the column (not the slot) as the window scrolls. */
+  .lh-card[data-tone="1"] { --c: #00c8ff; }
+  .lh-card[data-tone="2"] { --c: #78ff78; }
+  .lh-card[data-tone="3"] { --c: #ffc800; }
+  .lh-card[data-tone="4"] { --c: #ff50a0; }
+  .lh-card[data-pressed="true"] { border-color: var(--c); }
+  .lh-card[data-muted="true"] { background: linear-gradient(180deg, #3a1420, #22101a); }
+  .lh-card[data-has-control="true"][data-bound="false"] { opacity: 0.35; }
+
+  .fill {
+    width: 100%; height: 100%;
     display: flex; flex-direction: column; align-items: center; justify-content: space-between;
     padding: 16px 10px 14px;
-    border: 2px solid transparent;
   }
-  .col[data-pressed="true"] .card { border-color: var(--c); }
-  .col[data-muted="true"] .card { background: linear-gradient(180deg, #3a1420, #22101a); }
-  .col[data-bound="false"] .card { opacity: 0.35; }
-
-  .label { display: flex; align-items: center; gap: 8px; font-size: 20px; font-weight: 600; }
+  .label {
+    display: flex; align-items: center; gap: 8px; max-width: 100%;
+    font-size: 20px; font-weight: 600; white-space: nowrap; overflow: hidden;
+  }
   .badge {
     display: none;
     font-size: 11px; font-weight: 700; color: #fff;
     background: #e5394f; border-radius: 4px; padding: 2px 6px;
   }
-  .col[data-muted="true"] .badge { display: block; }
+  .lh-card[data-muted="true"] .badge { display: block; }
+  .status { font-size: 13px; color: #8f88aa; height: 16px; white-space: nowrap; overflow: hidden; max-width: 100%; }
+  .bar { width: 80%; height: 8px; border-radius: 4px; background: #2a2638; overflow: hidden; }
+  .bar > div { height: 100%; width: calc(var(--card-value) * 1%); background: var(--c); border-radius: 4px; }
+  .lh-card[data-muted="true"] .bar > div { background: #6b5a66; }
 
+  /* Ring */
   .ring {
     width: 128px; height: 128px; border-radius: 50%;
-    background: conic-gradient(var(--c) calc(var(--v) * 1%), #2a2638 calc(var(--v) * 1%));
+    background: conic-gradient(var(--c) calc(var(--card-value) * 1%), #2a2638 calc(var(--card-value) * 1%));
     display: grid; place-items: center;
   }
-  .col[data-muted="true"] .ring {
-    background: conic-gradient(#6b5a66 calc(var(--v) * 1%), #2a2638 calc(var(--v) * 1%));
+  .lh-card[data-muted="true"] .ring {
+    background: conic-gradient(#6b5a66 calc(var(--card-value) * 1%), #2a2638 calc(var(--card-value) * 1%));
   }
   .ring-inner {
     width: 100px; height: 100px; border-radius: 50%;
@@ -113,11 +153,63 @@
     display: grid; place-items: center;
     font-size: 30px; font-weight: 700; font-variant-numeric: tabular-nums;
   }
+  .lh-card[data-card="ring"][data-h="3"] .fill { padding: 12px 10px 10px; }
+  .lh-card[data-card="ring"][data-h="3"] .ring { width: 112px; height: 112px; }
+  .lh-card[data-card="ring"][data-h="3"] .ring-inner { width: 88px; height: 88px; font-size: 26px; }
 
-  .status { font-size: 13px; color: #8f88aa; height: 16px; }
-  .bar { width: 80%; height: 8px; border-radius: 4px; background: #2a2638; overflow: hidden; }
-  .bar > div { height: 100%; width: calc(var(--v) * 1%); background: var(--c); border-radius: 4px; }
-  .col[data-muted="true"] .bar > div { background: #6b5a66; }
+  /* Compact knob */
+  .knob { padding: 12px 12px 14px; justify-content: center; gap: 10px; }
+  .knob .value { font-size: 40px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; }
+  .knob .value small { font-size: 18px; color: #8f88aa; }
+  .knob .bar { width: 90%; }
+  .lh-card[data-card="knob"][data-h="1"] .knob { gap: 6px; padding: 8px 12px; }
+  .lh-card[data-card="knob"][data-h="1"] .label { font-size: 16px; }
+  .lh-card[data-card="knob"][data-h="1"] .value { font-size: 26px; }
+  .lh-card[data-card="knob"][data-h="1"] .status { display: none; }
+
+  /* Button */
+  .button-card {
+    width: 100%; height: 100%;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+    padding: 12px 8px 8px; position: relative;
+  }
+  .button-card .led {
+    position: absolute; left: 0; right: 0; top: 0; height: 6px;
+    background: var(--led);
+  }
+  .button-card .label { font-size: 16px; }
+  .button-card .status { font-size: 12px; }
+  .lh-card[data-card="button"][data-active="true"] { border-color: var(--led-border); }
+  .lh-card[data-card="button"][data-w="1"] .label { font-size: 14px; }
+  .lh-card[data-card="button"][data-h="1"][data-w="1"] .status { display: none; }
+  .lh-card[data-card="button"][data-h="2"] .label,
+  .lh-card[data-card="button"][data-h="3"] .label,
+  .lh-card[data-card="button"][data-h="4"] .label { font-size: 22px; }
+
+  /* Text */
+  .text-card {
+    width: 100%; height: 100%; padding: 8px 12px;
+    display: flex; align-items: center; justify-content: center; text-align: center;
+    font-weight: 600; color: #d6cdf5; overflow: hidden;
+  }
+  .text-card[data-size="small"] { font-size: 14px; }
+  .text-card[data-size="medium"] { font-size: 20px; }
+  .text-card[data-size="large"] { font-size: 32px; font-weight: 700; }
+
+  /* Clock */
+  .clock {
+    width: 100%; height: 100%;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  }
+  .clock .time { display: flex; align-items: baseline; gap: 6px; font-size: 40px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; }
+  .clock .time small { font-size: 16px; color: #8f88aa; font-weight: 600; }
+  .clock .date { font-size: 14px; color: #8f88aa; }
+  .lh-card[data-card="clock"][data-h="2"] .time,
+  .lh-card[data-card="clock"][data-h="3"] .time,
+  .lh-card[data-card="clock"][data-h="4"] .time { font-size: 56px; }
+  .lh-card[data-card="clock"][data-h="2"] .date,
+  .lh-card[data-card="clock"][data-h="3"] .date,
+  .lh-card[data-card="clock"][data-h="4"] .date { font-size: 18px; }
 
   /* Where the four visible columns sit among all of them. */
   .pos {
@@ -158,48 +250,13 @@
 </style>
 </head>
 <body data-alt="{{alt.held}}" data-scrollable="{{view.scrollable}}">
-  <div class="cols">
-    <div class="col" data-exists="{{col1.exists}}" data-grouped="{{col1.grouped}}" data-group-start="{{col1.group_start}}" data-group-end="{{col1.group_end}}"
-         data-muted="{{mute1.muted}}" data-tone="{{col1.tone}}" data-pressed="{{dial1.pressed}}" data-bound="{{dial1.bound}}">
-      <div class="head">{{col1.group}}</div>
-      <div class="card">
-        <div class="label">{{dial1.label}}<span class="badge">MUTED</span></div>
-        <div class="ring"><div class="ring-inner">{{dial1.value}}</div></div>
-        <div class="bar"><div></div></div>
-        <div class="status">{{dial1.text}}</div>
-      </div>
-    </div>
-    <div class="col" data-exists="{{col2.exists}}" data-grouped="{{col2.grouped}}" data-group-start="{{col2.group_start}}" data-group-end="{{col2.group_end}}"
-         data-muted="{{mute2.muted}}" data-tone="{{col2.tone}}" data-pressed="{{dial2.pressed}}" data-bound="{{dial2.bound}}">
-      <div class="head">{{col2.group}}</div>
-      <div class="card">
-        <div class="label">{{dial2.label}}<span class="badge">MUTED</span></div>
-        <div class="ring"><div class="ring-inner">{{dial2.value}}</div></div>
-        <div class="bar"><div></div></div>
-        <div class="status">{{dial2.text}}</div>
-      </div>
-    </div>
-    <div class="col" data-exists="{{col3.exists}}" data-grouped="{{col3.grouped}}" data-group-start="{{col3.group_start}}" data-group-end="{{col3.group_end}}"
-         data-muted="{{mute3.muted}}" data-tone="{{col3.tone}}" data-pressed="{{dial3.pressed}}" data-bound="{{dial3.bound}}">
-      <div class="head">{{col3.group}}</div>
-      <div class="card">
-        <div class="label">{{dial3.label}}<span class="badge">MUTED</span></div>
-        <div class="ring"><div class="ring-inner">{{dial3.value}}</div></div>
-        <div class="bar"><div></div></div>
-        <div class="status">{{dial3.text}}</div>
-      </div>
-    </div>
-    <div class="col" data-exists="{{col4.exists}}" data-grouped="{{col4.grouped}}" data-group-start="{{col4.group_start}}" data-group-end="{{col4.group_end}}"
-         data-muted="{{mute4.muted}}" data-tone="{{col4.tone}}" data-pressed="{{dial4.pressed}}" data-bound="{{dial4.bound}}">
-      <div class="head">{{col4.group}}</div>
-      <div class="card">
-        <div class="label">{{dial4.label}}<span class="badge">MUTED</span></div>
-        <div class="ring"><div class="ring-inner">{{dial4.value}}</div></div>
-        <div class="bar"><div></div></div>
-        <div class="status">{{dial4.text}}</div>
-      </div>
-    </div>
+  <div class="heads">
+    <div class="head" data-grouped="{{col1.grouped}}" data-group-start="{{col1.group_start}}" data-group-end="{{col1.group_end}}">{{col1.group}}</div>
+    <div class="head" data-grouped="{{col2.grouped}}" data-group-start="{{col2.group_start}}" data-group-end="{{col2.group_end}}">{{col2.group}}</div>
+    <div class="head" data-grouped="{{col3.grouped}}" data-group-start="{{col3.group_start}}" data-group-end="{{col3.group_end}}">{{col3.group}}</div>
+    <div class="head" data-grouped="{{col4.grouped}}" data-group-start="{{col4.group_start}}" data-group-end="{{col4.group_end}}">{{col4.group}}</div>
   </div>
+  {{cards}}
   <div class="pos"><div></div></div>
   <div class="alt-panel">
     <div class="alt-grid">
@@ -213,5 +270,42 @@
       <div class="alt-item" data-bound="{{mute4.alt.bound}}"><small>Button 4</small><span>{{mute4.alt.label}}</span></div>
     </div>
   </div>
+
+  <template data-card="ring">
+    <div class="fill">
+      <div class="label">{{card.label}}<span class="badge">MUTED</span></div>
+      <div class="ring"><div class="ring-inner">{{card.value}}</div></div>
+      <div class="bar"><div></div></div>
+      <div class="status">{{card.text}}</div>
+    </div>
+  </template>
+
+  <template data-card="knob">
+    <div class="fill knob">
+      <div class="label">{{card.label}}<span class="badge">MUTED</span></div>
+      <div class="value">{{card.value}}<small>%</small></div>
+      <div class="bar"><div></div></div>
+      <div class="status">{{card.text}}</div>
+    </div>
+  </template>
+
+  <template data-card="button">
+    <div class="button-card" style="--led: {{card.colour}}; --led-border: {{card.colour}}">
+      <div class="led"></div>
+      <div class="label">{{card.label}}</div>
+      <div class="status">{{card.text}}</div>
+    </div>
+  </template>
+
+  <template data-card="text">
+    <div class="text-card" data-size="{{card.settings.size}}">{{card.settings.text}}</div>
+  </template>
+
+  <template data-card="clock">
+    <div class="clock">
+      <div class="time">{{card.time}}<small>{{card.ampm}}</small></div>
+      <div class="date">{{card.date}}</div>
+    </div>
+  </template>
 </body>
 </html>

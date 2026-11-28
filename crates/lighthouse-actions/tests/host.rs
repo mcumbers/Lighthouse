@@ -549,3 +549,100 @@ async fn columns_scroll_by_page_or_by_one_and_report_groups() {
     assert_eq!(host.offset(), 4, "clamped to the last page");
     host.shutdown().await;
 }
+
+// ---------- cards ----------
+
+#[tokio::test]
+async fn cards_are_placed_across_columns_and_show_their_controls() {
+    let cfg = config(
+        r##"{ "version": 3, "columns": [
+            { "group": "Desk",
+              "dial": { "label": "Music", "turn": { "action": "local.value", "settings": { "initial": 40 } } },
+              "button": { "press": { "action": "local.toggle", "settings": { "on_colour": "#dc141e" } } },
+              "cards": [
+                { "type": "knob", "w": 2, "h": 2 },
+                { "type": "button", "y": 2, "w": 1, "h": 1 },
+                { "type": "text", "x": 1, "y": 2, "w": 3, "h": 2, "settings": { "text": "Hi" } } ] },
+            { "cards": [ { "type": "clock", "x": 0, "y": 0, "w": 2, "h": 1 },
+                         { "type": "ring", "x": 1, "y": 2, "w": 1, "h": 1 },
+                         { "type": "nope", "y": 1, "w": 1, "h": 1 } ] },
+            {},
+            { "cards": [ { "type": "ring", "w": 2, "h": 4, "shows": { "control": "dial", "column": 1 } } ] },
+            { "cards": [ { "type": "knob", "x": 1, "w": 4, "h": 1 } ] }
+        ] }"##,
+    );
+    let (mut host, mut rx) = Host::start(&cfg, vec![Box::new(LocalModule::new())]).unwrap();
+    settle(&mut host, &mut rx).await;
+    let problems = host.problems().join("\n");
+    assert!(problems.contains("column 2, card 2: overlaps"), "{problems}");
+    assert!(problems.contains("column 2, card 3: unknown card type"), "{problems}");
+    assert!(problems.contains("column 5, card 1: runs past the last column"), "{problems}");
+    assert_eq!(host.problems().len(), 3, "{problems}");
+
+    let s = host.theme_state();
+    // Column 1's knob, button and text card, column 2's clock, column 3's default ring, and
+    // column 4's ring showing column 1's knob. Column 5 is off screen.
+    assert_eq!(s["cards.count"], Value::from(6));
+    assert_eq!(s["card1.type"], Value::from("knob"));
+    assert_eq!(s["card1.label"], Value::from("Music"));
+    assert_eq!(s["card1.value"], Value::from(40));
+    assert_eq!(s["card1.tall"], Value::from(false), "column 1 is grouped");
+    assert_eq!(s["card2.type"], Value::from("button"));
+    assert_eq!(s["card2.label"], Value::from("Button 1"));
+    let text = (3, "text");
+    assert_eq!(s[&format!("card{}.type", text.0)], Value::from(text.1));
+    assert_eq!(s["card3.settings.text"], Value::from("Hi"));
+    assert_eq!(s["card3.settings.size"], Value::from("medium"), "type defaults fill in");
+    assert_eq!((&s["card3.col0"], &s["card3.half0"], &s["card3.col1"], &s["card3.half1"]),
+        (&Value::from(0), &Value::from(1), &Value::from(1), &Value::from(1)));
+    assert_eq!(s["card3.has_control"], Value::from(false));
+    assert_eq!(s["card4.type"], Value::from("clock"));
+    assert!(matches!(&s["card4.time"], Value::Text(t) if t.len() == 5), "{:?}", s["card4.time"]);
+    assert_eq!(s["card4.tall"], Value::from(true));
+    assert_eq!(s["card5.type"], Value::from("ring"), "column 3 gets the default");
+    assert_eq!(s["card5.label"], Value::from("Knob 3"));
+    assert_eq!(s["card6.label"], Value::from("Music"), "shows column 1's knob");
+    assert_eq!(s["card6.tone"], Value::from(1), "in column 1's colour");
+
+    // The toggle lights column 1's button: its card shows the light's colour, and the
+    // knob cards for column 1 aren't muted (a toggle isn't a mute).
+    host.input(InputEvent::ButtonDown(Button::Mute(d(1))));
+    settle(&mut host, &mut rx).await;
+    let s = host.theme_state();
+    assert_eq!(s["card2.colour"], Value::from("#dc141e"));
+    assert_eq!(s["card2.active"], Value::from(true));
+
+    // Scrolled one column right: column 1's cards are gone, the text card starts off the
+    // left edge, and column 5's card appears, cut to fit.
+    host.scroll_to(1);
+    let s = host.theme_state();
+    assert_eq!(s["cards.count"], Value::from(5));
+    assert_eq!(s["card1.type"], Value::from("text"));
+    assert_eq!((&s["card1.x"], &s["card1.col0"], &s["card1.half0"]), (&Value::from(-1), &Value::from(-1), &Value::from(1)));
+    assert_eq!(s["card5.type"], Value::from("knob"));
+    assert_eq!(s["card5.w"], Value::from(1));
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_card_keeps_the_control_it_shows_visible() {
+    let cfg = config(
+        r#"{ "version": 3, "columns": [
+            { "dial": { "knob": { "action": "rec.dimmer" } }, "cards": [] },
+            {}, {}, {},
+            { "cards": [ { "type": "ring", "w": 2, "h": 4, "shows": { "control": "dial", "column": 1 } } ] },
+            {}, {}, { "cards": [] } ] }"#,
+    );
+    let (rec, log) = recorder(Duration::ZERO);
+    let (mut host, mut rx) = Host::start(&cfg, vec![rec]).unwrap();
+    settle(&mut host, &mut rx).await;
+    let b = "c0.dial.knob".to_string();
+    // Page 2's card shows column 1's knob, so it stays visible, and its feedback still
+    // reaches the screen.
+    host.scroll_to(4);
+    settle(&mut host, &mut rx).await;
+    assert!(!log.lock().unwrap().contains(&HostMsg::Hidden { binding: b.clone() }));
+    assert_eq!(host.theme_state()["card1.label"], Value::from("Office"));
+    assert!(host.apply(ModuleEvent::Feedback { binding: b.clone(), feedback: Feedback { value: Some(0.0), ..Default::default() } }));
+    host.shutdown().await;
+}

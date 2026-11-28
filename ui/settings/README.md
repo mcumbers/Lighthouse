@@ -24,6 +24,14 @@ straight from disk doesn't work, because the page needs the daemon's API.
   column's **group** (a heading shared with neighbouring columns of the same group; none
   means no heading), move it, insert a column next to it, or delete it. **+ Column** adds
   one at the end. Mix and the page buttons are global, the same whatever's shown.
+- **Screen layout.** The **Screen layout** button switches the device preview to the
+  screen's card grid: two slots across and four down per column. Drag a card to move it
+  (dropping it on other cards puts it in the nearest free spot) and drag its corner to resize
+  it. A card can run on into the next columns. Arrow keys move the selected card, Shift+arrows
+  resize it, and Delete removes it. The side panel adds cards (ring, compact knob, button,
+  text, clock) and edits the selected card: its type, which knob or button it shows (any
+  column's, or Mix and the page buttons), and its settings. The device shows the new layout
+  once you save. Moving, inserting or deleting columns keeps cards showing the same columns.
 - **Normal / Alternate.** The Alternate layer edits each control's `alt` bindings, which are
   used while a button bound to **Alternate (hold)** is held. That button is tagged **ALT**.
 - **Editor.** Click a control to choose its action:
@@ -55,6 +63,7 @@ straight from disk doesn't work, because the page needs the daemon's API.
 | `GET /api/actions` | every module's manifest |
 | `GET /api/config` / `PUT /api/config` | read, or save and apply, the bindings config |
 | `GET /api/frame.jpg` | the latest screen image |
+| `GET /api/cards` | card types for the screen: default and smallest sizes, what they show, settings form |
 | `GET /api/plugins` | each plugin's settings form, saved values, which secrets are stored, and state |
 | `PUT /api/plugins/{id}/settings` | save a plugin's settings and restart it: `{ "values": { ... } }`; a secret set to `null` is forgotten |
 | `POST /api/options` | a dynamic select's choices: `{ module, action, field, settings }` |

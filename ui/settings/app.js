@@ -3,6 +3,7 @@
 //
 //   GET /api/status     device, page, skipped bindings, config path
 //   GET /api/actions    module manifests: every action, where it fits, and its settings form
+//   GET /api/cards      card types for the screen: sizes, what they show, settings form
 //   GET /api/config     the bindings config (version 3: columns + global buttons, alt layers)
 //   PUT /api/view       scroll the device: { offset }
 //   PUT /api/config     save and apply; returns { problems }
@@ -59,6 +60,9 @@
     offset: 0, // leftmost visible column (follows the device)
     layer: "normal", // "normal" or "alt"
     editing: null, // control id open in the editor
+    cardTypes: [], // from /api/cards
+    layoutMode: false, // arranging the screen's cards
+    selectedCard: null, // { col, k }: column index and position in its cards list
   };
 
   const isDirty = () => !!state.config && JSON.stringify(state.config) !== state.saved;
@@ -76,8 +80,12 @@
   }
 
   async function loadAll() {
-    const [manifests, config, status] = await Promise.all([api("/api/actions"), api("/api/config"), api("/api/status")]);
+    const [manifests, config, status, cardTypes] = await Promise.all([
+      api("/api/actions"), api("/api/config"), api("/api/status"), api("/api/cards").catch(() => []),
+    ]);
     state.manifests = manifests;
+    state.cardTypes = cardTypes;
+    renderPalette();
     state.config = config;
     state.saved = JSON.stringify(config);
     state.status = status;
@@ -206,6 +214,7 @@
     renderTabs();
     renderDevice();
     renderList();
+    renderLayout();
     renderProblems();
     const dirty = isDirty();
     $("#save").disabled = !dirty || !state.online;
@@ -324,6 +333,7 @@
     columnChange((i) => {
       const c = columns();
       [c[i - 1], c[i]] = [c[i], c[i - 1]];
+      remapCardColumns((j) => (j === i ? i - 1 : j === i - 1 ? i : j));
       return i - 1;
     }),
   );
@@ -331,18 +341,21 @@
     columnChange((i) => {
       const c = columns();
       [c[i + 1], c[i]] = [c[i], c[i + 1]];
+      remapCardColumns((j) => (j === i ? i + 1 : j === i + 1 ? i : j));
       return i + 1;
     }),
   );
   $("#column-insert-before").addEventListener("click", () =>
     columnChange((i) => {
       columns().splice(i, 0, { ...(columns()[i].group ? { group: columns()[i].group } : {}) });
+      remapCardColumns((j) => (j >= i ? j + 1 : j));
       return i;
     }),
   );
   $("#column-insert-after").addEventListener("click", () =>
     columnChange((i) => {
       columns().splice(i + 1, 0, { ...(columns()[i].group ? { group: columns()[i].group } : {}) });
+      remapCardColumns((j) => (j > i ? j + 1 : j));
       return i + 1;
     }),
   );
@@ -351,6 +364,7 @@
     if (!confirm(`Delete column ${i + 1} and its bindings?`)) return;
     columnChange(() => {
       columns().splice(i, 1);
+      remapCardColumns((j) => (j === i ? null : j > i ? j - 1 : j));
       state.offset = Math.min(state.offset, maxOffset());
       return undefined;
     });
@@ -719,6 +733,478 @@
       if (e.target === dlg) dlg.close();
     });
   }
+
+  // ---------- screen layout: cards ----------
+  //
+  // Each column's screen area is a grid of slots, two across and four down. Cards sit on one
+  // grid across all the columns (two slots per column), so a card can run on into the next
+  // columns; the config stores each card in the column its left edge is in. A column without
+  // `cards` shows one ring filling it.
+
+  // The default theme's grid (themes/default/index.html), in screen pixels.
+  const GRID = { left: 18, col: 194.5, half: 94.25, slot: 86.25, gap: 8, top: 52, tallTop: 14, bottom: 464 };
+  const SLOTS_ACROSS = 2;
+  const SLOTS_DOWN = 4;
+
+  const cardType = (id) => state.cardTypes.find((t) => t.id === id);
+  const defaultCard = () => ({ type: "ring", x: 0, y: 0, w: 2, h: 4 });
+  const cardsOf = (i) => columns()[i]?.cards ?? [defaultCard()];
+  const isDefaultList = (list) =>
+    list.length === 1 && list[0].type === "ring" && !list[0].x && !list[0].y && list[0].w === 2 && list[0].h === 4 &&
+    !list[0].shows && !Object.keys(list[0].settings || {}).length;
+
+  /** Change column i's cards (starting from the default if it has none). */
+  function editCards(i, fn) {
+    const col = columns()[i];
+    col.cards ??= [defaultCard()];
+    fn(col.cards);
+    if (isDefaultList(col.cards)) delete col.cards;
+  }
+
+  /** Every card on the grid, as the daemon places them: cards that overlap an earlier one or
+   *  have an unknown type are skipped, and cards past the last column are cut to fit. */
+  function placedCards() {
+    const across = columns().length * SLOTS_ACROSS;
+    const taken = new Set();
+    const out = [];
+    columns().forEach((_, col) =>
+      cardsOf(col).forEach((card, k) => {
+        const ax = col * SLOTS_ACROSS + (card.x || 0);
+        const y = card.y || 0;
+        const w = Math.min(card.w, across - ax);
+        const cells = [];
+        for (let x = ax; x < ax + w; x++) for (let yy = y; yy < y + card.h; yy++) cells.push(x * 8 + yy);
+        const skipped = !cardType(card.type) ? "unknown type" : cells.some((c) => taken.has(c)) ? "overlaps another card" : null;
+        if (!skipped) cells.forEach((c) => taken.add(c));
+        out.push({ col, k, card, ax, y, w, h: card.h, skipped });
+      }),
+    );
+    return out;
+  }
+
+  function isFree(placed, ax, y, w, h, ignore) {
+    if (ax < 0 || y < 0 || ax + w > columns().length * SLOTS_ACROSS || y + h > SLOTS_DOWN) return false;
+    return !placed.some(
+      (p) => !p.skipped && !(ignore && p.col === ignore.col && p.k === ignore.k) &&
+        p.ax < ax + w && ax < p.ax + p.w && p.y < y + h && y < p.y + p.h,
+    );
+  }
+
+  /** The free position nearest (ax, y) that's at least partly on screen, or null. */
+  function nearestFree(placed, ax, y, w, h, ignore) {
+    if (isFree(placed, ax, y, w, h, ignore)) return { ax, y };
+    const left = state.offset * SLOTS_ACROSS;
+    let best = null;
+    let bestD = Infinity;
+    for (let x = Math.max(0, left - w + 1); x < left + WINDOW * SLOTS_ACROSS; x++) {
+      for (let yy = 0; yy + h <= SLOTS_DOWN; yy++) {
+        const d = Math.abs(x - ax) + Math.abs(yy - y);
+        if (d < bestD && isFree(placed, x, yy, w, h, ignore)) [best, bestD] = [{ ax: x, y: yy }, d];
+      }
+    }
+    return best;
+  }
+
+  const groupOf = (i) => columns()[i]?.group || null;
+
+  /** A card can use the heading's space too when every column it covers is ungrouped. */
+  function isTall(ax, w) {
+    for (let c = Math.floor(ax / SLOTS_ACROSS); c <= Math.floor((ax + w - 1) / SLOTS_ACROSS); c++) if (groupOf(c)) return false;
+    return true;
+  }
+
+  /** A box on the 800x480 screen, in pixels; relX counts slots from the window's left edge. */
+  function cardRect(relX, y, w, h, tall) {
+    const edge = (s) => GRID.left + Math.floor(s / SLOTS_ACROSS) * GRID.col + (((s % SLOTS_ACROSS) + SLOTS_ACROSS) % SLOTS_ACROSS) * GRID.half;
+    const top = tall ? GRID.tallTop : GRID.top;
+    const row = (GRID.bottom - top - (SLOTS_DOWN - 1) * GRID.gap) / SLOTS_DOWN;
+    return {
+      left: edge(relX),
+      width: edge(relX + w - 1) + GRID.slot - edge(relX),
+      top: top + y * (row + GRID.gap),
+      height: h * row + (h - 1) * GRID.gap,
+    };
+  }
+  const placeStyle = (r) => `left:${r.left / 8}%;top:${r.top / 4.8}%;width:${r.width / 8}%;height:${r.height / 4.8}%`;
+
+  /** The slot (relative to the window) under a pointer event. */
+  function slotAt(e) {
+    const box = $("#card-layout").getBoundingClientRect();
+    const px = ((e.clientX - box.left) / box.width) * 800;
+    const py = ((e.clientY - box.top) / box.height) * 480;
+    const c = Math.floor((px - GRID.left) / GRID.col);
+    const within = px - GRID.left - c * GRID.col;
+    const relX = c * SLOTS_ACROSS + (within >= GRID.slot + GRID.gap / 2 ? 1 : 0);
+    const top = groupOf(state.offset + c) ? GRID.top : GRID.tallTop;
+    const row = (GRID.bottom - top - (SLOTS_DOWN - 1) * GRID.gap) / SLOTS_DOWN;
+    const y = Math.max(0, Math.min(SLOTS_DOWN - 1, Math.floor((py - top) / (row + GRID.gap))));
+    return { relX, y };
+  }
+
+  /** What a card shows: { control, column (index, for dial/button), own } or null. */
+  function cardShows(col, card) {
+    const control = card.shows?.control || cardType(card.type)?.shows;
+    if (!control) return null;
+    if (GLOBAL.includes(control)) return { control };
+    const c = card.shows?.column;
+    return { control, column: c && c <= columns().length ? c - 1 : col, own: !c };
+  }
+
+  function describeShows(s) {
+    if (!s) return "";
+    if (GLOBAL.includes(s.control)) {
+      const cfg = state.config.global?.[s.control];
+      const what = cfg?.label || bindings(cfg, s.control).map(([, b]) => summary(b))[0];
+      return `${controlById[s.control].name}${what ? ` · ${what}` : ""}`;
+    }
+    const knob = s.control === "dial";
+    const cfg = columns()[s.column]?.[knob ? "dial" : "button"];
+    const what = cfg?.label || bindings(cfg, knob ? "dial1" : "mute1").map(([, b]) => summary(b))[0] || "not mapped";
+    return `Column ${s.column + 1} ${knob ? "knob" : "button"} · ${what}`;
+  }
+
+  function selectedCard() {
+    const sel = state.selectedCard;
+    if (!sel || !columns()[sel.col] || sel.k >= cardsOf(sel.col).length) return (state.selectedCard = null);
+    return { ...sel, card: cardsOf(sel.col)[sel.k] };
+  }
+
+  /** Move or resize a card, re-homing it in the column its left edge is now in. */
+  function placeCard(sel, ax, y, w, h) {
+    const card = { ...cardsOf(sel.col)[sel.k] };
+    editCards(sel.col, (list) => list.splice(sel.k, 1));
+    const col = Math.floor(ax / SLOTS_ACROSS);
+    Object.assign(card, { x: ax % SLOTS_ACROSS, y, w, h });
+    let k = 0;
+    editCards(col, (list) => {
+      list.push(card);
+      k = list.length - 1;
+    });
+    state.selectedCard = { col, k };
+  }
+
+  function renderLayout() {
+    const on = state.layoutMode;
+    document.body.classList.toggle("layout-mode", on);
+    $("#layout-toggle").classList.toggle("active", on);
+    $("#layout-toggle").setAttribute("aria-pressed", String(on));
+    $("#card-layout").hidden = !on;
+    $("#mapping-view").hidden = on;
+    $("#layout-view").hidden = !on;
+    if (!on || !state.config) return;
+    $("#panel-title").textContent = "Screen layout";
+    $("#hint").textContent = "Arrange the screen's cards. The device shows them once you save.";
+
+    const grid = $("#card-layout");
+    grid.replaceChildren();
+    for (let s = 0; s < WINDOW; s++) {
+      const i = state.offset + s;
+      if (i >= columns().length) continue;
+      const tall = !groupOf(i);
+      if (!tall) {
+        grid.append(el("div", { class: "slot-group", textContent: groupOf(i), style: placeStyle({ left: GRID.left + s * GRID.col, top: 14, width: GRID.col - 14, height: 30 }) }));
+      }
+      for (let x = 0; x < SLOTS_ACROSS; x++) {
+        for (let y = 0; y < SLOTS_DOWN; y++) grid.append(el("div", { class: "slot", style: placeStyle(cardRect(s * SLOTS_ACROSS + x, y, 1, 1, tall)) }));
+      }
+    }
+
+    const left = state.offset * SLOTS_ACROSS;
+    const sel = selectedCard();
+    for (const p of placedCards()) {
+      if (p.ax + p.w <= left || p.ax >= left + WINDOW * SLOTS_ACROSS) continue;
+      const type = cardType(p.card.type);
+      const shows = describeShows(cardShows(p.col, p.card));
+      const selected = sel && sel.col === p.col && sel.k === p.k;
+      const node = el("div", {
+        class: `lay-card${selected ? " selected" : ""}${p.skipped ? " skipped" : ""}`,
+        style: placeStyle(cardRect(p.ax - left, p.y, p.w, p.h, isTall(p.ax, p.w))),
+        tabIndex: 0,
+        role: "button",
+        "aria-label": `${type?.name || p.card.type} card, ${p.w} by ${p.h} slots${shows ? `, shows ${shows}` : ""}${p.skipped ? `, not shown: ${p.skipped}` : ""}`,
+        title: p.skipped ? `Not shown: ${p.skipped}` : shows || type?.description || "",
+      },
+        el("strong", { textContent: type?.name || `Unknown: ${p.card.type}` }),
+        el("span", { textContent: p.skipped ? `Not shown: ${p.skipped}` : p.card.type === "text" ? p.card.settings?.text || "" : shows }),
+        el("span", { class: "resize", "aria-hidden": "true" }),
+      );
+      node.addEventListener("pointerdown", (e) => startDrag(e, node, p));
+      node.addEventListener("keydown", (e) => cardKey(e, p));
+      grid.append(node);
+    }
+    renderInspector();
+  }
+
+  /** Drag to move (or by the corner, to resize). Snaps to slots; a move that lands on other
+   *  cards goes to the nearest free spot, and a resize stops at the last size that fits. */
+  function startDrag(e, node, p) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    node.focus();
+    const resizing = e.target.classList.contains("resize");
+    const sel = { col: p.col, k: p.k };
+    const placed = placedCards();
+    const left = state.offset * SLOTS_ACROSS;
+    const type = cardType(p.card.type);
+    const [minW, minH] = type?.min_size || [1, 1];
+    const start = slotAt(e);
+    const grab = { dx: start.relX - (p.ax - left), dy: start.y - p.y };
+    let target = { ax: p.ax, y: p.y, w: p.w, h: p.h };
+    let moved = false;
+
+    const show = (t, ok) => {
+      node.style.cssText = placeStyle(cardRect(t.ax - left, t.y, t.w, t.h, isTall(t.ax, t.w)));
+      node.classList.toggle("invalid", !ok);
+    };
+    const onMove = (ev) => {
+      const at = slotAt(ev);
+      if (resizing) {
+        const maxW = Math.min(SLOTS_ACROSS * WINDOW, columns().length * SLOTS_ACROSS - p.ax);
+        const w = Math.max(minW, Math.min(maxW, at.relX - (p.ax - left) + 1));
+        const h = Math.max(minH, Math.min(SLOTS_DOWN - p.y, at.y - p.y + 1));
+        if (isFree(placed, p.ax, p.y, w, h, sel)) target = { ax: p.ax, y: p.y, w, h };
+      } else {
+        const ax = Math.max(0, Math.min(columns().length * SLOTS_ACROSS - p.w, left + at.relX - grab.dx));
+        const y = Math.max(0, Math.min(SLOTS_DOWN - p.h, at.y - grab.dy));
+        const spot = nearestFree(placed, ax, y, p.w, p.h, sel);
+        if (spot) target = { ...spot, w: p.w, h: p.h };
+      }
+      moved = moved || target.ax !== p.ax || target.y !== p.y || target.w !== p.w || target.h !== p.h;
+      node.classList.add("dragging");
+      show(target, true);
+    };
+    const onUp = () => {
+      node.removeEventListener("pointermove", onMove);
+      node.removeEventListener("pointerup", onUp);
+      node.removeEventListener("pointercancel", onUp);
+      node.classList.remove("dragging");
+      if (moved && !p.skipped) placeCard(sel, target.ax, target.y, target.w, target.h);
+      else state.selectedCard = sel;
+      renderAll();
+      // Keep keyboard focus on the card that was dragged.
+      $("#card-layout .lay-card.selected")?.focus();
+    };
+    node.setPointerCapture(e.pointerId);
+    node.addEventListener("pointermove", onMove);
+    node.addEventListener("pointerup", onUp);
+    node.addEventListener("pointercancel", onUp);
+    state.selectedCard = sel;
+    $("#card-layout").querySelectorAll(".lay-card.selected").forEach((n) => n.classList.remove("selected"));
+    node.classList.add("selected");
+    renderInspector();
+  }
+
+  /** Arrow keys move the focused card a slot; with Shift they resize it. Delete removes it. */
+  function cardKey(e, p) {
+    const dirs = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+    const sel = { col: p.col, k: p.k };
+    if (e.key === "Delete" || e.key === "Backspace") {
+      e.preventDefault();
+      deleteCard(sel);
+      return;
+    }
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      state.selectedCard = sel;
+      renderAll();
+      $("#card-inspector select, #card-inspector input")?.focus();
+      return;
+    }
+    const d = dirs[e.key];
+    if (!d || p.skipped) return;
+    e.preventDefault();
+    const placed = placedCards();
+    const [minW, minH] = cardType(p.card.type)?.min_size || [1, 1];
+    const t = e.shiftKey
+      ? { ax: p.ax, y: p.y, w: Math.max(minW, p.w + d[0]), h: Math.max(minH, p.h + d[1]) }
+      : { ax: p.ax + d[0], y: p.y + d[1], w: p.w, h: p.h };
+    if (t.w > SLOTS_ACROSS * WINDOW || !isFree(placed, t.ax, t.y, t.w, t.h, sel)) return;
+    placeCard(sel, t.ax, t.y, t.w, t.h);
+    // Follow a card moved off screen.
+    const left = state.offset * SLOTS_ACROSS;
+    if (t.ax < left) scrollTo(state.offset - 1);
+    else if (t.ax >= left + WINDOW * SLOTS_ACROSS) scrollTo(state.offset + 1);
+    else renderAll();
+    $("#card-layout .lay-card.selected")?.focus();
+  }
+
+  function deleteCard(sel) {
+    editCards(sel.col, (list) => list.splice(sel.k, 1));
+    state.selectedCard = null;
+    renderAll();
+  }
+
+  /** Add a card in the first free spot on screen, at its default size or else its smallest. */
+  function addCard(typeId) {
+    const t = cardType(typeId);
+    const placed = placedCards();
+    const left = state.offset * SLOTS_ACROSS;
+    const right = Math.min(left + WINDOW * SLOTS_ACROSS, columns().length * SLOTS_ACROSS);
+    for (const [w, h] of [t.default_size, t.min_size]) {
+      for (let ax = left; ax + w <= right; ax++) {
+        for (let y = 0; y + h <= SLOTS_DOWN; y++) {
+          if (!isFree(placed, ax, y, w, h)) continue;
+          const col = Math.floor(ax / SLOTS_ACROSS);
+          let k = 0;
+          editCards(col, (list) => {
+            list.push({ type: typeId, x: ax % SLOTS_ACROSS, y, w, h });
+            k = list.length - 1;
+          });
+          state.selectedCard = { col, k };
+          renderAll();
+          return;
+        }
+      }
+    }
+    toast(`There's no room on screen for a ${t.name.toLowerCase()} card (${t.min_size[0]}×${t.min_size[1]} slots). Make some, or scroll to other columns.`, true);
+  }
+
+  function renderPalette() {
+    const host = $("#card-palette");
+    host.replaceChildren(
+      ...state.cardTypes.map((t) =>
+        el("button", { type: "button", class: "ghost small", title: `${t.description} (${t.default_size[0]}×${t.default_size[1]} slots)`, textContent: `+ ${t.name}`, onclick: () => addCard(t.id) }),
+      ),
+    );
+  }
+
+  function renderInspector() {
+    const host = $("#card-inspector");
+    host.replaceChildren();
+    const sel = selectedCard();
+    if (!sel) {
+      host.append(el("p", { class: "section-note", textContent: "Select a card to change it." }));
+      return;
+    }
+    const { card } = sel;
+    const type = cardType(card.type);
+    const p = placedCards().find((x) => x.col === sel.col && x.k === sel.k);
+    const commit = (fn) => {
+      editCards(sel.col, (list) => fn(list[sel.k]));
+      renderAll();
+    };
+
+    host.append(
+      el("h3", { textContent: `${type?.name || card.type} card` }),
+      el("p", { class: "section-note", textContent: `${p.w}×${p.h} slots, starting in column ${sel.col + 1}${p.skipped ? `. Not shown: ${p.skipped}.` : ""}` }),
+    );
+
+    // Type: keeps the position, growing the card to the new type's smallest size if needed.
+    const typeSelect = el("select", {}, ...state.cardTypes.map((t) => el("option", { value: t.id, textContent: t.name })));
+    typeSelect.value = card.type;
+    typeSelect.addEventListener("change", () => {
+      const next = cardType(typeSelect.value);
+      const w = Math.max(card.w, next.min_size[0]);
+      const h = Math.max(card.h, next.min_size[1]);
+      if ((w !== card.w || h !== card.h) && !isFree(placedCards(), p.ax, p.y, w, h, sel)) {
+        toast(`A ${next.name.toLowerCase()} card needs at least ${next.min_size[0]}×${next.min_size[1]} slots, and there isn't room here.`, true);
+        typeSelect.value = card.type;
+        return;
+      }
+      commit((c) => {
+        Object.assign(c, { type: next.id, w, h });
+        delete c.settings;
+        if (c.shows && !next.shows) delete c.shows;
+      });
+    });
+    host.append(el("label", { class: "field" }, el("span", { textContent: "Type" }), typeSelect));
+
+    // What it shows.
+    const shows = cardShows(sel.col, card);
+    if (shows) {
+      const select = el("select");
+      const ownGroup = el("optgroup", { label: "Under this card" });
+      for (const c of ["dial", "button"]) {
+        const o = el("option", { value: `own:${c}`, textContent: `This column's ${c === "dial" ? "knob" : "button"} · ${describeShows({ control: c, column: sel.col }).split(" · ")[1]}` });
+        ownGroup.append(o);
+      }
+      select.append(ownGroup);
+      for (const c of ["dial", "button"]) {
+        const group = el("optgroup", { label: c === "dial" ? "Knobs" : "Buttons" });
+        columns().forEach((_, j) =>
+          group.append(el("option", { value: `col:${j}:${c}`, textContent: describeShows({ control: c, column: j }) })),
+        );
+        select.append(group);
+      }
+      const globals = el("optgroup", { label: "Other buttons" });
+      for (const g of GLOBAL) globals.append(el("option", { value: g, textContent: describeShows({ control: g }) }));
+      select.append(globals);
+      select.value = GLOBAL.includes(shows.control) ? shows.control : shows.own ? `own:${shows.control}` : `col:${shows.column}:${shows.control}`;
+      select.addEventListener("change", () =>
+        commit((c) => {
+          const v = select.value;
+          if (v.startsWith("own:")) {
+            const control = v.slice(4);
+            if (control === type?.shows) delete c.shows;
+            else c.shows = { control };
+          } else if (v.startsWith("col:")) {
+            const [, j, control] = v.split(":");
+            c.shows = { control, column: Number(j) + 1 };
+          } else {
+            c.shows = { control: v };
+          }
+        }),
+      );
+      host.append(el("label", { class: "field" }, el("span", { textContent: "Shows" }), select));
+    }
+
+    // The type's own settings.
+    if (type?.settings?.length) {
+      const fields = el("div", { class: "field-row" });
+      renderFields(fields, "", card.settings || {}, type.settings);
+      const save = () =>
+        commit((c) => {
+          const values = readFields(fields);
+          if (Object.keys(values).length) c.settings = values;
+          else delete c.settings;
+        });
+      fields.addEventListener("change", save);
+      fields.addEventListener("input", (e) => {
+        // Typing in a text field: update the config without redrawing (which would lose focus).
+        if (e.target.type !== "text") return;
+        editCards(sel.col, (list) => {
+          const values = readFields(fields);
+          if (Object.keys(values).length) list[sel.k].settings = values;
+          else delete list[sel.k].settings;
+        });
+        const dirty = isDirty();
+        $("#save").disabled = !dirty || !state.online;
+        $("#revert").disabled = !dirty || !state.online;
+        $("#dirty-note").hidden = !dirty;
+      });
+      host.append(fields);
+    }
+
+    host.append(
+      el("div", { class: "inspector-foot" },
+        el("span", { class: "field-note", textContent: "Arrow keys move it; Shift+arrows resize." }),
+        el("button", { type: "button", class: "ghost danger small", textContent: "Delete card", onclick: () => deleteCard(sel) })),
+    );
+  }
+
+  /** After columns move, are inserted or deleted, keep cards showing the same columns.
+   *  `map(oldIndex)` gives the new index, or null for a deleted column. */
+  function remapCardColumns(map) {
+    for (const col of columns()) {
+      for (const card of col.cards || []) {
+        const c = card.shows?.column;
+        if (!c) continue;
+        const n = map(c - 1);
+        if (n !== null) {
+          card.shows.column = n + 1;
+          continue;
+        }
+        delete card.shows.column;
+        if (card.shows.control === cardType(card.type)?.shows) delete card.shows;
+      }
+    }
+  }
+
+  $("#layout-toggle").addEventListener("click", () => {
+    state.layoutMode = !state.layoutMode;
+    if (!state.layoutMode) state.selectedCard = null;
+    renderAll();
+  });
 
   // ---------- live preview ----------
 
