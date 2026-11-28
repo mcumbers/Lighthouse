@@ -49,8 +49,12 @@ pub struct Config {
 pub struct DeviceSettings {
     /// Screen brightness, 1-100.
     pub brightness: u8,
-    /// Seconds without input before the screen dims, 30-300.
-    pub dim_after_secs: u32,
+    /// Seconds without input before the screen dims; `null` for never.
+    pub dim_after_secs: Option<u32>,
+    /// Seconds without input before the screen turns off; `null` for never.
+    pub off_after_secs: Option<u32>,
+    /// Also turn the button lights off when the screen turns off.
+    pub lights_off_with_screen: bool,
     /// JPEG quality of what's sent to the screen, 1-100. Lower sends less data but shows
     /// compression artefacts around text.
     pub jpeg_quality: u8,
@@ -58,9 +62,18 @@ pub struct DeviceSettings {
 
 impl Default for DeviceSettings {
     fn default() -> Self {
-        Self { brightness: 40, dim_after_secs: 180, jpeg_quality: 100 }
+        Self {
+            brightness: 40,
+            dim_after_secs: Some(180),
+            off_after_secs: Some(900),
+            lights_off_with_screen: true,
+            jpeg_quality: 100,
+        }
     }
 }
+
+/// Longest idle timer: a day.
+pub const MAX_IDLE_SECS: u32 = 86_400;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Page {
@@ -151,7 +164,11 @@ impl Config {
         anyhow::ensure!(!self.pages.is_empty(), "config needs at least one page");
         let d = &self.device;
         anyhow::ensure!((1..=100).contains(&d.brightness), "device brightness must be 1-100, got {}", d.brightness);
-        anyhow::ensure!((30..=300).contains(&d.dim_after_secs), "screen timeout must be 30-300 seconds, got {}", d.dim_after_secs);
+        for (what, secs) in [("dim", d.dim_after_secs), ("screen-off", d.off_after_secs)] {
+            if let Some(s) = secs {
+                anyhow::ensure!((10..=MAX_IDLE_SECS).contains(&s), "{what} timer must be 10-{MAX_IDLE_SECS} seconds or never, got {s}");
+            }
+        }
         anyhow::ensure!((1..=100).contains(&d.jpeg_quality), "picture quality must be 1-100, got {}", d.jpeg_quality);
         let sections = std::iter::once(("global".to_string(), &self.global))
             .chain(self.pages.iter().enumerate().map(|(i, p)| (format!("page {}", i + 1), &p.controls)));
@@ -222,7 +239,12 @@ mod tests {
         assert!(parse(&page(r#"{ "dial9": {} }"#)).is_err(), "unknown control");
         let device = |d: &str| format!(r#"{{ "version": 2, "device": {d}, "pages": [{{}}] }}"#);
         assert!(parse(&device(r#"{ "brightness": 0 }"#)).is_err(), "brightness 0");
-        assert!(parse(&device(r#"{ "dim_after_secs": 10 }"#)).is_err(), "timeout too short");
+        assert!(parse(&device(r#"{ "dim_after_secs": 5 }"#)).is_err(), "timeout too short");
+        assert!(parse(&device(r#"{ "off_after_secs": 100000 }"#)).is_err(), "timeout too long");
+        let never = parse(&device(r#"{ "dim_after_secs": null, "off_after_secs": null }"#)).unwrap();
+        assert_eq!((never.device.dim_after_secs, never.device.off_after_secs), (None, None), "null means never");
+        let old = parse(&device(r#"{ "dim_after_secs": 180 }"#)).unwrap();
+        assert_eq!(old.device.off_after_secs, Some(900), "older configs get the default screen-off timer");
         assert!(parse(&device(r#"{ "jpeg_quality": 101 }"#)).is_err(), "quality > 100");
         let ok = parse(&device(r#"{ "brightness": 70 }"#)).unwrap();
         assert_eq!(ok.device, DeviceSettings { brightness: 70, ..Default::default() }, "missing fields use defaults");

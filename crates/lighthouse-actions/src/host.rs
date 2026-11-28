@@ -157,6 +157,10 @@ pub struct Host {
     screen_brightness: u8,
     screen_on: bool,
     device_commands: Vec<DeviceCommand>,
+    /// A module asked to wake the device.
+    wake_requested: bool,
+    /// Modules' active keep-awake requests: (module, reason).
+    keep_awake: std::collections::BTreeSet<(String, String)>,
     problems: Vec<String>,
 }
 
@@ -192,6 +196,8 @@ impl Host {
             screen_brightness: config.device.brightness,
             screen_on: true,
             device_commands: Vec::new(),
+            wake_requested: false,
+            keep_awake: Default::default(),
             problems: Vec::new(),
         };
 
@@ -388,8 +394,24 @@ impl Host {
         std::mem::take(&mut self.device_commands)
     }
 
+    /// Whether the screen is on as far as screen actions are concerned (the daemon's idle
+    /// timers can still turn it off).
     pub fn screen_on(&self) -> bool {
         self.screen_on
+    }
+
+    pub fn screen_brightness(&self) -> u8 {
+        self.screen_brightness
+    }
+
+    /// Whether a module asked to wake the device since the last call.
+    pub fn take_wake_request(&mut self) -> bool {
+        std::mem::take(&mut self.wake_requested)
+    }
+
+    /// Whether any module is keeping the device awake.
+    pub fn keep_awake(&self) -> bool {
+        !self.keep_awake.is_empty()
     }
 
     /// Keep every screen binding's feedback in step with the screen state.
@@ -525,6 +547,18 @@ impl Host {
             ModuleEvent::Status { module, connected, message } => {
                 let new = Status { connected, message };
                 self.status.insert(module, new.clone()) != Some(new)
+            }
+            ModuleEvent::Wake { .. } => {
+                self.wake_requested = true;
+                false
+            }
+            ModuleEvent::KeepAwake { module, reason, on } => {
+                if on {
+                    self.keep_awake.insert((module, reason));
+                } else {
+                    self.keep_awake.remove(&(module, reason));
+                }
+                false
             }
         }
     }

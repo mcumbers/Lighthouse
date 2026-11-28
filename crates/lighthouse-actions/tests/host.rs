@@ -431,3 +431,61 @@ async fn screen_actions_queue_device_commands_and_report_state() {
     assert_eq!(host.theme_state()["mute2.alt.label"], Value::from("Screen"));
     host.shutdown().await;
 }
+
+// ---------- power requests from modules (wake / keep_awake) ----------
+
+/// Pressing its button toggles a keep-awake request; releasing it asks to wake the device.
+struct Caffeine {
+    held: bool,
+}
+
+#[async_trait]
+impl ActionModule for Caffeine {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest {
+            id: "caffeine".into(),
+            name: "Caffeine".into(),
+            version: String::new(),
+            settings: vec![],
+            actions: vec![ActionManifest {
+                id: "hold".into(),
+                name: "Hold".into(),
+                controls: vec![Slot::Button],
+                settings: vec![],
+                feedback: FeedbackSpec::default(),
+            }],
+        }
+    }
+
+    async fn handle(&mut self, msg: HostMsg, ctx: &ModuleCtx) -> anyhow::Result<()> {
+        match msg {
+            HostMsg::Press { .. } => {
+                self.held = !self.held;
+                ctx.keep_awake("watching", self.held);
+            }
+            HostMsg::Release { .. } => ctx.wake(),
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn modules_can_keep_the_device_awake_and_wake_it() {
+    let cfg = config(r#"{ "version": 2, "pages": [{ "controls": { "mute1": { "press": { "action": "caffeine.hold" } } } }] }"#);
+    let (mut host, mut rx) = Host::start(&cfg, vec![Box::new(Caffeine { held: false })]).unwrap();
+    assert!(!host.keep_awake());
+    assert!(!host.take_wake_request());
+
+    host.input(InputEvent::ButtonDown(Button::Mute(d(1))));
+    host.input(InputEvent::ButtonUp(Button::Mute(d(1))));
+    settle(&mut host, &mut rx).await;
+    assert!(host.keep_awake(), "held after the first press");
+    assert!(host.take_wake_request(), "release asked to wake");
+    assert!(!host.take_wake_request(), "a wake request is taken once");
+
+    host.input(InputEvent::ButtonDown(Button::Mute(d(1))));
+    settle(&mut host, &mut rx).await;
+    assert!(!host.keep_awake(), "released after the second press");
+    host.shutdown().await;
+}

@@ -152,10 +152,28 @@
             <option value="60">1 minute</option>
             <option value="120">2 minutes</option>
             <option value="180">3 minutes</option>
-            <option value="240">4 minutes</option>
             <option value="300">5 minutes</option>
+            <option value="600">10 minutes</option>
+            <option value="">Never</option>
           </select>
           <small class="field-note">With no input for this long, the screen dims until you touch a control.</small>
+        </label>
+        <label class="field">
+          <span>Turn the screen off after</span>
+          <select id="device-off">
+            <option value="60">1 minute</option>
+            <option value="300">5 minutes</option>
+            <option value="600">10 minutes</option>
+            <option value="900">15 minutes</option>
+            <option value="1800">30 minutes</option>
+            <option value="3600">1 hour</option>
+            <option value="">Never</option>
+          </select>
+          <small class="field-note">The first touch after that only wakes the screen; it doesn't change anything.</small>
+        </label>
+        <label class="field check">
+          <input type="checkbox" id="device-lights-off">
+          <span>Turn the button lights off with the screen</span>
         </label>
         <label class="field">
           <span>Picture quality <output id="quality-out"></output></span>

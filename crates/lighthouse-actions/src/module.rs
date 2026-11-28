@@ -54,6 +54,11 @@ impl HostMsg {
 pub enum ModuleEvent {
     Feedback { binding: BindingId, feedback: Feedback },
     Status { module: String, connected: bool, message: Option<String> },
+    /// Wake the device (undim, turn the screen back on) and restart its idle timers.
+    Wake { module: String },
+    /// Hold (`on: true`) or release a request that keeps the device from dimming or turning
+    /// its screen off. Requests are keyed per module, so one module can hold several.
+    KeepAwake { module: String, reason: String, on: bool },
 }
 
 /// What a module gets to talk back to the host.
@@ -70,6 +75,20 @@ impl ModuleCtx {
 
     pub fn status(&self, connected: bool, message: Option<String>) {
         let _ = self.tx.send(ModuleEvent::Status { module: self.module.clone(), connected, message });
+    }
+
+    /// Wake the device from dimming or screen-off, as if the user had touched a control (the
+    /// waking doesn't trigger any action). Use for things worth seeing, like a notification.
+    pub fn wake(&self) {
+        let _ = self.tx.send(ModuleEvent::Wake { module: self.module.clone() });
+    }
+
+    /// Keep the device from dimming or turning its screen off while `on` is true for any
+    /// `reason`, like an OS "keep the display awake" request. Doesn't wake a screen that is
+    /// already off; call [`ModuleCtx::wake`] for that. Released automatically when the
+    /// module stops.
+    pub fn keep_awake(&self, reason: &str, on: bool) {
+        let _ = self.tx.send(ModuleEvent::KeepAwake { module: self.module.clone(), reason: reason.into(), on });
     }
 }
 

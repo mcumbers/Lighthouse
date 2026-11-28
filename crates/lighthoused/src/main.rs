@@ -22,17 +22,19 @@
 mod api;
 mod app;
 mod display;
+mod power;
 
 use anyhow::Context;
 use app::{App, Command, DeviceInfo, Shared};
-use lighthouse_actions::DeviceCommand;
 use lighthouse_actions::config::Config;
 use lighthouse_beacn::{MixCreate, OpenError};
 use lighthouse_core::device::{Controller, DeviceEvent};
 use lighthouse_core::frame::{DiffSettings, Rect};
 use lighthouse_core::input::{Light, Rgb};
 use lighthouse_core::theme::Theme;
+use power::{Power, PowerState};
 use std::collections::HashMap;
+use std::time::Instant;
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -294,40 +296,67 @@ async fn run<C: Controller>(
     );
 
     let mut lights: HashMap<Light, Rgb> = HashMap::new();
-    sync_lights(&*dev, app, &mut lights).await;
-    apply_device_settings(&*dev, app).await;
+    let mut power = new_power(app);
+    let mut screen = Screen::default();
+    neutralise_builtin_dimming(&*dev).await;
+    apply_screen(&*dev, app, &power, &mut screen, &state_tx).await;
+    sync_lights(&*dev, app, &power, &mut lights).await;
 
-    let mut keepalive = tokio::time::interval(Duration::from_secs(1));
+    let mut tick = tokio::time::interval(Duration::from_secs(1));
+    let mut ticks: u64 = 0;
     let ended = loop {
         let changed = tokio::select! {
             _ = &mut *shutdown => break Ended::Shutdown,
             ev = events.recv() => match ev {
-                Some(DeviceEvent::Input(input)) => app.host.input(input),
+                Some(DeviceEvent::Input(input)) => {
+                    let was = power.state();
+                    // Input that only woke a screen that was off does nothing else.
+                    if power.input(Instant::now()) { true } else { app.host.input(input) || was != PowerState::Awake }
+                }
                 Some(DeviceEvent::Disconnected) | None => break Ended::DeviceLost,
             },
-            Some(ev) = app.events.recv() => app.host.apply(ev),
+            Some(ev) = app.events.recv() => {
+                let changed = app.host.apply(ev);
+                if app.host.take_wake_request() && power.state() != PowerState::Awake {
+                    power.wake(Instant::now());
+                    true
+                } else {
+                    changed
+                }
+            }
             Some(cmd) = commands.recv() => {
                 app.handle(cmd).await;
-                // A saved config may change device settings (and restarts the host, which
-                // turns the screen back on); redraw fully at the new quality.
-                apply_device_settings(&*dev, app).await;
+                // A saved config may change the timers and quality, and restarts the host
+                // (screen back on at the configured brightness). Redraw fully.
+                power = new_power(app);
+                screen = Screen::default();
                 state_tx.send_modify(|_| {});
                 true
             }
-            _ = keepalive.tick() => {
+            _ = tick.tick() => {
+                ticks += 1;
                 if let Err(e) = dev.keep_alive().await {
                     warn!("keep-alive failed: {e:#}");
                 }
-                false
+                if ticks % 60 == 0 {
+                    neutralise_builtin_dimming(&*dev).await;
+                }
+                match power.tick(Instant::now(), app.host.keep_awake()) {
+                    Some(state) => {
+                        tracing::debug!("idle: {state:?}");
+                        true
+                    }
+                    None => false,
+                }
             }
         };
         if changed {
-            for cmd in app.host.take_device_commands() {
-                run_device_command(&*dev, app, cmd, &state_tx).await;
-            }
+            app.host.take_device_commands(); // applied below from the host's state
+            apply_screen(&*dev, app, &power, &mut screen, &state_tx).await;
             publish(&state_tx, app);
-            sync_lights(&*dev, app, &mut lights).await;
+            sync_lights(&*dev, app, &power, &mut lights).await;
             app.sync_status();
+            app.shared.status.write().unwrap().power = Some(power.state());
         }
     };
 
@@ -349,43 +378,59 @@ async fn run<C: Controller>(
     ended
 }
 
-/// Apply the config's device settings: brightness, dim timeout, and screen on.
-async fn apply_device_settings(dev: &impl Controller, app: &mut App) {
+/// Brightness while dimmed.
+const DIM_BRIGHTNESS: u8 = 1;
+
+fn new_power(app: &App) -> Power {
     let d = app.device_settings();
-    app.host.take_device_commands(); // the host just started from these settings
-    app.shared.screen_on.store(true, std::sync::atomic::Ordering::Relaxed);
-    for (what, result) in [
-        ("screen on", dev.set_screen(true).await),
-        ("brightness", dev.set_brightness(d.brightness).await),
-        ("screen timeout", dev.set_dim_timeout(Duration::from_secs(d.dim_after_secs as u64)).await),
-    ] {
-        if let Err(e) = result {
-            warn!("setting {what}: {e:#}");
-        }
+    let secs = |s: Option<u32>| s.map(|s| Duration::from_secs(s as u64));
+    Power::new(secs(d.dim_after_secs), secs(d.off_after_secs), Instant::now())
+}
+
+/// Lighthouse runs the idle timers itself, so keep the Mix Create's own dimming (30-300 s,
+/// can't be disabled) from ever firing: setting its timeout restarts its timer, so doing that
+/// every minute with the maximum keeps it from reaching it.
+async fn neutralise_builtin_dimming(dev: &impl Controller) {
+    if let Err(e) = dev.set_dim_timeout(Duration::from_secs(300)).await {
+        warn!("resetting the device's own dim timer: {e:#}");
     }
 }
 
-/// Carry out a screen action's command.
-async fn run_device_command(
+/// What the screen was last set to, so only changes are sent.
+#[derive(Default)]
+struct Screen {
+    on: Option<bool>,
+    brightness: Option<u8>,
+}
+
+/// Bring the screen in line with the screen actions (on/off, brightness) and the idle state.
+async fn apply_screen(
     dev: &impl Controller,
     app: &App,
-    cmd: DeviceCommand,
+    power: &Power,
+    applied: &mut Screen,
     state_tx: &watch::Sender<lighthouse_core::theme::State>,
 ) {
-    let result = match cmd {
-        DeviceCommand::Brightness(b) => dev.set_brightness(b).await,
-        DeviceCommand::Screen(on) => {
-            app.shared.screen_on.store(on, std::sync::atomic::Ordering::Relaxed);
-            let r = dev.set_screen(on).await;
-            if on {
-                // The display loop skipped sending while the screen was off; redraw now.
-                state_tx.send_modify(|_| {});
-            }
-            r
+    let on = app.host.screen_on() && power.state() != PowerState::Asleep;
+    let brightness = if power.state() == PowerState::Dimmed { DIM_BRIGHTNESS } else { app.host.screen_brightness() };
+
+    if applied.on != Some(on) {
+        // The display loop skips sending while the screen is off (drawing would turn it back on).
+        app.shared.screen_on.store(on, std::sync::atomic::Ordering::Relaxed);
+        match dev.set_screen(on).await {
+            Ok(()) => applied.on = Some(on),
+            Err(e) => warn!("turning the screen {}: {e:#}", if on { "on" } else { "off" }),
         }
-    };
-    if let Err(e) = result {
-        warn!("{cmd:?}: {e:#}");
+        if on {
+            // Redraw fully: nothing was sent while it was off.
+            state_tx.send_modify(|_| {});
+        }
+    }
+    if on && applied.brightness != Some(brightness) {
+        match dev.set_brightness(brightness).await {
+            Ok(()) => applied.brightness = Some(brightness),
+            Err(e) => warn!("setting brightness: {e:#}"),
+        }
     }
 }
 
@@ -402,9 +447,12 @@ fn publish(tx: &watch::Sender<lighthouse_core::theme::State>, app: &App) {
     });
 }
 
-/// Send only LEDs whose colour changed.
-async fn sync_lights(dev: &impl Controller, app: &App, current: &mut HashMap<Light, Rgb>) {
+/// Send only LEDs whose colour changed. While the screen is off from idling (and the config
+/// says so), every LED is off.
+async fn sync_lights(dev: &impl Controller, app: &App, power: &Power, current: &mut HashMap<Light, Rgb>) {
+    let dark = power.state() == PowerState::Asleep && app.device_settings().lights_off_with_screen;
     for (light, colour) in app.host.lights() {
+        let colour = if dark { Rgb::OFF } else { colour };
         if current.get(&light) == Some(&colour) {
             continue;
         }

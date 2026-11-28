@@ -661,14 +661,26 @@
 
   // ---------- device settings ----------
 
-  const DEVICE_DEFAULTS = { brightness: 40, dim_after_secs: 180, jpeg_quality: 100 };
+  const DEVICE_DEFAULTS = { brightness: 40, dim_after_secs: 180, off_after_secs: 900, lights_off_with_screen: true, jpeg_quality: 100 };
+
+  /** Select a timer value, adding an option for a custom value from a hand-edited config. */
+  function setTimer(select, secs) {
+    const value = secs == null ? "" : String(secs);
+    if (![...select.options].some((o) => o.value === value)) {
+      select.append(el("option", { value, textContent: `${secs} seconds` }));
+    }
+    select.value = value;
+  }
+  const timerValue = (select) => (select.value === "" ? null : Number(select.value));
   const deviceDialog = $("#device-settings");
 
   function drawDevice() {
     const d = { ...DEVICE_DEFAULTS, ...(state.config.device || {}) };
     $("#device-brightness").value = d.brightness;
     $("#brightness-out").textContent = `${d.brightness}%`;
-    $("#device-timeout").value = String(d.dim_after_secs);
+    setTimer($("#device-timeout"), d.dim_after_secs);
+    setTimer($("#device-off"), d.off_after_secs);
+    $("#device-lights-off").checked = d.lights_off_with_screen;
     $("#device-quality").value = d.jpeg_quality;
     $("#quality-out").textContent = String(d.jpeg_quality);
   }
@@ -676,7 +688,9 @@
   function readDevice() {
     state.config.device = {
       brightness: Number($("#device-brightness").value),
-      dim_after_secs: Number($("#device-timeout").value),
+      dim_after_secs: timerValue($("#device-timeout")),
+      off_after_secs: timerValue($("#device-off")),
+      lights_off_with_screen: $("#device-lights-off").checked,
       jpeg_quality: Number($("#device-quality").value),
     };
     drawDevice();
@@ -688,7 +702,9 @@
     drawDevice();
     deviceDialog.showModal();
   });
-  for (const id of ["#device-brightness", "#device-timeout", "#device-quality"]) $(id).addEventListener("input", readDevice);
+  for (const id of ["#device-brightness", "#device-timeout", "#device-off", "#device-lights-off", "#device-quality"]) {
+    $(id).addEventListener("input", readDevice);
+  }
   $("#device-defaults").addEventListener("click", () => {
     state.config.device = { ...DEVICE_DEFAULTS };
     drawDevice();

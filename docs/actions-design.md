@@ -115,7 +115,26 @@ Buttons get the equivalent keys (`mute1.active`, `mix.active`, ...). A module's 
 
 ## Device settings and screen actions (added 2026-11-27)
 
-- The config has a `device` section: `brightness` (1–100), `dim_after_secs` (30–300) and `jpeg_quality` (1–100, default 100). The daemon applies it on connect and whenever a config is saved; a quality change redraws the whole screen. The settings UI edits it in its **Device** panel.
+- The config has a `device` section:
+
+  | Setting | Values | Default |
+  |---|---|---|
+  | `brightness` | 1–100 | 40 |
+  | `dim_after_secs` | 10–86400, or `null` for never | 180 |
+  | `off_after_secs` | 10–86400, or `null` for never | 900 |
+  | `lights_off_with_screen` | true / false | true |
+  | `jpeg_quality` | 1–100 | 100 |
+
+  The daemon applies it on connect and whenever a config is saved; a quality change redraws the whole screen. The settings UI edits it in its **Device** panel.
+- **Idle timers** (`crates/lighthoused/src/power.rs`): Lighthouse runs dimming and screen-off itself, because the Mix Create's own dimming is limited to 30–300 s and can't be disabled. It keeps that built-in timer from ever firing by re-arming it every minute.
+  - After `dim_after_secs` without input the screen drops to minimum brightness. After `off_after_secs` it turns off, and the button LEDs too if `lights_off_with_screen` is set.
+  - Input while dimmed restores the screen and still acts. The first input while the screen is off only wakes it.
+  - A screen turned off with the Screen on/off action stays off when the device wakes from idle.
+- **Power requests from modules:**
+  - `ctx.wake()` wakes the device and restarts the timers, for something worth seeing such as a notification.
+  - `ctx.keep_awake(reason, on)` holds the timers while any request is held, like an OS "keep the display on" request. It doesn't wake a screen that's already off. Requests are per module, and are dropped when the module stops.
+
+  Plugins will send these as the `wake` and `keep_awake` notifications (see the protocol sketch).
 - The host provides two more actions of its own, since the daemon owns the device:
   - `lighthouse.screen_brightness` (knob): turning changes the Mix Create's brightness (1–100, `step` per tick). Turning up also wakes a screen that's off, and a whole-knob press turns the screen on or off.
   - `lighthouse.screen` (button): turns the screen on or off.
@@ -169,6 +188,10 @@ JSON-RPC 2.0, one message per line on stdio. Logs go to stderr. A Home Assistant
 {"jsonrpc":"2.0","id":9,"result":[{"value":"light.office","label":"Office"},{"value":"light.desk","label":"Desk lamp"}]}
 
 {"jsonrpc":"2.0","method":"status","params":{"connected":false,"message":"Home Assistant unreachable"}}
+
+// power requests: wake the device, or keep it from dimming/turning off while held
+{"jsonrpc":"2.0","method":"wake","params":{}}
+{"jsonrpc":"2.0","method":"keep_awake","params":{"reason":"doorbell camera","on":true}}
 {"jsonrpc":"2.0","id":99,"method":"shutdown"}
 ```
 

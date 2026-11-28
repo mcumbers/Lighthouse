@@ -3,6 +3,8 @@
   "device": {
     "brightness": 40,
     "dim_after_secs": 180,
+    "off_after_secs": 900,
+    "lights_off_with_screen": true,
     "jpeg_quality": 100
   },
   "global": {

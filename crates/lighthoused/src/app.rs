@@ -41,6 +41,10 @@ pub struct Status {
     pub alt_held: bool,
     /// Bindings that were skipped (unknown module or action, wrong control).
     pub problems: Vec<String>,
+    /// Awake, dimmed, or asleep (screen off from idling).
+    pub power: Option<crate::power::PowerState>,
+    /// Whether any module is keeping the device awake.
+    pub kept_awake: bool,
     pub config_path: String,
 }
 
@@ -101,6 +105,7 @@ impl App {
         s.page_count = self.shared.config.read().unwrap().as_ref().map_or(0, |c| c.pages.len());
         s.alt_held = self.host.alt_held();
         s.problems = self.host.problems().to_vec();
+        s.kept_awake = self.host.keep_awake();
         s.config_path = self.config_path.display().to_string();
     }
 
