@@ -8,6 +8,7 @@
 //! - [`feedback`]: what a binding reports back.
 //! - [`host`]: routes device input to bindings and turns feedback into theme state and LEDs.
 //! - [`local`]: a built-in module whose state lives in Lighthouse itself.
+//! - [`plugin`]: plugin modules, separate processes speaking JSON-RPC over stdio.
 
 pub mod config;
 pub mod feedback;
@@ -15,6 +16,7 @@ pub mod host;
 pub mod local;
 pub mod manifest;
 pub mod module;
+pub mod plugin;
 
 pub use feedback::{Colour, Feedback};
 pub use host::{DeviceCommand, Host};

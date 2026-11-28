@@ -7,6 +7,9 @@
 //! | `GET /api/config` | the bindings config |
 //! | `PUT /api/config` | save and apply a new config; returns `{ "problems": [...] }` |
 //! | `PUT /api/view` | scroll the device: `{ "offset": 4 }` (leftmost visible column, 0-based) |
+//! | `GET /api/plugins` | each plugin: settings form, saved values, which secrets are set, state |
+//! | `PUT /api/plugins/{id}/settings` | save a plugin's settings and restart it: `{ "values": {...} }` |
+//! | `POST /api/options` | a dynamic select's choices: `{ module, action, field, settings }` |
 //! | `GET /api/frame.jpg` | the latest rendered screen, for the live preview |
 //! | everything else | the settings UI (`ui/settings`) |
 //!
@@ -20,7 +23,7 @@
 use crate::app::{Command, Shared};
 use axum::Router;
 use axum::body::Body;
-use axum::extract::{Request, State};
+use axum::extract::{Path, Request, State};
 use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Json, Response};
@@ -48,6 +51,9 @@ pub async fn serve(port: u16, ui_dir: PathBuf, shared: Arc<Shared>, commands: mp
         .route("/api/actions", get(actions))
         .route("/api/config", get(get_config).put(put_config))
         .route("/api/view", axum::routing::put(put_view))
+        .route("/api/plugins", get(plugins))
+        .route("/api/plugins/{id}/settings", axum::routing::put(put_plugin_settings))
+        .route("/api/options", axum::routing::post(options))
         .route("/api/frame.jpg", get(frame))
         .fallback_service(ServeDir::new(ui_dir))
         .layer(middleware::from_fn_with_state(api.clone(), guard))
@@ -90,7 +96,84 @@ async fn guard(State(api): State<Api>, req: Request, next: Next) -> Response {
 }
 
 async fn status(State(api): State<Api>) -> Response {
-    Json(api.shared.status.read().unwrap().clone()).into_response()
+    let mut status = api.shared.status.read().unwrap().clone();
+    status.modules = api.shared.plugins.read().unwrap().handles.iter().map(|h| (h.id().to_string(), h.state())).collect();
+    Json(status).into_response()
+}
+
+fn unavailable() -> Response {
+    (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "daemon is shutting down" }))).into_response()
+}
+
+/// Every plugin with its settings form and current values. Secrets are never sent back, only
+/// whether one is stored.
+async fn plugins(State(api): State<Api>) -> Response {
+    let saved = api.shared.config.read().unwrap().as_ref().map(|c| c.modules.clone()).unwrap_or_default();
+    let p = api.shared.plugins.read().unwrap();
+    let list: Vec<_> = p
+        .handles
+        .iter()
+        .map(|h| {
+            let m = h.manifest();
+            let secrets: serde_json::Map<String, serde_json::Value> = m
+                .settings
+                .iter()
+                .filter(|f| f.get("type").and_then(|t| t.as_str()) == Some("secret"))
+                .filter_map(|f| f.get("key").and_then(|k| k.as_str()))
+                .map(|k| (k.to_string(), json!(p.secrets_set.get(h.id()).is_some_and(|s| s.contains(k)))))
+                .collect();
+            json!({
+                "id": m.id,
+                "name": m.name,
+                "version": m.version,
+                "folder": h.dir().map(|d| d.display().to_string()),
+                "settings": m.settings,
+                "values": saved.get(h.id()).cloned().unwrap_or_else(|| json!({})),
+                "secrets": secrets,
+                "state": h.state(),
+            })
+        })
+        .collect();
+    let folders: Vec<String> = p.folders.iter().map(|f| f.display().to_string()).collect();
+    Json(json!({ "plugins": list, "problems": p.problems, "folders": folders })).into_response()
+}
+
+#[derive(serde::Deserialize)]
+struct PluginSettings {
+    values: serde_json::Map<String, serde_json::Value>,
+}
+
+async fn put_plugin_settings(State(api): State<Api>, Path(id): Path<String>, Json(body): Json<PluginSettings>) -> Response {
+    let (reply, rx) = oneshot::channel();
+    if api.commands.send(Command::SetModuleSettings { module: id, values: body.values, reply }).await.is_err() {
+        return unavailable();
+    }
+    match rx.await {
+        Ok(Ok(())) => Json(json!({ "ok": true })).into_response(),
+        Ok(Err(e)) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
+        Err(_) => unavailable(),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct OptionsRequest {
+    module: String,
+    action: String,
+    field: String,
+    #[serde(default)]
+    settings: serde_json::Value,
+}
+
+/// Ask a plugin for a `"options": "dynamic"` field's choices.
+async fn options(State(api): State<Api>, Json(req): Json<OptionsRequest>) -> Response {
+    let handle = api.shared.plugins.read().unwrap().handles.iter().find(|h| h.id() == req.module).cloned();
+    let Some(handle) = handle else {
+        return (StatusCode::NOT_FOUND, Json(json!({ "error": format!("no plugin {:?}", req.module) }))).into_response();
+    };
+    match handle.options(&req.action, &req.field, req.settings).await {
+        Ok(items) => Json(items).into_response(),
+        Err(e) => (StatusCode::BAD_GATEWAY, Json(json!({ "error": e }))).into_response(),
+    }
 }
 
 async fn actions(State(api): State<Api>) -> Response {

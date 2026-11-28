@@ -33,6 +33,12 @@ straight from disk doesn't work, because the page needs the daemon's API.
   - Each action's settings form comes from its manifest. Field types are text, number,
     select, checkbox, colour and secret. A text field's `suggestions` offers choices (such as MIDI ports) while still accepting anything, and a field's `when` shows it only for matching
     values of another field.
+- **Plugins.** The **Plugins** panel lists each installed plugin with its state (running,
+  connected, or why not) and its own settings form, such as OBS's address and password.
+  **Save and restart** applies them to that plugin only. Passwords (`secret` fields) go to the
+  OS keychain and are never shown again; **Forget** removes one. In the editor, a plugin
+  action that isn't connected says so under the action picker, and `"options": "dynamic"`
+  selects ask the plugin for their choices (e.g. OBS scenes), with **Reload** to ask again.
 - **Live screen.** The device's screen updates about three times a second (`/api/frame.jpg`).
 - **Save.** Saving sends the config to the daemon, which writes it to the config file and
   applies it immediately. Bindings it had to skip are listed in the side panel. **Revert**
@@ -44,11 +50,14 @@ straight from disk doesn't work, because the page needs the daemon's API.
 
 | Route | |
 |---|---|
-| `GET /api/status` | device, visible column offset and count, power state, skipped bindings, config file path |
+| `GET /api/status` | device, visible column offset and count, power state, skipped bindings, each plugin's state, config file path |
 | `PUT /api/view` | scroll the device: `{ "offset": 4 }` |
 | `GET /api/actions` | every module's manifest |
 | `GET /api/config` / `PUT /api/config` | read, or save and apply, the bindings config |
 | `GET /api/frame.jpg` | the latest screen image |
+| `GET /api/plugins` | each plugin's settings form, saved values, which secrets are stored, and state |
+| `PUT /api/plugins/{id}/settings` | save a plugin's settings and restart it: `{ "values": { ... } }`; a secret set to `null` is forgotten |
+| `POST /api/options` | a dynamic select's choices: `{ module, action, field, settings }` |
 
 The API only listens on 127.0.0.1 and only accepts this page's own requests. It checks the
 `Host` header, rejects cross-origin changes, and requires JSON for changes, so other

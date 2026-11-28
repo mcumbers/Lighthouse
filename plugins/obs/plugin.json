@@ -1,0 +1,52 @@
+{
+  "id": "obs",
+  "name": "OBS Studio",
+  "version": "0.1.0",
+  "protocol": 1,
+  "run": ["lighthouse-obs"],
+  "settings": [
+    { "key": "url", "label": "WebSocket address", "type": "text", "default": "ws://127.0.0.1:4455", "placeholder": "ws://127.0.0.1:4455" },
+    { "key": "password", "label": "WebSocket password", "type": "secret", "placeholder": "From OBS: Tools > WebSocket Server Settings" }
+  ],
+  "actions": [
+    {
+      "id": "scene",
+      "name": "Switch scene",
+      "controls": ["button", "knob_press"],
+      "settings": [{ "key": "scene", "label": "Scene", "type": "select", "options": "dynamic" }],
+      "feedback": { "label": true, "text": true, "active": true }
+    },
+    {
+      "id": "record",
+      "name": "Record (start/stop)",
+      "controls": ["button", "knob_press"],
+      "feedback": { "label": true, "text": true, "active": true, "colour": true }
+    },
+    {
+      "id": "stream",
+      "name": "Stream (start/stop)",
+      "controls": ["button", "knob_press"],
+      "feedback": { "label": true, "text": true, "active": true, "colour": true }
+    },
+    {
+      "id": "volume",
+      "name": "Audio source volume",
+      "controls": ["knob", "knob_turn"],
+      "settings": [
+        { "key": "input", "label": "Audio source", "type": "select", "options": "dynamic" },
+        { "key": "step", "label": "Step per tick (% of the fader)", "type": "number", "default": 2, "min": 1, "max": 20 }
+      ],
+      "feedback": {
+        "value": { "min": 0, "max": 100, "optimistic": true, "per_tick": 2, "per_tick_setting": "step" },
+        "label": true, "text": true, "active": true
+      }
+    },
+    {
+      "id": "mute",
+      "name": "Audio source mute",
+      "controls": ["button", "knob_press"],
+      "settings": [{ "key": "input", "label": "Audio source", "type": "select", "options": "dynamic" }],
+      "feedback": { "label": true, "text": true, "active": true, "colour": true }
+    }
+  ]
+}

@@ -4,15 +4,23 @@
 //! Saving a config through the API replaces the host in place: the new config is validated
 //! and written to disk, a new host starts with it, and the old one shuts down. The device
 //! connection is unaffected. (Module state, such as `local` values, starts fresh.)
+//!
+//! Plugins are different: their processes start once and outlive config saves (see
+//! `lighthouse_actions::plugin`). Each new host gets a fresh adapter for every plugin. Their
+//! module settings are edited on their own (`set_module_settings`), which restarts only that
+//! plugin; secrets among them go to the OS keychain.
 
 use anyhow::Context;
 use lighthouse_actions::config::Config;
 use lighthouse_actions::local::LocalModule;
 use lighthouse_actions::manifest::ModuleManifest;
+use lighthouse_actions::plugin::{self, PluginHandle, PluginState};
 use lighthouse_actions::{ActionModule, Host, ModuleEvent};
 use lighthouse_core::frame::Frame;
 use lighthouse_system::SystemModule;
 use serde::Serialize;
+use serde_json::{Map, Value as Json};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
@@ -23,6 +31,9 @@ use tracing::{info, warn};
 pub fn builtin_modules() -> Vec<Box<dyn ActionModule>> {
     vec![Box::new(LocalModule::new()), Box::new(SystemModule::new())]
 }
+
+/// Module ids plugins can't use.
+const RESERVED_IDS: [&str; 3] = ["lighthouse", "local", "system"];
 
 #[derive(Debug, Clone, Serialize)]
 pub struct DeviceInfo {
@@ -47,6 +58,21 @@ pub struct Status {
     /// Whether any module is keeping the device awake.
     pub kept_awake: bool,
     pub config_path: String,
+    /// Each plugin's state (running, connected, message), by id.
+    pub modules: BTreeMap<String, PluginState>,
+}
+
+/// The plugins, for the API.
+#[derive(Default)]
+pub struct Plugins {
+    pub handles: Vec<PluginHandle>,
+    /// Plugin folders that couldn't be loaded, and why.
+    pub problems: Vec<String>,
+    /// Where plugins are looked for, in order (later ones override earlier ones).
+    pub folders: Vec<PathBuf>,
+    /// Which secret fields have a stored value, by module id. (Kept here so showing the
+    /// settings doesn't read the keychain each time.)
+    pub secrets_set: BTreeMap<String, BTreeSet<String>>,
 }
 
 /// What the API can read without going through the main loop.
@@ -61,6 +87,7 @@ pub struct Shared {
     /// False while a screen action has turned the screen off: the display loop keeps
     /// rendering (for the preview) but stops sending, since drawing turns the screen back on.
     pub screen_on: AtomicBool,
+    pub plugins: RwLock<Plugins>,
 }
 
 impl Default for Shared {
@@ -72,6 +99,7 @@ impl Default for Shared {
             frame: Default::default(),
             quality: AtomicU8::new(100),
             screen_on: AtomicBool::new(true),
+            plugins: Default::default(),
         }
     }
 }
@@ -81,6 +109,9 @@ pub enum Command {
     SetConfig { config: Config, reply: oneshot::Sender<Result<Vec<String>, String>> },
     /// Scroll the device to show columns starting at `offset`.
     SetView { offset: usize },
+    /// Save a module's settings and restart it with them. Secret fields: a string stores it,
+    /// `null` forgets it, leaving it out keeps what's stored.
+    SetModuleSettings { module: String, values: Map<String, Json>, reply: oneshot::Sender<Result<(), String>> },
 }
 
 pub struct App {
@@ -91,8 +122,10 @@ pub struct App {
 }
 
 impl App {
-    pub fn start(config: Config, config_path: PathBuf, shared: Arc<Shared>) -> anyhow::Result<Self> {
-        let (host, events) = Host::start(&config, builtin_modules())?;
+    /// Start the plugins found in `plugin_folders`, then the host.
+    pub fn start(config: Config, config_path: PathBuf, plugin_folders: Vec<PathBuf>, shared: Arc<Shared>) -> anyhow::Result<Self> {
+        start_plugins(&config, plugin_folders, &shared);
+        let (host, events) = Host::start(&config, modules(&shared))?;
         let app = App { host, events, config_path, shared };
         app.shared.quality.store(config.device.jpeg_quality, Ordering::Relaxed);
         *app.shared.config.write().unwrap() = Some(config);
@@ -108,14 +141,17 @@ impl App {
         s.column_count = self.host.column_count();
         s.alt_held = self.host.alt_held();
         s.problems = self.host.problems().to_vec();
+        s.problems.extend(self.shared.plugins.read().unwrap().problems.iter().cloned());
         s.kept_awake = self.host.keep_awake();
         s.config_path = self.config_path.display().to_string();
     }
 
     /// Validate, save and apply a new config. Returns the bindings that were skipped.
-    pub async fn set_config(&mut self, config: Config) -> anyhow::Result<Vec<String>> {
+    pub async fn set_config(&mut self, mut config: Config) -> anyhow::Result<Vec<String>> {
         config.check()?;
-        let (mut host, events) = Host::start(&config, builtin_modules())?;
+        // Module settings are saved on their own; keep the current ones.
+        config.modules = self.shared.config.read().unwrap().as_ref().map(|c| c.modules.clone()).unwrap_or_default();
+        let (mut host, events) = Host::start(&config, modules(&self.shared))?;
         save_config(&self.config_path, &config)?;
         // Keep showing the same columns (clamped if some were removed).
         host.scroll_to(self.host.offset());
@@ -143,6 +179,87 @@ impl App {
                 self.host.scroll_to(offset);
                 self.sync_status();
             }
+            Command::SetModuleSettings { module, values, reply } => {
+                let result = self.set_module_settings(&module, values).await.map_err(|e| format!("{e:#}"));
+                if let Err(e) = &result {
+                    warn!("rejected settings for {module}: {e}");
+                }
+                let _ = reply.send(result);
+            }
+        }
+    }
+
+    /// Save a plugin's module settings (secrets to the keychain) and restart it with them.
+    pub async fn set_module_settings(&mut self, module: &str, values: Map<String, Json>) -> anyhow::Result<()> {
+        let handle = self.shared.plugins.read().unwrap().handles.iter().find(|h| h.id() == module).cloned();
+        let Some(handle) = handle else { anyhow::bail!("no plugin {module:?}") };
+        let fields = handle.manifest().settings.clone();
+
+        let mut plain = Map::new();
+        let mut secret_changes: Vec<(String, Option<String>)> = Vec::new();
+        for f in &fields {
+            let Some(key) = f.get("key").and_then(|k| k.as_str()) else { continue };
+            let value = values.get(key);
+            if is_secret(f) {
+                match value {
+                    Some(Json::String(s)) if !s.is_empty() => secret_changes.push((key.into(), Some(s.clone()))),
+                    Some(Json::Null) => secret_changes.push((key.into(), None)),
+                    _ => {}
+                }
+            } else if let Some(v) = value.filter(|v| !v.is_null()) {
+                plain.insert(key.into(), v.clone());
+            }
+        }
+
+        // The keychain can block (macOS may ask first), so keep it off the async threads.
+        let id = module.to_string();
+        let changes = secret_changes.clone();
+        tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+            for (key, value) in changes {
+                match value {
+                    Some(v) => crate::secrets::set(&id, &key, &v)?,
+                    None => crate::secrets::delete(&id, &key)?,
+                }
+            }
+            Ok(())
+        })
+        .await??;
+        {
+            let mut p = self.shared.plugins.write().unwrap();
+            let set = p.secrets_set.entry(module.into()).or_default();
+            for (key, value) in &secret_changes {
+                if value.is_some() {
+                    set.insert(key.clone());
+                } else {
+                    set.remove(key);
+                }
+            }
+        }
+
+        let mut config = self.shared.config.read().unwrap().clone().context("no config loaded")?;
+        if plain.is_empty() {
+            config.modules.remove(module);
+        } else {
+            config.modules.insert(module.into(), Json::Object(plain));
+        }
+        save_config(&self.config_path, &config)?;
+        let manifest = handle.manifest().clone();
+        let settings = tokio::task::spawn_blocking({
+            let config = config.clone();
+            move || resolve_settings(&config, &manifest)
+        })
+        .await?;
+        *self.shared.config.write().unwrap() = Some(config);
+        handle.configure(settings);
+        info!("settings for {module} saved; restarting it");
+        Ok(())
+    }
+
+    /// Stop every plugin process.
+    pub async fn stop_plugins(shared: &Shared) {
+        let handles = shared.plugins.read().unwrap().handles.clone();
+        for h in &handles {
+            h.stop().await;
         }
     }
 
@@ -153,6 +270,67 @@ impl App {
     pub fn set_device(&self, device: Option<DeviceInfo>) {
         self.shared.status.write().unwrap().device = device;
     }
+}
+
+/// The modules for a new host: the built-in ones and an adapter for each plugin.
+fn modules(shared: &Shared) -> Vec<Box<dyn ActionModule>> {
+    let mut m = builtin_modules();
+    m.extend(shared.plugins.read().unwrap().handles.iter().map(|h| h.module()));
+    m
+}
+
+fn is_secret(field: &Json) -> bool {
+    field.get("type").and_then(|t| t.as_str()) == Some("secret")
+}
+
+/// A module's settings as it receives them: each field's default, then what the config
+/// holds, then the secrets from the keychain.
+fn resolve_settings(config: &Config, manifest: &ModuleManifest) -> Json {
+    let saved = config.modules.get(&manifest.id).and_then(|v| v.as_object());
+    let mut out = Map::new();
+    for f in &manifest.settings {
+        let Some(key) = f.get("key").and_then(|k| k.as_str()) else { continue };
+        let value = if is_secret(f) {
+            crate::secrets::get(&manifest.id, key).map(Json::String)
+        } else {
+            saved.and_then(|s| s.get(key)).cloned().or_else(|| f.get("default").cloned())
+        };
+        if let Some(v) = value {
+            out.insert(key.into(), v);
+        }
+    }
+    Json::Object(out)
+}
+
+/// Find and start the plugins.
+fn start_plugins(config: &Config, folders: Vec<PathBuf>, shared: &Shared) {
+    let (specs, mut problems) = plugin::discover(&folders);
+    let mut handles = Vec::new();
+    let mut secrets_set = BTreeMap::new();
+    for spec in specs {
+        let id = spec.manifest.id.clone();
+        if RESERVED_IDS.contains(&id.as_str()) {
+            problems.push(format!("plugin {}: the id {id:?} belongs to a built-in module", spec.dir.display()));
+            continue;
+        }
+        let settings = resolve_settings(config, &spec.manifest);
+        let set: BTreeSet<String> = spec
+            .manifest
+            .settings
+            .iter()
+            .filter(|f| is_secret(f))
+            .filter_map(|f| f.get("key").and_then(|k| k.as_str()))
+            .filter(|k| settings.get(*k).is_some())
+            .map(String::from)
+            .collect();
+        secrets_set.insert(id.clone(), set);
+        info!("plugin {id}: {} ({})", spec.manifest.name, spec.dir.display());
+        handles.push(PluginHandle::start(&spec, settings));
+    }
+    for p in &problems {
+        warn!("{p}");
+    }
+    *shared.plugins.write().unwrap() = Plugins { handles, problems, folders, secrets_set };
 }
 
 /// Write atomically: a crash mid-save never leaves a half-written config.

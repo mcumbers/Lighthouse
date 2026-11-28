@@ -7,6 +7,9 @@
 //   PUT /api/view       scroll the device: { offset }
 //   PUT /api/config     save and apply; returns { problems }
 //   GET /api/frame.jpg  the latest screen image
+//   GET /api/plugins    plugins: settings forms, saved values, which secrets are set, state
+//   PUT /api/plugins/:id/settings   save a plugin's settings (restarts it)
+//   POST /api/options   a dynamic select's choices, from its plugin
 //
 // Edits happen on a working copy of the config; Save sends it to the daemon, which applies it
 // immediately. See docs/actions-design.md for the config format.
@@ -504,20 +507,30 @@
     }
     select.value = binding?.action && action(binding.action) ? binding.action : "";
     sec.append(el("label", { class: "field" }, el("span", { textContent: "Action" }), select));
+    const moduleNote = el("p", { class: "module-note" });
+    const showModule = () => {
+      const m = state.status?.modules?.[select.value.split(".")[0]];
+      moduleNote.hidden = !m || m.connected;
+      if (m) moduleNote.textContent = `${action(select.value)?.module.name}: ${m.message || "not connected"}`;
+    };
+    sec.append(moduleNote);
+    showModule();
     const fields = el("div", { class: "field-row" });
     sec.append(fields);
     let settings = structuredClone(binding?.settings || {});
     select.addEventListener("change", () => {
       settings = {};
+      showModule();
       renderFields(fields, select.value, settings);
     });
     renderFields(fields, select.value, settings);
     return sec;
   }
 
-  function renderFields(host, fullId, settings) {
+  /** Draw a settings form: an action's (by `fullId`), or `fieldList` (a plugin's own). */
+  function renderFields(host, fullId, settings, fieldList) {
     host.innerHTML = "";
-    const fields = action(fullId)?.action.settings || [];
+    const fields = fieldList || action(fullId)?.action.settings || [];
     for (const f of fields) {
       const wrap = el("label", { class: "field", dataset: { key: f.key } }, el("span", { textContent: f.label || f.key }));
       const value = settings[f.key];
@@ -525,6 +538,14 @@
       switch (f.type) {
         case "select":
           input = el("select");
+          if (f.options === "dynamic") {
+            // The plugin supplies the choices (e.g. OBS's scenes), asked for when shown.
+            const note = el("small", { class: "field-note" });
+            const reload = el("button", { type: "button", class: "ghost small", textContent: "Reload", title: "Ask again" });
+            wrap.append(el("span", { class: "dynamic-row" }, input, reload), note);
+            loadDynamic(input, note, reload, fullId, f, value ?? f.default ?? "", () => readFields(host));
+            break;
+          }
           for (const o of f.options || []) input.append(el("option", { value: o.value, textContent: o.label }));
           input.value = value ?? f.default ?? f.options?.[0]?.value ?? "";
           wrap.append(input);
@@ -581,6 +602,41 @@
       host.append(wrap);
     }
     applyWhen(host, fields);
+  }
+
+  /** Fill a dynamic select with its plugin's choices, keeping the current value. */
+  function loadDynamic(select, note, reload, fullId, f, current, getSettings) {
+    const dot = fullId.indexOf(".");
+    const fill = (items, error) => {
+      select.innerHTML = "";
+      select.append(el("option", { value: "", textContent: "Choose…" }));
+      const seen = new Set();
+      for (const it of items) {
+        const o = typeof it === "string" ? { value: it, label: it } : it;
+        seen.add(o.value);
+        select.append(el("option", { value: o.value, textContent: o.label }));
+      }
+      if (current && !seen.has(current)) {
+        select.append(el("option", { value: current, textContent: error ? current : `${current} (not found)` }));
+      }
+      select.value = current;
+      note.textContent = error ? `Couldn't get the choices: ${error}` : items.length ? "" : "Nothing to choose from.";
+    };
+    const load = async () => {
+      current = select.value || current;
+      select.disabled = reload.disabled = true;
+      note.textContent = "Loading…";
+      try {
+        const body = { module: fullId.slice(0, dot), action: fullId.slice(dot + 1), field: f.key, settings: getSettings() };
+        fill(await api("/api/options", { method: "POST", body: JSON.stringify(body) }), null);
+      } catch (e) {
+        fill([], e.message);
+      }
+      select.disabled = reload.disabled = false;
+    };
+    reload.addEventListener("click", load);
+    fill([], null);
+    load();
   }
 
   /** Show fields only when the field they depend on has a matching value. */
@@ -713,6 +769,7 @@
         renderStatus();
         renderProblems();
       }
+      refreshPluginStates();
       if (!status.device) {
         $("#live").hidden = true;
         $("#screen-empty").hidden = false;
@@ -809,6 +866,116 @@
   $("#device-close").addEventListener("click", () => deviceDialog.close());
   deviceDialog.addEventListener("click", (e) => {
     if (e.target === deviceDialog) deviceDialog.close();
+  });
+
+  // ---------- plugins ----------
+
+  const pluginsDialog = $("#plugins-dialog");
+
+  function stateText(st) {
+    if (!st) return { cls: "", text: "Unknown" };
+    if (!st.running) return { cls: "down", text: st.message || "Not running" };
+    if (st.connected) return { cls: "connected", text: st.message || "Connected" };
+    return { cls: "", text: st.message || "Running, not connected" };
+  }
+
+  function drawState(node, st) {
+    const { cls, text } = stateText(st);
+    node.className = `plugin-state ${cls}`;
+    node.lastChild.textContent = text;
+  }
+
+  function pluginCard(p) {
+    const stateNode = el("span", { class: "plugin-state" }, el("span", { class: "dot", "aria-hidden": "true" }), el("span"));
+    drawState(stateNode, p.state);
+    const card = el(
+      "section",
+      { class: "plugin-card", dataset: { plugin: p.id } },
+      el("div", { class: "plugin-head" }, el("h3", { textContent: p.name }), el("span", { class: "version", textContent: p.version ? `v${p.version}` : "" })),
+      stateNode,
+    );
+    const fields = el("div", { class: "field-row" });
+    if (p.settings.length) {
+      renderFields(fields, `${p.id}.`, p.values || {}, p.settings);
+      // Secrets are never sent back: say whether one is stored, and offer to forget it.
+      fields.querySelectorAll('input[data-type="secret"]').forEach((input) => {
+        const stored = p.secrets?.[input.dataset.key];
+        if (!stored) return;
+        input.placeholder = "Saved · type to replace";
+        const forget = el("button", {
+          type: "button", class: "ghost small", textContent: "Forget",
+          onclick: () => {
+            input.value = "";
+            input.dataset.clear = "1";
+            input.placeholder = "Will be forgotten when you save";
+          },
+        });
+        input.addEventListener("input", () => delete input.dataset.clear);
+        input.after(forget);
+      });
+      card.append(fields);
+    } else {
+      card.append(el("p", { class: "section-note", textContent: "No settings." }));
+    }
+    const save = el("button", { type: "button", class: "primary small", textContent: "Save and restart" });
+    save.addEventListener("click", async () => {
+      const values = readFields(fields);
+      fields.querySelectorAll('input[data-type="secret"]').forEach((i) => {
+        if (i.dataset.clear) values[i.dataset.key] = null;
+      });
+      save.disabled = true;
+      try {
+        await api(`/api/plugins/${encodeURIComponent(p.id)}/settings`, { method: "PUT", body: JSON.stringify({ values }) });
+        toast(`${p.name}: saved; restarting it.`);
+        await drawPlugins();
+      } catch (e) {
+        toast(`Couldn't save ${p.name}'s settings: ${e.message}`, true);
+        save.disabled = false;
+      }
+    });
+    if (p.folder) card.append(el("p", { class: "footnote", textContent: p.folder }));
+    card.append(el("div", { class: "plugin-foot" }, el("span", { class: "spacer" }), save));
+    return card;
+  }
+
+  async function drawPlugins() {
+    const body = $("#plugins-body");
+    let data;
+    try {
+      data = await api("/api/plugins");
+    } catch (e) {
+      body.replaceChildren(el("p", { class: "section-note", textContent: `Couldn't load the plugins: ${e.message}` }));
+      return;
+    }
+    body.replaceChildren();
+    if (!data.plugins.length) body.append(el("p", { class: "section-note", textContent: "No plugins are installed." }));
+    for (const p of data.plugins) body.append(pluginCard(p));
+    if (data.problems.length) {
+      body.append(el("div", { class: "problems" }, el("h3", { textContent: "Couldn't load" }), el("ul", {}, ...data.problems.map((t) => el("li", { textContent: t })))));
+    }
+    body.append(
+      el("p", {
+        class: "footnote",
+        textContent: `A plugin is a folder with a plugin.json, found in: ${data.folders.join(" · ")}. Restart Lighthouse after adding one. Passwords are kept in your system's keychain, not in the config file.`,
+      }),
+    );
+  }
+
+  /** Keep the open dialog's state lines current (called from the status poll). */
+  function refreshPluginStates() {
+    if (!pluginsDialog.open) return;
+    for (const card of pluginsDialog.querySelectorAll(".plugin-card")) {
+      drawState(card.querySelector(".plugin-state"), state.status?.modules?.[card.dataset.plugin]);
+    }
+  }
+
+  $("#open-plugins").addEventListener("click", () => {
+    $("#plugins-body").replaceChildren(el("p", { class: "section-note", textContent: "Loading…" }));
+    pluginsDialog.showModal();
+    drawPlugins();
+  });
+  pluginsDialog.addEventListener("click", (e) => {
+    if (e.target === pluginsDialog) pluginsDialog.close();
   });
 
   $("#view-json").addEventListener("click", () => {

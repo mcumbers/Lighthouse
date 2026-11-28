@@ -102,6 +102,7 @@
         <h2 id="panel-title">Mappings</h2>
         <div class="panel-actions">
           <button type="button" class="ghost" id="open-device">Device</button>
+          <button type="button" class="ghost" id="open-plugins">Plugins</button>
           <button type="button" class="ghost" id="view-json">View config</button>
         </div>
       </div>
@@ -237,6 +238,20 @@
         <span class="spacer"></span>
         <button type="submit" class="primary" value="done">Done</button>
       </footer>
+    </form>
+  </dialog>
+
+  <!-- Plugins -->
+  <dialog id="plugins-dialog" aria-labelledby="plugins-title">
+    <form method="dialog">
+      <header class="dialog-head">
+        <div>
+          <p class="eyebrow">Integrations</p>
+          <h2 id="plugins-title">Plugins</h2>
+        </div>
+        <button type="submit" class="icon-btn" aria-label="Close">&times;</button>
+      </header>
+      <div class="dialog-body" id="plugins-body"><!-- filled by app.js --></div>
     </form>
   </dialog>
 

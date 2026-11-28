@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/*", "plugins/*"]
 
 [workspace.package]
 edition = "2024"
@@ -13,8 +13,12 @@ lighthouse-actions = { path = "crates/lighthouse-actions" }
 lighthouse-system = { path = "crates/lighthouse-system" }
 lighthouse-beacn = { path = "crates/lighthouse-beacn" }
 lighthouse-render-blitz = { path = "crates/lighthouse-render-blitz" }
+lighthouse-plugin = { path = "crates/lighthouse-plugin" }
 
 anyhow = "1"
+async-trait = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 thiserror = "2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

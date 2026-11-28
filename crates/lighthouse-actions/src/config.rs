@@ -50,6 +50,10 @@ pub struct Config {
     pub global: BTreeMap<String, ControlConfig>,
     #[serde(default)]
     pub columns: Vec<Column>,
+    /// Module-wide settings, by module id (e.g. `"obs": { "url": "ws://127.0.0.1:4455" }`).
+    /// Fields of type `secret` are kept in the OS keychain instead, never here.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub modules: BTreeMap<String, serde_json::Value>,
 }
 
 /// One column: the knob, the button under it, and the screen area above them.
@@ -300,7 +304,7 @@ fn upgrade_v2(v2: V2) -> Config {
     if is_audience_mix {
         global.remove("mix");
     }
-    Config { version: VERSION, device: v2.device, global, columns }
+    Config { version: VERSION, device: v2.device, global, columns, modules: BTreeMap::new() }
 }
 
 #[cfg(test)]

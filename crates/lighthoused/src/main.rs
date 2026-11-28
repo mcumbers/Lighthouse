@@ -7,13 +7,16 @@
 //! immediately. Modules keep running across device reconnects. Ctrl+C shuts down cleanly: the
 //! in-flight image finishes, then the device is blanked and released, then modules stop.
 //!
-//! Usage: lighthoused [--config bindings.json] [--theme index.html]
+//! Usage: lighthoused [--config bindings.json] [--theme index.html] [--plugins FOLDER]...
 //!                    [--port 4747] [--no-api] [--no-device] [--exit-after SECONDS]
 //!
 //! Screen brightness, timeout and picture quality are device settings in the config.
 //!
 //! - Without `--config`, the config lives in the user's config directory and is created from
 //!   `config/default.json` on first run.
+//! - Plugins are found in the `plugins` folder shipped with Lighthouse (the repo's, when run
+//!   via cargo), then in `plugins` in the user's config directory, then in each `--plugins`
+//!   folder; a later folder's copy of a plugin replaces an earlier one.
 //! - `--no-device` runs everything except the device: frames are rendered for the settings
 //!   UI's preview and sent nowhere. For UI work without hardware.
 //!
@@ -23,6 +26,7 @@ mod api;
 mod app;
 mod display;
 mod power;
+mod secrets;
 
 use anyhow::Context;
 use app::{App, Command, DeviceInfo, Shared};
@@ -50,6 +54,8 @@ struct Args {
     no_device: bool,
     /// Shut down cleanly after this long (for testing without killing the process).
     exit_after: Option<Duration>,
+    /// Extra plugin folders.
+    plugins: Vec<PathBuf>,
 }
 
 fn parse_args() -> Args {
@@ -59,6 +65,7 @@ fn parse_args() -> Args {
         port: Some(4747),
         no_device: false,
         exit_after: None,
+        plugins: Vec::new(),
     };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
@@ -68,6 +75,7 @@ fn parse_args() -> Args {
             "--port" => a.port = it.next().and_then(|v| v.parse().ok()),
             "--no-api" => a.port = None,
             "--no-device" => a.no_device = true,
+            "--plugins" => a.plugins.extend(it.next().map(PathBuf::from)),
             "--exit-after" => a.exit_after = it.next().and_then(|v| v.parse().ok()).map(Duration::from_secs_f64),
             other => warn!("ignoring unknown argument {other}"),
         }
@@ -105,7 +113,14 @@ async fn main() -> anyhow::Result<()> {
     };
     let config = Config::load(&config_path).with_context(|| format!("loading config {}", config_path.display()))?;
     let shared = Arc::new(Shared::default());
-    let mut app = App::start(config, config_path.clone(), shared.clone())?;
+    let mut plugin_folders = vec![repo_file("plugins")];
+    if let Some(dir) = dirs::config_dir() {
+        let user = dir.join("Lighthouse").join("plugins");
+        let _ = std::fs::create_dir_all(&user); // so it's there to drop plugins into
+        plugin_folders.push(user);
+    }
+    plugin_folders.extend(args.plugins.iter().cloned());
+    let mut app = App::start(config, config_path.clone(), plugin_folders, shared.clone())?;
     info!(
         "config: {} ({} modules: {})",
         config_path.display(),
@@ -173,7 +188,9 @@ async fn main() -> anyhow::Result<()> {
             }
         }
     }
+    let shared = app.shared.clone();
     app.host.shutdown().await;
+    App::stop_plugins(&shared).await;
     info!("shut down cleanly");
     Ok(())
 }

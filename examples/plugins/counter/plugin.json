@@ -1,0 +1,19 @@
+{
+  "id": "counter",
+  "name": "Counter (example)",
+  "version": "0.1.0",
+  "protocol": 1,
+  "run": ["python", "counter.py"],
+  "settings": [
+    { "key": "start", "label": "Start at", "type": "number", "default": 0 }
+  ],
+  "actions": [
+    {
+      "id": "count",
+      "name": "Count",
+      "controls": ["knob", "knob_turn"],
+      "settings": [{ "key": "name", "label": "Name", "type": "text", "placeholder": "Counter" }],
+      "feedback": { "value": { "min": 0, "max": 100 }, "label": true, "text": true }
+    }
+  ]
+}

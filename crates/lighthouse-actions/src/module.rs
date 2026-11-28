@@ -1,6 +1,6 @@
 //! The module contract and its runtime.
 //!
-//! Every module, built in or (later) a plugin process behind an adapter, implements
+//! Every module, built in or a plugin process behind an adapter ([`crate::plugin`]), implements
 //! [`ActionModule`]. The host never calls a module directly: it pushes [`HostMsg`]s onto that
 //! module's queue, and a task per module feeds them to [`ActionModule::handle`] one at a time.
 //! While a module is busy, consecutive knob turns for the same binding waiting in its queue
@@ -96,6 +96,10 @@ impl ModuleCtx {
 pub trait ActionModule: Send + 'static {
     fn manifest(&self) -> ModuleManifest;
 
+    /// Called once, before the first message. A module that reports things on its own (such
+    /// as a plugin's connection status) keeps a clone of `ctx` from here.
+    async fn start(&mut self, _ctx: &ModuleCtx) {}
+
     /// Handle one message. The next message for this module is delivered only after this
     /// returns, which is what lets the host combine turns that arrive meanwhile.
     async fn handle(&mut self, msg: HostMsg, ctx: &ModuleCtx) -> anyhow::Result<()>;
@@ -154,6 +158,7 @@ pub(crate) fn spawn(mut module: Box<dyn ActionModule>, events: mpsc::UnboundedSe
         let queue = queue.clone();
         let id = manifest.id.clone();
         tokio::spawn(async move {
+            module.start(&ctx).await;
             loop {
                 let msg = queue.pop().await;
                 let stop = msg == HostMsg::Shutdown;

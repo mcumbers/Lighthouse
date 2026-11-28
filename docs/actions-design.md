@@ -201,6 +201,8 @@ Example: `config/examples/alternate.json`.
 
 ## Protocol sketch (plugins)
 
+The protocol as built is in [`plugins.md`](plugins.md). This sketch is the original proposal.
+
 JSON-RPC 2.0, one message per line on stdio. Logs go to stderr. A Home Assistant session, abridged:
 
 ```jsonc
@@ -287,6 +289,18 @@ Volume actions give feedback (the current level and mute state), so a volume kno
 Progress: step 1 is done (`crates/lighthouse-actions`, 2026-11-27). The host routes input, combines turns, applies optimistic values and maps feedback, and is driven by the built-in `local` module through `config/default.json`. It was verified on the device. Config also gained a `global` section for bindings that apply on every page unless a page binds the same control.
 
 Step 3 is done (2026-11-27). The daemon serves the settings UI and a local API on 127.0.0.1: the action catalogue, the config (saved configs apply immediately) and a live screen frame. The UI builds its action pickers and settings forms from the manifests. See `ui/settings/README.md`.
+
+Steps 4 and 5 began 2026-11-28: the plugin host and the first integration, OBS Studio. See
+[`plugins.md`](plugins.md). Two changes from the sketch below:
+- **The manifest lives in `plugin.json`,** not in the `initialize` result. Lighthouse knows a
+  plugin's actions even while it's down, so its bindings aren't skipped and the settings UI
+  can still edit them.
+- **Plugin processes outlive config saves.** A supervisor per plugin keeps the bindings and
+  replays them after a restart. Each new host gets a thin adapter, so saving a config doesn't
+  reconnect OBS.
+
+Module settings are edited per plugin, stored under `modules` in the config, with secrets in
+the OS keychain. Home Assistant is still to come.
 
 Step 2 is done for Windows (`crates/lighthouse-system`, 2026-11-27): `volume` and `mute` (output, microphone, per app) with live feedback polled every 250 ms, plus `keystroke`, `keystroke_turn`, `scroll` (vertical or horizontal; as a whole knob, a press switches direction), `media`, `launch` and `open`. It was verified on the device; see the Desk page in `config/default.json`. macOS volume and mute for the output and microphone use CoreAudio (added 2026-11-27). The "Specific application" target is offered on Windows only, because macOS has no public API for per-app volume.
 
