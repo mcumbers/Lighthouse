@@ -250,6 +250,8 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 .page-left  { border-radius: calc(var(--pair) / 2) 0 0 calc(var(--pair) / 2); padding-left: 6px; }
 .page-right { border-radius: 0 calc(var(--pair) / 2) calc(var(--pair) / 2) 0; padding-right: 6px; }
 .hw-button.mix { min-width: 0; width: var(--pair); }
+.hw-button.mix { display: grid; place-items: center; }
+.mix-icon { width: 26px; height: 16px; display: block; }
 
 .control-caption { font-size: 11px; color: var(--muted); margin-top: -6px; }
 
