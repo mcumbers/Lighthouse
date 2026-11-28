@@ -51,5 +51,4 @@ Windows builds need the MSVC toolchain (Visual Studio Build Tools, C++ workload)
 | `config/default.json` | Default bindings: a Desk group (system audio, scrolling, media keys), a Demo group of `local` knobs, and screen and display brightness columns |
 | `themes/default` | Default theme. Its header comment documents the state a theme can use |
 | `ui/settings` | Settings UI, served by the daemon |
-| `spikes/` | Throwaway experiments that answered the early questions |
 | `docs/` | Brief and findings: [device](docs/spike-findings.md), [renderer](docs/renderer-findings.md), [core loop](docs/core-findings.md) |

@@ -1,10 +1,10 @@
 # Renderer spike findings
 
-Spike code: [`spikes/renderer`](../spikes/renderer). It ran on Windows 11 against the Mix Create on 2026-11-27.
+Spike code: [`spikes/renderer`](https://github.com/mcumbers/Lighthouse/tree/5e259e2/spikes/renderer) (removed from the repo after the spikes; that link is the last commit that had it). It ran on Windows 11 against the Mix Create on 2026-11-27.
 
 The question from the brief: how should HTML/CSS themes become 800x480 JPEG frames? The options are CEF (full Chromium, with JavaScript) and Blitz (a Rust HTML/CSS engine, no JavaScript).
 
-Both spikes render the same test theme, [`theme/index.html`](../spikes/renderer/theme/index.html). It's a realistic generic-mode screen using grid, flex, CSS custom properties inside `calc()`, conic and linear gradients, shadows, rounded corners, a `::after` badge, and text that changes every frame. The knob values and mute states animate every frame.
+Both spikes render the same test theme, [`theme/index.html`](https://github.com/mcumbers/Lighthouse/tree/5e259e2/spikes/renderer/theme/index.html). It's a realistic generic-mode screen using grid, flex, CSS custom properties inside `calc()`, conic and linear gradients, shadows, rounded corners, a `::after` badge, and text that changes every frame. The knob values and mute states animate every frame.
 
 ![Blitz and CEF rendering the same frame](images/renderer-compare.png)
 
@@ -64,4 +64,4 @@ These are the kinds of gaps theme authors would hit. They'll write themes in a n
 
 ## Reproducing
 
-See [`spikes/renderer/README.md`](../spikes/renderer/README.md). The CEF build needs CMake and Ninja on PATH; VS Build Tools ships both under `Common7/IDE/CommonExtensions/Microsoft/CMake`.
+See [`spikes/renderer/README.md`](https://github.com/mcumbers/Lighthouse/tree/5e259e2/spikes/renderer/README.md). The CEF build needs CMake and Ninja on PATH; VS Build Tools ships both under `Common7/IDE/CommonExtensions/Microsoft/CMake`.

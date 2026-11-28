@@ -1,6 +1,6 @@
 # Device spike findings
 
-Spike code: [`spikes/device`](../spikes/device). It ran against real hardware on 2026-11-27, on Windows and macOS.
+Spike code: [`spikes/device`](https://github.com/mcumbers/Lighthouse/tree/5e259e2/spikes/device) (removed from the repo after the spikes; that link is the last commit that had it). It ran against real hardware on 2026-11-27, on Windows and macOS.
 
 | Platform | Enumerate + open | Input events | JPEG to screen | Status |
 |---|---|---|---|---|
