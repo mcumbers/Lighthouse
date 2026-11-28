@@ -2,7 +2,7 @@
 //!
 //! cargo run --release -p lighthoused --example render_theme -- \
 //!     [--config config/default.json] [--theme themes/default/index.html] \
-//!     [--page N] [--hold mix] [--out frame.png]
+//!     [--page N | --offset N] [--hold mix] [--out frame.png]
 //!
 //! `--hold` presses a control (and keeps it held) before rendering, e.g. `--hold mix` when Mix
 //! is bound to Alternate (hold). Actions with real effects are never pressed.
@@ -35,7 +35,7 @@ async fn main() -> anyhow::Result<()> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let (mut config, mut theme, mut out) =
         (root.join("config/default.json"), root.join("themes/default/index.html"), PathBuf::from("frame.png"));
-    let (mut page, mut hold) = (1usize, None);
+    let (mut page, mut hold, mut offset) = (1usize, None, None::<usize>);
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -43,6 +43,7 @@ async fn main() -> anyhow::Result<()> {
             "--theme" => theme = it.next().unwrap().into(),
             "--out" => out = it.next().unwrap().into(),
             "--page" => page = it.next().unwrap().parse()?,
+            "--offset" => offset = Some(it.next().unwrap().parse()?),
             "--hold" => hold = Some(it.next().unwrap()),
             other => anyhow::bail!("unknown argument {other}"),
         }
@@ -57,6 +58,9 @@ async fn main() -> anyhow::Result<()> {
     for _ in 1..page {
         host.input(InputEvent::ButtonDown(Button::PageRight));
         host.input(InputEvent::ButtonUp(Button::PageRight));
+    }
+    if let Some(o) = offset {
+        host.scroll_to(o);
     }
     if let Some(h) = hold {
         host.input(InputEvent::ButtonDown(button(&h)?));

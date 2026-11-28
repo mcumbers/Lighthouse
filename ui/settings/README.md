@@ -18,9 +18,12 @@ straight from disk doesn't work, because the page needs the daemon's API.
 
 ## What it does
 
-- **Pages.** There's a tab per page, plus **All pages** for bindings that apply everywhere
-  unless a page sets its own. Bindings inherited from All pages show a hollow dot and a
-  "From All pages" note. You can add, rename (double-click), reorder and delete pages.
+- **Columns.** The device shows four columns at a time. The navigation bar moves by four or
+  by one, and moves the device's own view too, so the live screen matches what you're
+  editing. Above the device, each visible column has a header. Click it to set the
+  column's **group** (a heading shared with neighbouring columns of the same group; none
+  means no heading), move it, insert a column next to it, or delete it. **+ Column** adds
+  one at the end. Mix and the page buttons are global, the same whatever's shown.
 - **Normal / Alternate.** The Alternate layer edits each control's `alt` bindings, which are
   used while a button bound to **Alternate (hold)** is held. That button is tagged **ALT**.
 - **Editor.** Click a control to choose its action:
@@ -41,7 +44,8 @@ straight from disk doesn't work, because the page needs the daemon's API.
 
 | Route | |
 |---|---|
-| `GET /api/status` | device, current page, alt state, skipped bindings, config file path |
+| `GET /api/status` | device, visible column offset and count, power state, skipped bindings, config file path |
+| `PUT /api/view` | scroll the device: `{ "offset": 4 }` |
 | `GET /api/actions` | every module's manifest |
 | `GET /api/config` / `PUT /api/config` | read, or save and apply, the bindings config |
 | `GET /api/frame.jpg` | the latest screen image |

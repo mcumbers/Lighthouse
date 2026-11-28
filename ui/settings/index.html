@@ -39,13 +39,23 @@
   <main class="layout">
     <section class="device-area" aria-label="Device preview">
       <div class="toolbar">
-        <div class="tabs" id="page-tabs" role="tablist" aria-label="Pages"><!-- filled by app.js --></div>
+        <div class="nav" role="group" aria-label="Columns shown">
+          <button type="button" class="ghost small" id="nav-page-prev" title="Previous four columns" aria-label="Previous four columns">&#9664;&#9664;</button>
+          <button type="button" class="ghost small" id="nav-col-prev" title="Previous column" aria-label="Previous column">&#9664;</button>
+          <span class="nav-text" id="nav-text">Columns</span>
+          <button type="button" class="ghost small" id="nav-col-next" title="Next column" aria-label="Next column">&#9654;</button>
+          <button type="button" class="ghost small" id="nav-page-next" title="Next four columns" aria-label="Next four columns">&#9654;&#9654;</button>
+          <button type="button" class="ghost small" id="add-column">+ Column</button>
+        </div>
         <div class="layer-switch" role="radiogroup" aria-label="Layer">
           <button type="button" role="radio" class="layer active" data-layer="normal" aria-checked="true">Normal</button>
           <button type="button" role="radio" class="layer" data-layer="alt" aria-checked="false">Alternate</button>
         </div>
       </div>
       <p class="hint" id="hint">Click a knob or button to choose what it does.</p>
+
+      <!-- Column headers for the four visible columns (number, group, column editor). -->
+      <div class="column-strip" id="column-strip"><!-- filled by app.js --></div>
 
       <!-- Physical layout of the Mix Create. -->
       <div class="device" id="device">
@@ -126,6 +136,37 @@
         <span class="spacer"></span>
         <button type="button" class="ghost" id="editor-cancel">Cancel</button>
         <button type="submit" class="primary" value="save">Done</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- Column editor -->
+  <dialog id="column-dialog" aria-labelledby="column-title">
+    <form method="dialog" id="column-form">
+      <header class="dialog-head">
+        <div>
+          <p class="eyebrow">Column</p>
+          <h2 id="column-title">Column 1</h2>
+        </div>
+        <button type="button" class="icon-btn" id="column-close" aria-label="Close">&times;</button>
+      </header>
+      <div class="dialog-body">
+        <label class="field">
+          <span>Group <small>(a heading shared with neighbouring columns of the same group; leave empty for none)</small></span>
+          <input type="text" id="column-group" maxlength="24" list="group-names" placeholder="e.g. Desk">
+          <datalist id="group-names"></datalist>
+        </label>
+        <div class="column-actions">
+          <button type="button" class="ghost" id="column-move-left">&#9664; Move left</button>
+          <button type="button" class="ghost" id="column-move-right">Move right &#9654;</button>
+          <button type="button" class="ghost" id="column-insert-before">Insert column before</button>
+          <button type="button" class="ghost" id="column-insert-after">Insert column after</button>
+        </div>
+      </div>
+      <footer class="dialog-foot">
+        <button type="button" class="ghost danger" id="column-delete">Delete column</button>
+        <span class="spacer"></span>
+        <button type="submit" class="primary" value="done">Done</button>
       </footer>
     </form>
   </dialog>

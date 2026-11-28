@@ -4,7 +4,7 @@ A custom utility for the BEACN Mix Create: map its knobs and buttons to actions,
 its 800x480 screen from HTML/CSS themes. Targets Windows and macOS.
 
 Status: early. The daemon connects to the device, routes knob and button input to **action
-modules** through a bindings config with pages, and renders their feedback to the screen
+modules** through a bindings config of columns, and renders their feedback to the screen
 (through a theme) and the button LEDs. Built-in modules: `system` (volume and mute with live
 levels, keystrokes, scrolling, media keys, launching apps; per-app volume is Windows-only) and `local`.
 The settings UI is served by the daemon and edits the live config. Plugins are next. See [`docs/BEACN_PROJECT_BRIEF.md`](docs/BEACN_PROJECT_BRIEF.md) for the
@@ -48,7 +48,7 @@ Windows builds need the MSVC toolchain (Visual Studio Build Tools, C++ workload)
 | `crates/lighthouse-render-blitz` | Renderer using [Blitz](https://github.com/DioxusLabs/blitz) |
 | `crates/lighthoused` | The daemon |
 | `config/examples/` | Example configs, e.g. `alternate.json` for the Alternate (hold) layer |
-| `config/default.json` | Default bindings: a Desk page (real system audio and media keys) and three `local` demo pages |
+| `config/default.json` | Default bindings: a Desk group (system audio, scrolling, media keys), a Demo group of `local` knobs, and screen and display brightness columns |
 | `themes/default` | Default theme. Its header comment documents the state a theme can use |
 | `ui/settings` | Settings UI, served by the daemon |
 | `spikes/` | Throwaway experiments that answered the early questions |

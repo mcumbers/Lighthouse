@@ -472,7 +472,7 @@ mod tests {
     use lighthouse_core::input::{Button, InputEvent};
 
     /// The shipped config binds cleanly to the built-in modules, and the default theme uses
-    /// only state the host provides, on every page.
+    /// only state the host provides, at every window position.
     #[tokio::test]
     async fn default_config_and_theme_fit_together() {
         let config = Config::load(&repo_file("config/default.json")).unwrap();
@@ -482,11 +482,12 @@ mod tests {
             host.apply(ev);
         }
         let theme = Theme::load(&repo_file("themes/default/index.html")).unwrap();
-        for page in 0..config.pages.len() {
+        for offset in 0..=Config::max_offset(config.columns.len()) {
+            host.scroll_to(offset);
             let bound = theme.bind(&host.theme_state());
-            assert!(bound.missing.is_empty(), "page {}: missing {:?}", page + 1, bound.missing);
-            host.input(InputEvent::ButtonDown(Button::PageRight));
+            assert!(bound.missing.is_empty(), "offset {offset}: missing {:?}", bound.missing);
         }
+        let _ = (Button::PageRight, InputEvent::ButtonDown(Button::PageRight));
         host.shutdown().await;
     }
 

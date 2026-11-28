@@ -2,10 +2,11 @@
 //!
 //! | Route | |
 //! |---|---|
-//! | `GET /api/status` | device, current page, alt state, skipped bindings, config file path |
+//! | `GET /api/status` | device, visible column offset and count, power, skipped bindings, config path |
 //! | `GET /api/actions` | every module's manifest (the action catalogue) |
 //! | `GET /api/config` | the bindings config |
 //! | `PUT /api/config` | save and apply a new config; returns `{ "problems": [...] }` |
+//! | `PUT /api/view` | scroll the device: `{ "offset": 4 }` (leftmost visible column, 0-based) |
 //! | `GET /api/frame.jpg` | the latest rendered screen, for the live preview |
 //! | everything else | the settings UI (`ui/settings`) |
 //!
@@ -46,6 +47,7 @@ pub async fn serve(port: u16, ui_dir: PathBuf, shared: Arc<Shared>, commands: mp
         .route("/api/status", get(status))
         .route("/api/actions", get(actions))
         .route("/api/config", get(get_config).put(put_config))
+        .route("/api/view", axum::routing::put(put_view))
         .route("/api/frame.jpg", get(frame))
         .fallback_service(ServeDir::new(ui_dir))
         .layer(middleware::from_fn_with_state(api.clone(), guard))
@@ -99,7 +101,12 @@ async fn get_config(State(api): State<Api>) -> Response {
     Json(api.shared.config.read().unwrap().clone()).into_response()
 }
 
-async fn put_config(State(api): State<Api>, Json(config): Json<Config>) -> Response {
+async fn put_config(State(api): State<Api>, Json(value): Json<serde_json::Value>) -> Response {
+    // Accepts older config versions too; they're upgraded and saved as the current one.
+    let config = match Config::from_value(value) {
+        Ok(c) => c,
+        Err(e) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": format!("{e:#}") }))).into_response(),
+    };
     let (reply, rx) = oneshot::channel();
     if api.commands.send(Command::SetConfig { config, reply }).await.is_err() {
         return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "daemon is shutting down" }))).into_response();
@@ -107,6 +114,18 @@ async fn put_config(State(api): State<Api>, Json(config): Json<Config>) -> Respo
     match rx.await {
         Ok(Ok(problems)) => Json(json!({ "problems": problems })).into_response(),
         Ok(Err(e)) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
+        Err(_) => (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "daemon is shutting down" }))).into_response(),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct View {
+    offset: usize,
+}
+
+async fn put_view(State(api): State<Api>, Json(view): Json<View>) -> Response {
+    match api.commands.send(Command::SetView { offset: view.offset }).await {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
         Err(_) => (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "daemon is shutting down" }))).into_response(),
     }
 }

@@ -40,12 +40,16 @@ fn toggle_feedback(on: bool, settings: &Json) -> Feedback {
     let pick = |on_key: &str, off_key: &str| {
         settings.get(if on { on_key } else { off_key }).and_then(Json::as_str).map(str::to_string)
     };
-    Feedback {
+    let mut fb = Feedback {
         active: Some(on),
         text: pick("on_text", "off_text"),
         colour: pick("on_colour", "off_colour").and_then(|c| Colour::parse(&c)),
         ..Default::default()
+    };
+    if settings.get("mute").and_then(Json::as_bool).unwrap_or(false) {
+        fb.data.insert("muted".into(), Json::Bool(on));
     }
+    fb
 }
 
 #[async_trait]
@@ -86,6 +90,7 @@ impl ActionModule for LocalModule {
                         json!({ "key": "off_text", "label": "Text when off", "type": "text" }),
                         json!({ "key": "on_colour", "label": "Light when on", "type": "colour" }),
                         json!({ "key": "off_colour", "label": "Light when off", "type": "colour" }),
+                        json!({ "key": "mute", "label": "Acts as a mute (themes show it as muted when on)", "type": "checkbox", "default": false }),
                     ],
                     feedback: FeedbackSpec { active: true, text: true, colour: true, ..Default::default() },
                 },

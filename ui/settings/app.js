@@ -3,7 +3,8 @@
 //
 //   GET /api/status     device, page, skipped bindings, config path
 //   GET /api/actions    module manifests: every action, where it fits, and its settings form
-//   GET /api/config     the bindings config (version 2: global + pages, alt layers)
+//   GET /api/config     the bindings config (version 3: columns + global buttons, alt layers)
+//   PUT /api/view       scroll the device: { offset }
 //   PUT /api/config     save and apply; returns { problems }
 //   GET /api/frame.jpg  the latest screen image
 //
@@ -52,7 +53,7 @@
     saved: "", // JSON of the config the daemon has
     status: null,
     online: false,
-    scope: 0, // "global" or a page index
+    offset: 0, // leftmost visible column (follows the device)
     layer: "normal", // "normal" or "alt"
     editing: null, // control id open in the editor
   };
@@ -77,7 +78,7 @@
     state.config = config;
     state.saved = JSON.stringify(config);
     state.status = status;
-    if (typeof state.scope === "number" && state.scope >= config.pages.length) state.scope = 0;
+    state.offset = status.offset || 0;
     setOnline(true);
     renderAll();
   }
@@ -113,24 +114,41 @@
 
   // ---------- config helpers ----------
 
-  function section(scope) {
-    if (scope === "global") return (state.config.global ??= {});
-    return (state.config.pages[scope].controls ??= {});
+  const WINDOW = 4;
+  const GLOBAL = ["mix", "page_left", "page_right"];
+  const columns = () => (state.config.columns ??= []);
+  const maxOffset = () => Math.max(1, Math.ceil(columns().length / WINDOW)) * WINDOW - WINDOW;
+
+  /** Column index shown in a slot: dial3/mute3 -> offset + 2. Null for global controls. */
+  function columnIndex(control) {
+    const m = /^(dial|mute)(\d)$/.exec(control);
+    return m ? state.offset + Number(m[2]) - 1 : null;
   }
 
-  /** The control's own config in the current scope and layer (may be undefined). */
-  function controlCfg(control, scope = state.scope, layer = state.layer) {
-    const base = section(scope)[control];
+  /** The config object holding a control's bindings (created on demand when `create`). */
+  function home(control, create = false) {
+    const i = columnIndex(control);
+    if (i === null) {
+      const g = (state.config.global ??= {});
+      if (create) g[control] ??= {};
+      return g[control];
+    }
+    if (create) while (columns().length <= i) columns().push({});
+    const col = columns()[i];
+    if (!col) return undefined;
+    const part = control.startsWith("dial") ? "dial" : "button";
+    if (create) col[part] ??= {};
+    return col[part];
+  }
+
+  /** The control's config in the current layer (may be undefined). */
+  function controlCfg(control, layer = state.layer) {
+    const base = home(control);
     return layer === "alt" ? base?.alt : base;
   }
 
-  /** What applies on the current page: the page's own entry, else the All pages one. */
   function effective(control, layer = state.layer) {
-    if (state.scope === "global") return { cfg: controlCfg(control, "global", layer), inherited: false };
-    const own = section(state.scope)[control];
-    if (own) return { cfg: layer === "alt" ? own.alt : own, inherited: false };
-    const g = state.config.global?.[control];
-    return { cfg: layer === "alt" ? g?.alt : g, inherited: !!g };
+    return { cfg: controlCfg(control, layer), inherited: false };
   }
 
   function bindings(cfg, control) {
@@ -147,17 +165,21 @@
   const isAltButton = (cfg) => cfg?.press?.action === "lighthouse.alt" || cfg?.knob?.action === "lighthouse.alt";
 
   function altBoundAnywhere() {
-    const sections = [state.config.global || {}, ...state.config.pages.map((p) => p.controls || {})];
-    return sections.some((s) => Object.values(s).some((c) => isAltButton(c)));
+    const controls = [...Object.values(state.config.global || {}), ...columns().flatMap((c) => [c.dial, c.button])];
+    return controls.some((c) => isAltButton(c));
   }
 
-  /** Remove empty objects so the saved config stays tidy. */
-  function tidy(control, scope) {
-    const sec = section(scope);
-    const c = sec[control];
+  const emptyControl = (c) => !c.label && !c.knob && !c.turn && !c.press && !c.alt;
+
+  /** Remove empty objects so the saved config stays tidy (empty columns are kept). */
+  function tidy(control) {
+    const c = home(control);
     if (!c) return;
-    if (c.alt && !c.alt.label && !c.alt.knob && !c.alt.turn && !c.alt.press) delete c.alt;
-    if (!c.label && !c.knob && !c.turn && !c.press && !c.alt) delete sec[control];
+    if (c.alt && emptyControl(c.alt)) delete c.alt;
+    if (!emptyControl(c)) return;
+    const i = columnIndex(control);
+    if (i === null) delete state.config.global[control];
+    else delete columns()[i][control.startsWith("dial") ? "dial" : "button"];
   }
 
   /** "Volume · Specific application", using a select option's label where possible. */
@@ -201,88 +223,146 @@
     else text.textContent = `${d.name} connected · firmware ${d.firmware}`;
   }
 
-  function renderTabs() {
-    const host = $("#page-tabs");
-    host.innerHTML = "";
-    if (!state.config) return;
-    const tab = (label, scope, title) =>
-      el("button", {
-        type: "button",
-        role: "tab",
-        class: "tab" + (state.scope === scope ? " active" : "") + (scope === "global" ? " global" : ""),
-        "aria-selected": String(state.scope === scope),
-        "aria-label": label,
-        textContent: label,
-        title,
-        onclick: () => {
-          state.scope = scope;
-          renderAll();
-        },
-      });
-    host.append(tab("All pages", "global", "Bindings that apply on every page unless a page sets its own"));
-    state.config.pages.forEach((p, i) => {
-      const t = tab(p.name || `Page ${i + 1}`, i, "Double-click to rename");
-      t.addEventListener("dblclick", () => renamePage(i));
-      host.append(t);
-    });
-    host.append(el("button", { type: "button", class: "tab add", textContent: "+", title: "Add a page", "aria-label": "Add a page", onclick: addPage }));
-    if (typeof state.scope === "number") {
-      host.append(
-        el("span", { class: "tab-actions" },
-          el("button", { type: "button", class: "ghost small", textContent: "Rename", onclick: () => renamePage(state.scope) }),
-          el("button", { type: "button", class: "ghost small", textContent: "◀", title: "Move page left", "aria-label": "Move page left", onclick: () => movePage(-1) }),
-          el("button", { type: "button", class: "ghost small", textContent: "▶", title: "Move page right", "aria-label": "Move page right", onclick: () => movePage(1) }),
-          el("button", { type: "button", class: "ghost small danger", textContent: "Delete", onclick: deletePage }),
-        ),
-      );
+  // ---------- columns: navigation and the column strip ----------
+
+  /** Scroll the editor and the device to `offset` (clamped). */
+  async function scrollTo(offset) {
+    const next = Math.max(0, Math.min(offset, maxOffset()));
+    state.offset = next;
+    renderAll();
+    if (state.online) {
+      try {
+        await api("/api/view", { method: "PUT", body: JSON.stringify({ offset: next }) });
+      } catch {
+        /* offline: the status poll will notice */
+      }
     }
+  }
+
+  function renderTabs() {
+    if (!state.config) return;
+    const n = columns().length;
+    const first = n ? state.offset + 1 : 0;
+    const last = Math.min(state.offset + WINDOW, n);
+    $("#nav-text").textContent = n ? `Columns ${first}–${Math.max(first, last)} of ${n}` : "No columns yet";
+    $("#nav-page-prev").disabled = $("#nav-col-prev").disabled = state.offset === 0;
+    $("#nav-page-next").disabled = $("#nav-col-next").disabled = state.offset >= maxOffset();
+
+    const strip = $("#column-strip");
+    strip.innerHTML = "";
+    const slots = el("div", { class: "slots" });
+    for (let s = 0; s < WINDOW; s++) {
+      const i = state.offset + s;
+      const col = columns()[i];
+      if (col) {
+        slots.append(
+          el("button", { type: "button", class: "slot-head", title: "Edit column", onclick: () => openColumn(i) },
+            el("span", { class: "slot-name", textContent: `Column ${i + 1}` }),
+            el("span", { class: "slot-group", textContent: col.group || "" })),
+        );
+      } else {
+        slots.append(el("button", { type: "button", class: "slot-head empty", textContent: "+ Add column", onclick: () => addColumn() }));
+      }
+    }
+    strip.append(slots, el("span", { class: "spacer-cell" }));
 
     document.querySelectorAll(".layer").forEach((b) => {
       const on = b.dataset.layer === state.layer;
       b.classList.toggle("active", on);
       b.setAttribute("aria-checked", String(on));
     });
-    const where = state.scope === "global" ? "every page" : `“${state.config.pages[state.scope].name || "this page"}”`;
     $("#hint").textContent =
       state.layer === "alt"
         ? altBoundAnywhere()
-          ? `Alternate actions on ${where}: used while a button bound to “Alternate (hold)” is held.`
-          : `Alternate actions on ${where}. To use them, bind “Alternate (hold)” to a button in the Normal layer.`
-        : `Click a knob or button to choose what it does on ${where}.`;
+          ? "Alternate actions: used while a button bound to “Alternate (hold)” is held."
+          : "Alternate actions. To use them, bind “Alternate (hold)” to a button in the Normal layer."
+        : "Click a knob or button to choose what it does. Mix and the page buttons are the same in every column.";
     document.body.classList.toggle("alt-layer", state.layer === "alt");
   }
 
-  function addPage() {
-    state.config.pages.push({ name: `Page ${state.config.pages.length + 1}`, controls: {} });
-    state.scope = state.config.pages.length - 1;
-    renderAll();
+  function addColumn() {
+    columns().push({});
+    scrollTo(Math.floor((columns().length - 1) / WINDOW) * WINDOW);
   }
 
-  function renamePage(i) {
-    const name = prompt("Page name", state.config.pages[i].name || "");
-    if (name === null) return;
-    state.config.pages[i].name = name.trim();
-    renderAll();
+  // Column editor: group, move, insert, delete.
+  const columnDialog = $("#column-dialog");
+
+  function openColumn(i) {
+    columnDialog.dataset.index = String(i);
+    $("#column-title").textContent = `Column ${i + 1}`;
+    $("#column-group").value = columns()[i].group || "";
+    const groups = [...new Set(columns().map((c) => c.group).filter(Boolean))];
+    $("#group-names").replaceChildren(...groups.map((g) => el("option", { value: g })));
+    $("#column-move-left").disabled = i === 0;
+    $("#column-move-right").disabled = i >= columns().length - 1;
+    columnDialog.showModal();
   }
 
-  function movePage(dir) {
-    const i = state.scope;
-    const j = i + dir;
-    if (j < 0 || j >= state.config.pages.length) return;
-    const pages = state.config.pages;
-    [pages[i], pages[j]] = [pages[j], pages[i]];
-    state.scope = j;
-    renderAll();
+  function columnChange(fn) {
+    const i = Number(columnDialog.dataset.index);
+    const next = fn(i);
+    columnDialog.close();
+    if (next !== undefined && (next < state.offset || next >= state.offset + WINDOW)) {
+      scrollTo(Math.max(0, next - (next % WINDOW)));
+    } else {
+      renderAll();
+    }
   }
 
-  function deletePage() {
-    if (state.config.pages.length <= 1) return toast("A config needs at least one page.", true);
-    const p = state.config.pages[state.scope];
-    if (!confirm(`Delete the page “${p.name || "untitled"}” and its bindings?`)) return;
-    state.config.pages.splice(state.scope, 1);
-    state.scope = Math.max(0, state.scope - 1);
+  $("#column-group").addEventListener("input", () => {
+    const col = columns()[Number(columnDialog.dataset.index)];
+    const g = $("#column-group").value.trim();
+    if (g) col.group = g;
+    else delete col.group;
     renderAll();
-  }
+  });
+  $("#column-move-left").addEventListener("click", () =>
+    columnChange((i) => {
+      const c = columns();
+      [c[i - 1], c[i]] = [c[i], c[i - 1]];
+      return i - 1;
+    }),
+  );
+  $("#column-move-right").addEventListener("click", () =>
+    columnChange((i) => {
+      const c = columns();
+      [c[i + 1], c[i]] = [c[i], c[i + 1]];
+      return i + 1;
+    }),
+  );
+  $("#column-insert-before").addEventListener("click", () =>
+    columnChange((i) => {
+      columns().splice(i, 0, { ...(columns()[i].group ? { group: columns()[i].group } : {}) });
+      return i;
+    }),
+  );
+  $("#column-insert-after").addEventListener("click", () =>
+    columnChange((i) => {
+      columns().splice(i + 1, 0, { ...(columns()[i].group ? { group: columns()[i].group } : {}) });
+      return i + 1;
+    }),
+  );
+  $("#column-delete").addEventListener("click", () => {
+    const i = Number(columnDialog.dataset.index);
+    if (!confirm(`Delete column ${i + 1} and its bindings?`)) return;
+    columnChange(() => {
+      columns().splice(i, 1);
+      state.offset = Math.min(state.offset, maxOffset());
+      return undefined;
+    });
+    scrollTo(state.offset);
+  });
+  $("#column-close").addEventListener("click", () => columnDialog.close());
+  columnDialog.addEventListener("click", (e) => {
+    if (e.target === columnDialog) columnDialog.close();
+  });
+
+  $("#nav-page-prev").addEventListener("click", () => scrollTo(state.offset - WINDOW));
+  $("#nav-page-next").addEventListener("click", () => scrollTo(state.offset + WINDOW));
+  $("#nav-col-prev").addEventListener("click", () => scrollTo(state.offset - 1));
+  $("#nav-col-next").addEventListener("click", () => scrollTo(state.offset + 1));
+  $("#add-column").addEventListener("click", addColumn);
 
   function buildChannels() {
     const host = $("#channels");
@@ -344,11 +424,13 @@
   }
 
   function describeBindingId(id) {
-    // "0.mute1.alt.press" -> "Desk · Button 1 · alternate press"
+    // "c4.button.alt.press" -> "Column 5 · button · alternate press"; "g.mix.press" -> "Mix · press"
     const [scope, control, ...rest] = id.split(".");
-    const where = scope === "g" ? "All pages" : state.config?.pages[Number(scope)]?.name || `Page ${Number(scope) + 1}`;
     const slot = rest.join(" ").replace("alt", "alternate");
-    return `${where} · ${controlById[control]?.name || control} · ${slot}`;
+    if (scope === "g") return `${controlById[control]?.name || control} · ${slot}`;
+    const i = Number(scope.slice(1));
+    const group = columns()[i]?.group;
+    return `Column ${i + 1}${group ? ` (${group})` : ""} · ${control === "dial" ? "knob" : "button"} · ${slot}`;
   }
 
   function renderProblems() {
@@ -373,9 +455,11 @@
     const c = controlById[control];
     const { cfg, inherited } = effective(control);
     const own = controlCfg(control);
+    const i = columnIndex(control);
 
     $("#editor-kind").textContent = `${c.kind === "knob" ? "Knob" : "Button"}${state.layer === "alt" ? " · alternate" : ""}`;
-    $("#editor-title").textContent = c.name;
+    $("#editor-title").textContent =
+      i === null ? c.name : `Column ${i + 1}${columns()[i]?.group ? ` · ${columns()[i].group}` : ""} · ${c.kind === "knob" ? "knob" : "button"}`;
     const note = $("#editor-inherited");
     note.hidden = !(inherited && !own);
     if (!note.hidden) {
@@ -539,16 +623,16 @@
 
   function commitEditor(value) {
     const control = editor.dataset.control;
-    const sec = section(state.scope);
+    const base = home(control, true);
     if (state.layer === "alt") {
-      const base = (sec[control] ??= {});
       if (Object.keys(value).length) base.alt = value;
       else delete base.alt;
     } else {
-      const alt = sec[control]?.alt;
-      sec[control] = { ...value, ...(alt ? { alt } : {}) };
+      const alt = base.alt;
+      for (const k of Object.keys(base)) delete base[k];
+      Object.assign(base, value, alt ? { alt } : {});
     }
-    tidy(control, state.scope);
+    tidy(control);
   }
 
   $("#knob-mode").addEventListener("change", () => drawSections(readEditor()));
@@ -611,6 +695,12 @@
       const wasOffline = !state.online;
       state.status = status;
       setOnline(true);
+      if (state.config && status.offset !== state.offset && !editor.open) {
+        state.offset = status.offset;
+        renderTabs();
+        renderDevice();
+        renderList();
+      }
       if (wasOffline && !isDirty()) {
         await loadAll();
       } else {
@@ -655,7 +745,7 @@
   $("#save").addEventListener("click", save);
   $("#revert").addEventListener("click", () => {
     state.config = JSON.parse(state.saved);
-    if (typeof state.scope === "number" && state.scope >= state.config.pages.length) state.scope = 0;
+    scrollTo(state.offset);
     renderAll();
   });
 

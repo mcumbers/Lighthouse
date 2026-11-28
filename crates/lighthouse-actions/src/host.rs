@@ -7,7 +7,9 @@
 //!   `active` falls back to the press action's.
 //! - Each button's LED comes from that button's binding: its `colour` feedback if given,
 //!   otherwise accent when active, dim when bound, off when unbound.
-//! - Unbound page buttons navigate pages, lit when there is a page in that direction.
+//! - Knob N and button N belong to the Nth visible column. The device shows a window of four
+//!   consecutive columns; unbound page buttons scroll it by four, lit when there is more in
+//!   that direction. The navigation actions scroll by four or by one.
 //! - A label in the config overrides any label an action reports.
 //!
 //! **Alternate layer.** The host itself provides one action, `lighthouse.alt` ("Alternate
@@ -22,7 +24,7 @@
 //! `lighthouse.screen` (button: screen on or off). The device belongs to the daemon, so these
 //! queue [`DeviceCommand`]s that the daemon collects with [`Host::take_device_commands`].
 
-use crate::config::{self, Config, ControlConfig};
+use crate::config::{self, Config, ControlConfig, WINDOW};
 use crate::feedback::Feedback;
 use crate::manifest::{ActionManifest, FeedbackSpec, ModuleManifest, Slot, ValueSpec};
 use crate::module::{self, ActionModule, BindingId, HostMsg, ModuleEvent, Running};
@@ -78,8 +80,37 @@ pub fn host_manifest() -> ModuleManifest {
                 settings: vec![],
                 feedback: FeedbackSpec { label: true, text: true, active: true, ..Default::default() },
             },
+            nav_action("page_prev", "Previous page (4 columns)"),
+            nav_action("page_next", "Next page (4 columns)"),
+            nav_action("column_prev", "Previous column"),
+            nav_action("column_next", "Next column"),
+            ActionManifest {
+                id: "scroll_columns".into(),
+                name: "Scroll columns".into(),
+                controls: vec![Slot::KnobTurn],
+                settings: vec![],
+                feedback: FeedbackSpec::default(),
+            },
         ],
     }
+}
+
+fn nav_action(id: &str, name: &str) -> ActionManifest {
+    ActionManifest {
+        id: id.into(),
+        name: name.into(),
+        controls: vec![Slot::Button, Slot::KnobPress],
+        settings: vec![],
+        feedback: FeedbackSpec::default(),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Nav {
+    PagePrev,
+    PageNext,
+    ColumnPrev,
+    ColumnNext,
 }
 
 /// Something the host wants done to the device; the daemon carries these out.
@@ -100,9 +131,13 @@ enum Target {
     ScreenBrightness { step: i32 },
     /// `lighthouse.screen`.
     Screen,
+    /// `lighthouse.page_prev` and friends.
+    Nav(Nav),
+    /// `lighthouse.scroll_columns`.
+    ScrollColumns,
 }
 
-/// The effective bindings of one control on one page.
+/// The bindings of one control (a column's dial or button, or a global button).
 #[derive(Debug, Clone, Default)]
 struct ControlLayout {
     label: Option<String>,
@@ -133,6 +168,13 @@ impl ControlLayout {
     }
 }
 
+#[derive(Debug, Clone, Default)]
+struct ColumnLayout {
+    group: Option<String>,
+    dial: ControlLayout,
+    button: ControlLayout,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 struct Status {
     connected: bool,
@@ -141,13 +183,14 @@ struct Status {
 
 pub struct Host {
     modules: HashMap<String, Running>,
-    page_names: Vec<String>,
-    /// Per page: control id -> its effective bindings (page's own, else global).
-    layouts: Vec<HashMap<String, ControlLayout>>,
+    columns: Vec<ColumnLayout>,
+    /// `mix`, `page_left`, `page_right`.
+    global: HashMap<String, ControlLayout>,
     bindings: HashMap<BindingId, Target>,
     feedback: HashMap<BindingId, Feedback>,
     status: BTreeMap<String, Status>,
-    page: usize,
+    /// Index of the leftmost visible column.
+    offset: usize,
     pressed: [bool; 4],
     /// For each control currently held down, the binding that got the press (if any).
     held: HashMap<String, Option<BindingId>>,
@@ -184,12 +227,12 @@ impl Host {
 
         let mut host = Host {
             modules: running,
-            page_names: config.pages.iter().map(|p| p.name.clone()).collect(),
-            layouts: Vec::new(),
+            columns: Vec::new(),
+            global: HashMap::new(),
             bindings: HashMap::new(),
             feedback: HashMap::new(),
             status: BTreeMap::new(),
-            page: 0,
+            offset: 0,
             pressed: [false; 4],
             held: HashMap::new(),
             alt_held: 0,
@@ -201,36 +244,38 @@ impl Host {
             problems: Vec::new(),
         };
 
-        let global = host.register_section("g", &config.global);
-        for (i, page) in config.pages.iter().enumerate() {
-            let mut layout = global.clone();
-            layout.extend(host.register_section(&i.to_string(), &page.controls));
-            host.layouts.push(layout);
+        for (id, cfg) in &config.global {
+            let layout = host.register_control("g", id, cfg);
+            host.global.insert(id.clone(), layout);
+        }
+        for (i, col) in config.columns.iter().enumerate() {
+            let scope = format!("c{i}");
+            let dial = col.dial.as_ref().map(|c| host.register_control(&scope, "dial", c)).unwrap_or_default();
+            let button = col.button.as_ref().map(|c| host.register_control(&scope, "button", c)).unwrap_or_default();
+            let group = col.group.clone().filter(|g| !g.trim().is_empty());
+            host.columns.push(ColumnLayout { group, dial, button });
         }
         for p in &host.problems {
             warn!("config: {p}");
         }
         host.refresh_screen_feedback();
 
-        // Globals are always on screen; then the first page.
+        // Globals are always on screen; then the first four columns.
         let globals: Vec<BindingId> = host.bindings.keys().filter(|b| b.starts_with("g.")).cloned().collect();
         for b in globals {
             host.send(&b, HostMsg::Visible { binding: b.clone() });
         }
-        host.set_visible(0, true);
+        host.set_window_visible(true);
         Ok((host, rx))
     }
 
-    fn register_section(&mut self, scope: &str, controls: &BTreeMap<String, ControlConfig>) -> HashMap<String, ControlLayout> {
-        let mut out = HashMap::new();
-        for (control, cfg) in controls {
-            let mut layout = self.register_layer(scope, control, "", cfg);
-            if let Some(alt) = &cfg.alt {
-                layout.alt = Some(Box::new(self.register_layer(scope, control, "alt.", alt)));
-            }
-            out.insert(control.clone(), layout);
+    /// Register one control's bindings, normal and alternate.
+    fn register_control(&mut self, scope: &str, control: &str, cfg: &ControlConfig) -> ControlLayout {
+        let mut layout = self.register_layer(scope, control, "", cfg);
+        if let Some(alt) = &cfg.alt {
+            layout.alt = Some(Box::new(self.register_layer(scope, control, "alt.", alt)));
         }
-        out
+        layout
     }
 
     /// Validate and register one layer (normal or alt) of one control.
@@ -252,6 +297,11 @@ impl Host {
                         "screen_brightness" => Target::ScreenBrightness {
                             step: b.settings.get("step").and_then(|v| v.as_i64()).unwrap_or(5).clamp(1, 25) as i32,
                         },
+                        "page_prev" => Target::Nav(Nav::PagePrev),
+                        "page_next" => Target::Nav(Nav::PageNext),
+                        "column_prev" => Target::Nav(Nav::ColumnPrev),
+                        "column_next" => Target::Nav(Nav::ColumnNext),
+                        "scroll_columns" => Target::ScrollColumns,
                         _ => Target::Screen,
                     },
                     Some(_) => {
@@ -315,8 +365,42 @@ impl Host {
         m
     }
 
-    pub fn page(&self) -> usize {
-        self.page
+    /// Index of the leftmost visible column.
+    pub fn offset(&self) -> usize {
+        self.offset
+    }
+
+    pub fn column_count(&self) -> usize {
+        self.columns.len()
+    }
+
+    /// Show the window starting at `offset` (clamped). Returns whether it moved.
+    pub fn scroll_to(&mut self, offset: usize) -> bool {
+        let offset = offset.min(Config::max_offset(self.columns.len()));
+        if offset == self.offset {
+            return false;
+        }
+        self.set_window_visible(false);
+        self.offset = offset;
+        self.set_window_visible(true);
+        true
+    }
+
+    fn navigate(&mut self, nav: Nav) -> bool {
+        let o = self.offset;
+        self.scroll_to(match nav {
+            Nav::PagePrev => o.saturating_sub(WINDOW),
+            Nav::PageNext => o + WINDOW,
+            Nav::ColumnPrev => o.saturating_sub(1),
+            Nav::ColumnNext => o + 1,
+        })
+    }
+
+    /// The columns currently on screen.
+    fn window(&self) -> &[ColumnLayout] {
+        let start = self.offset.min(self.columns.len());
+        let end = (self.offset + WINDOW).min(self.columns.len());
+        &self.columns[start..end]
     }
 
     pub fn alt_held(&self) -> bool {
@@ -333,31 +417,29 @@ impl Host {
 
     /// The control's layout in the active layer (alt while held).
     fn active(&self, control: &str) -> Option<&ControlLayout> {
-        let layout = self.layouts[self.page].get(control)?;
+        let layout = self.normal(control)?;
         if self.alt_held > 0 { layout.alt.as_deref() } else { Some(layout) }
     }
 
+    /// `dialN`/`muteN`: the Nth visible column's knob/button; otherwise a global button.
     fn normal(&self, control: &str) -> Option<&ControlLayout> {
-        self.layouts[self.page].get(control)
+        let slot = |n: &str| n.parse::<usize>().ok().filter(|n| (1..=WINDOW).contains(n)).map(|n| self.offset + n - 1);
+        if let Some(i) = control.strip_prefix("dial").and_then(slot) {
+            return self.columns.get(i).map(|c| &c.dial);
+        }
+        if let Some(i) = control.strip_prefix("mute").and_then(slot) {
+            return self.columns.get(i).map(|c| &c.button);
+        }
+        self.global.get(control)
     }
 
-    fn set_visible(&self, page: usize, visible: bool) {
-        for layout in self.layouts[page].values() {
-            for b in layout.all().filter(|b| !b.starts_with("g.")) {
+    fn set_window_visible(&self, visible: bool) {
+        for col in self.window() {
+            for b in col.dial.all().chain(col.button.all()) {
                 let msg = if visible { HostMsg::Visible { binding: b.clone() } } else { HostMsg::Hidden { binding: b.clone() } };
                 self.send(b, msg);
             }
         }
-    }
-
-    fn go_to_page(&mut self, page: usize) -> bool {
-        if page == self.page || page >= self.layouts.len() {
-            return false;
-        }
-        self.set_visible(self.page, false);
-        self.page = page;
-        self.set_visible(page, true);
-        true
     }
 
     /// Press `control`: route to its press target in the active layer and remember it, so the
@@ -377,7 +459,11 @@ impl Host {
                 self.set_screen(!self.screen_on);
                 true
             }
-            None => false,
+            Some(Target::Nav(nav)) => {
+                let nav = *nav;
+                self.navigate(nav)
+            }
+            Some(Target::ScrollColumns) | None => false,
         };
         self.held.insert(control, target);
         changed
@@ -456,7 +542,7 @@ impl Host {
                 self.send(&target, HostMsg::Release { binding: target.clone() });
                 false
             }
-            Some(Target::Screen | Target::ScreenBrightness { .. }) | None => false,
+            Some(Target::Screen | Target::ScreenBrightness { .. } | Target::Nav(_) | Target::ScrollColumns) | None => false,
         }
     }
 
@@ -482,6 +568,10 @@ impl Host {
                     self.device_commands.push(DeviceCommand::Brightness(next));
                     self.refresh_screen_feedback();
                     return true;
+                }
+                if let Some(Target::ScrollColumns) = self.bindings.get(&target) {
+                    let next = (self.offset as i64 + delta as i64).max(0) as usize;
+                    return self.scroll_to(next);
                 }
                 self.send(&target, HostMsg::Turn { binding: target.clone(), delta });
                 self.optimistic_turn(&target, delta)
@@ -510,8 +600,8 @@ impl Host {
                     return false;
                 }
                 match b {
-                    Button::PageLeft => self.go_to_page(self.page.saturating_sub(1)),
-                    Button::PageRight => self.go_to_page(self.page + 1),
+                    Button::PageLeft => self.navigate(Nav::PagePrev),
+                    Button::PageRight => self.navigate(Nav::PageNext),
                     _ => false,
                 }
             }
@@ -564,7 +654,7 @@ impl Host {
     }
 
     fn is_on_screen(&self, binding: &BindingId) -> bool {
-        self.layouts[self.page].values().any(|l| l.all().any(|b| b == binding))
+        binding.starts_with("g.") || self.window().iter().any(|c| c.dial.all().chain(c.button.all()).any(|b| b == binding))
     }
 
     fn fb(&self, binding: Option<&BindingId>) -> Option<&Feedback> {
@@ -586,17 +676,50 @@ impl Host {
             Some(Target::Alt) => "Alternate".into(),
             Some(Target::ScreenBrightness { .. }) => "Screen brightness".into(),
             Some(Target::Screen) => "Screen on/off".into(),
+            Some(Target::Nav(Nav::PagePrev)) => "Previous page".into(),
+            Some(Target::Nav(Nav::PageNext)) => "Next page".into(),
+            Some(Target::Nav(Nav::ColumnPrev)) => "Previous column".into(),
+            Some(Target::Nav(Nav::ColumnNext)) => "Next column".into(),
+            Some(Target::ScrollColumns) => "Scroll columns".into(),
             None => String::new(),
         }
     }
 
-    /// Flatten the current page into the key/value state themes bind against.
+    /// Flatten what's on screen into the key/value state themes bind against.
     pub fn theme_state(&self) -> State {
         let mut s = State::new();
-        s.insert("page".into(), Value::from((self.page + 1) as u32));
-        s.insert("page.count".into(), Value::from(self.layouts.len() as u32));
-        s.insert("page.name".into(), Value::from(self.page_names[self.page].as_str()));
+        let n = self.columns.len();
+        s.insert("view.offset".into(), Value::from(self.offset as u32));
+        s.insert("view.count".into(), Value::from(n as u32));
+        s.insert("view.first".into(), Value::from(if n == 0 { 0 } else { self.offset as u32 + 1 }));
+        s.insert("view.last".into(), Value::from((self.offset + WINDOW).min(n) as u32));
+        s.insert("view.page".into(), Value::from((self.offset / WINDOW + 1) as u32));
+        s.insert("view.pages".into(), Value::from(n.div_ceil(WINDOW).max(1) as u32));
+        // Where the window sits within all the columns, as percentages, for a position bar.
+        let pct = |x: usize| if n == 0 { 0.0 } else { (x as f64 / n as f64 * 100.0).min(100.0) };
+        s.insert("view.start".into(), Value::from(pct(self.offset).round()));
+        s.insert("view.size".into(), Value::from(pct(WINDOW.min(n.saturating_sub(self.offset))).round()));
+        s.insert("view.scrollable".into(), Value::from(n > WINDOW));
         s.insert("alt.held".into(), Value::from(self.alt_held > 0));
+
+        // Per visible column: whether it exists and its group, with where each run of the same
+        // group starts and ends so themes can draw one heading across neighbouring columns.
+        for slot in 0..WINDOW {
+            let i = self.offset + slot;
+            let group = |i: usize| self.columns.get(i).and_then(|c| c.group.clone());
+            let g = group(i);
+            let k = |field: &str| format!("col{}.{field}", slot + 1);
+            s.insert(k("exists"), Value::from(i < n));
+            s.insert(k("index"), Value::from(i as u32 + 1));
+            // A colour slot (1-4) that stays with the column as the window scrolls.
+            s.insert(k("tone"), Value::from((i % WINDOW) as u32 + 1));
+            s.insert(k("group"), Value::from(g.clone().unwrap_or_default()));
+            s.insert(k("grouped"), Value::from(g.is_some()));
+            let start = g.is_some() && (slot == 0 || group(i - 1) != g);
+            let end = g.is_some() && (slot == WINDOW - 1 || group(i + 1) != g);
+            s.insert(k("group_start"), Value::from(start));
+            s.insert(k("group_end"), Value::from(end));
+        }
 
         let empty = ControlLayout::default();
         for control in config::CONTROL_IDS {
@@ -621,6 +744,10 @@ impl Host {
             s.insert(k("text"), Value::from(text.unwrap_or_default()));
             let active = main_fb.and_then(|f| f.active).or_else(|| press_fb.and_then(|f| f.active));
             s.insert(k("active"), Value::from(active.unwrap_or(false)));
+            // Muting is explicit (an action's `data.muted`), not inferred from `active`: a
+            // screen-on button is active without being a mute.
+            let muted = [main_fb, press_fb].into_iter().flatten().find_map(|f| f.data.get("muted").and_then(|m| m.as_bool()));
+            s.insert(k("muted"), Value::from(muted.unwrap_or(false)));
 
             let percent = main.and_then(|b| {
                 let v = self.feedback.get(b)?.value?;
@@ -694,8 +821,8 @@ impl Host {
         }
         out.push((Light::Mix, button_light("mix")));
         for (light, control, can_go) in [
-            (Light::PageLeft, "page_left", self.page > 0),
-            (Light::PageRight, "page_right", self.page + 1 < self.layouts.len()),
+            (Light::PageLeft, "page_left", self.offset > 0),
+            (Light::PageRight, "page_right", self.offset < Config::max_offset(self.columns.len())),
         ] {
             let bound = self.active(control).is_some_and(|l| l.press.is_some())
                 || self.normal(control).and_then(|l| l.press.as_ref()).is_some_and(|p| matches!(self.bindings.get(p), Some(Target::Alt)));

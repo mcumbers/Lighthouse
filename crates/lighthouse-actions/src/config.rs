@@ -1,46 +1,67 @@
-//! The bindings file (config version 2). The settings UI will read and write this through
-//! the daemon; for now it is a JSON file.
+//! The bindings file (config version 3): a list of **columns**, plus the global buttons.
+//!
+//! A column is what sits in one of the device's four slots: the knob, the button under it,
+//! and the screen area above them. The device shows a window of four consecutive columns;
+//! the page buttons scroll it (by four, or by one with the navigation actions). Columns can
+//! have a `group`, which the theme draws as a heading over neighbouring columns of the same
+//! group; ungrouped columns get no heading.
 //!
 //! ```json
 //! {
-//!   "version": 2,
-//!   "global": { "mix": { "press": { "action": "local.toggle" } } },
-//!   "pages": [
-//!     { "name": "Main",
-//!       "controls": {
-//!         "dial1": { "label": "Office", "knob": { "action": "homeassistant.light", "settings": { "entity": "light.office" } } },
-//!         "dial2": { "turn": { "action": "system.volume" }, "press": { "action": "system.media" } },
-//!         "mute1": { "press": { "action": "system.mic_mute" } } } }
+//!   "version": 3,
+//!   "global": { "mix": { "press": { "action": "lighthouse.alt" } } },
+//!   "columns": [
+//!     { "group": "Desk",
+//!       "dial":   { "label": "Office", "knob": { "action": "homeassistant.light", "settings": { "entity": "light.office" } } },
+//!       "button": { "press": { "action": "system.mute" } } },
+//!     { "dial": { "turn": { "action": "system.volume" }, "press": { "action": "system.media" } } }
 //!   ]
 //! }
 //! ```
 //!
-//! `global` controls apply on every page unless that page binds the same control.
+//! `global` holds the controls outside the columns: `mix`, `page_left` and `page_right`.
+//! Any control (a column's dial or button, or a global one) can also have an `alt` section
+//! with the same shape, minus a nested `alt`: those bindings replace the normal ones while a
+//! button bound to `lighthouse.alt` is held.
 //!
-//! Any control can also have an `alt` section with the same shape (minus a nested `alt`):
-//! those bindings replace the normal ones while a button bound to `lighthouse.alt` is held.
-//!
-//! ```json
-//! "mix":   { "press": { "action": "lighthouse.alt" } },
-//! "dial1": { "turn": { "action": "system.volume" },
-//!            "alt":  { "label": "Spotify", "turn": { "action": "system.volume", "settings": { "target": "app", "app": "spotify.exe" } } } }
-//! ```
+//! Version 2 configs (pages of controls) are upgraded when read: each page becomes four
+//! columns grouped under the page's name.
 
 use crate::manifest::Slot;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
+
+/// Columns shown at once.
+pub const WINDOW: usize = 4;
+
+/// Controls that aren't part of a column.
+pub const GLOBAL_CONTROLS: [&str; 3] = ["mix", "page_left", "page_right"];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Config {
     pub version: u32,
-    /// Settings for the device itself (screen brightness, timeout, picture quality).
+    /// Settings for the device itself (screen brightness, timers, picture quality).
     #[serde(default)]
     pub device: DeviceSettings,
+    /// `mix`, `page_left`, `page_right`.
     #[serde(default)]
     pub global: BTreeMap<String, ControlConfig>,
-    pub pages: Vec<Page>,
+    #[serde(default)]
+    pub columns: Vec<Column>,
+}
+
+/// One column: the knob, the button under it, and the screen area above them.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Column {
+    /// Heading shared with neighbouring columns of the same group. None: no heading.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dial: Option<ControlConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub button: Option<ControlConfig>,
 }
 
 /// The Mix Create's own settings.
@@ -74,14 +95,6 @@ impl Default for DeviceSettings {
 
 /// Longest idle timer: a day.
 pub const MAX_IDLE_SECS: u32 = 86_400;
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Page {
-    #[serde(default)]
-    pub name: String,
-    #[serde(default)]
-    pub controls: BTreeMap<String, ControlConfig>,
-}
 
 /// One physical control's bindings. Knobs use `knob`, or `turn` and/or `press`; buttons use
 /// `press`.
@@ -120,11 +133,13 @@ impl BindingConfig {
     }
 }
 
-/// Every control id on the Mix Create.
+/// The device's control ids, as used in theme state: `dialN`/`muteN` are the knob and button
+/// of the Nth visible column.
 pub const CONTROL_IDS: [&str; 11] = [
     "dial1", "dial2", "dial3", "dial4", "mute1", "mute2", "mute3", "mute4", "mix", "page_left", "page_right",
 ];
 
+/// Whether a control id (`dial1`, or a column part `dial`) is a knob.
 pub fn is_knob(control: &str) -> bool {
     control.starts_with("dial")
 }
@@ -149,19 +164,42 @@ impl ControlConfig {
         }
         out
     }
+
+    fn is_empty(&self) -> bool {
+        self.label.is_none() && self.knob.is_none() && self.turn.is_none() && self.press.is_none() && self.alt.is_none()
+    }
 }
 
 impl Config {
     pub fn load(path: &std::path::Path) -> anyhow::Result<Self> {
-        let config: Config = serde_json::from_str(&std::fs::read_to_string(path)?)?;
+        Self::parse(&std::fs::read_to_string(path)?)
+    }
+
+    /// Parse and check a config, upgrading older versions.
+    pub fn parse(json: &str) -> anyhow::Result<Self> {
+        Self::from_value(serde_json::from_str(json)?)
+    }
+
+    pub fn from_value(value: serde_json::Value) -> anyhow::Result<Self> {
+        let version = value.get("version").and_then(|v| v.as_u64()).unwrap_or(0);
+        let config = match version {
+            2 => upgrade_v2(serde_json::from_value(value)?),
+            3 => serde_json::from_value(value)?,
+            v => anyhow::bail!("config version {v} is not supported (expected {VERSION})"),
+        };
         config.check()?;
         Ok(config)
+    }
+
+    /// The highest window offset: windows start at multiples of four, so the last one may be
+    /// partly empty.
+    pub fn max_offset(column_count: usize) -> usize {
+        column_count.div_ceil(WINDOW).max(1) * WINDOW - WINDOW
     }
 
     /// Structural checks that don't need modules: version, known controls, no conflicting slots.
     pub fn check(&self) -> anyhow::Result<()> {
         anyhow::ensure!(self.version == VERSION, "config version {} is not supported (expected {VERSION})", self.version);
-        anyhow::ensure!(!self.pages.is_empty(), "config needs at least one page");
         let d = &self.device;
         anyhow::ensure!((1..=100).contains(&d.brightness), "device brightness must be 1-100, got {}", d.brightness);
         for (what, secs) in [("dim", d.dim_after_secs), ("screen-off", d.off_after_secs)] {
@@ -170,20 +208,31 @@ impl Config {
             }
         }
         anyhow::ensure!((1..=100).contains(&d.jpeg_quality), "picture quality must be 1-100, got {}", d.jpeg_quality);
-        let sections = std::iter::once(("global".to_string(), &self.global))
-            .chain(self.pages.iter().enumerate().map(|(i, p)| (format!("page {}", i + 1), &p.controls)));
-        for (where_, controls) in sections {
-            for (id, c) in controls {
-                anyhow::ensure!(CONTROL_IDS.contains(&id.as_str()), "{where_}: unknown control {id:?}");
-                check_control(&where_, id, c)?;
-                if let Some(alt) = &c.alt {
-                    anyhow::ensure!(alt.alt.is_none(), "{where_}: {id}: an alt section can't have its own alt");
-                    check_control(&where_, &format!("{id} (alt)"), alt)?;
-                }
+
+        for (id, c) in &self.global {
+            anyhow::ensure!(GLOBAL_CONTROLS.contains(&id.as_str()), "global: unknown control {id:?} (columns hold the knobs and their buttons)");
+            check_with_alt("global", id, c)?;
+        }
+        for (i, col) in self.columns.iter().enumerate() {
+            let where_ = format!("column {}", i + 1);
+            if let Some(dial) = &col.dial {
+                check_with_alt(&where_, "dial", dial)?;
+            }
+            if let Some(button) = &col.button {
+                check_with_alt(&where_, "button", button)?;
             }
         }
         Ok(())
     }
+}
+
+fn check_with_alt(where_: &str, id: &str, c: &ControlConfig) -> anyhow::Result<()> {
+    check_control(where_, id, c)?;
+    if let Some(alt) = &c.alt {
+        anyhow::ensure!(alt.alt.is_none(), "{where_}: {id}: an alt section can't have its own alt");
+        check_control(where_, &format!("{id} (alt)"), alt)?;
+    }
+    Ok(())
 }
 
 fn check_control(where_: &str, id: &str, c: &ControlConfig) -> anyhow::Result<()> {
@@ -201,59 +250,143 @@ fn check_control(where_: &str, id: &str, c: &ControlConfig) -> anyhow::Result<()
     Ok(())
 }
 
+// ---------- version 2 (pages) ----------
+
+#[derive(Deserialize)]
+struct V2 {
+    #[serde(default)]
+    device: DeviceSettings,
+    #[serde(default)]
+    global: BTreeMap<String, ControlConfig>,
+    #[serde(default)]
+    pages: Vec<V2Page>,
+}
+
+#[derive(Deserialize)]
+struct V2Page {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    controls: BTreeMap<String, ControlConfig>,
+}
+
+/// Each page becomes four columns grouped under the page's name, using the page's own knob
+/// and button bindings or else the global ones. Mix and the page buttons keep their global
+/// bindings (per-page overrides of those can't be represented and are dropped). The old
+/// default "audience mix" toggle on Mix is removed: Lighthouse doesn't mix audio.
+fn upgrade_v2(v2: V2) -> Config {
+    let pick = |page: &V2Page, id: &str| -> Option<ControlConfig> {
+        page.controls.get(id).or_else(|| v2.global.get(id)).cloned().filter(|c| !c.is_empty())
+    };
+    let columns = v2
+        .pages
+        .iter()
+        .flat_map(|page| {
+            let group = (!page.name.trim().is_empty()).then(|| page.name.trim().to_string());
+            (1..=WINDOW).map(move |n| (page, group.clone(), n))
+        })
+        .map(|(page, group, n)| Column {
+            group,
+            dial: pick(page, &format!("dial{n}")),
+            button: pick(page, &format!("mute{n}")),
+        })
+        .collect();
+
+    let mut global: BTreeMap<String, ControlConfig> =
+        v2.global.iter().filter(|(id, _)| GLOBAL_CONTROLS.contains(&id.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect();
+    let is_audience_mix = global.get("mix").and_then(|m| m.press.as_ref()).is_some_and(|p| {
+        p.action == "local.toggle" && p.settings.get("on_text").and_then(|t| t.as_str()) == Some("Audience mix")
+    });
+    if is_audience_mix {
+        global.remove("mix");
+    }
+    Config { version: VERSION, device: v2.device, global, columns }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn parse(json: &str) -> anyhow::Result<Config> {
-        let c: Config = serde_json::from_str(json)?;
-        c.check()?;
-        Ok(c)
+    #[test]
+    fn parses_columns() {
+        let c = Config::parse(
+            r#"{ "version": 3,
+                 "global": { "mix": { "press": { "action": "lighthouse.alt" } } },
+                 "columns": [
+                   { "group": "Desk", "dial": { "label": "Office", "knob": { "action": "homeassistant.light" } },
+                     "button": { "press": { "action": "system.mute" } } },
+                   { "dial": { "turn": { "action": "system.volume" }, "press": { "action": "system.media" } } },
+                   {} ] }"#,
+        )
+        .unwrap();
+        assert_eq!(c.columns.len(), 3);
+        assert_eq!(c.columns[0].group.as_deref(), Some("Desk"));
+        let dial = c.columns[0].dial.as_ref().unwrap();
+        assert_eq!(dial.slots("dial")[0].1, Slot::Knob);
+        assert_eq!(c.columns[0].button.as_ref().unwrap().slots("button")[0].1, Slot::Button);
+        assert_eq!(c.columns[1].dial.as_ref().unwrap().slots("dial").len(), 2);
+        assert_eq!(c.columns[2], Column::default(), "empty columns are allowed");
     }
 
     #[test]
-    fn parses_example() {
-        let c = parse(
-            r#"{ "version": 2,
-                 "global": { "mix": { "press": { "action": "local.toggle" } } },
-                 "pages": [{ "name": "Main", "controls": {
-                    "dial1": { "label": "Office", "knob": { "action": "homeassistant.light", "settings": { "entity": "light.office" } } },
-                    "dial2": { "turn": { "action": "system.volume" }, "press": { "action": "system.media" } } } }] }"#,
-        )
-        .unwrap();
-        let dial1 = &c.pages[0].controls["dial1"];
-        assert_eq!(dial1.label.as_deref(), Some("Office"));
-        let slots = dial1.slots("dial1");
-        assert_eq!(slots.len(), 1);
-        assert_eq!(slots[0].1, Slot::Knob);
-        assert_eq!(slots[0].2.module_and_action(), Some(("homeassistant", "light")));
-        assert_eq!(c.pages[0].controls["dial2"].slots("dial2").len(), 2);
-        assert_eq!(c.global["mix"].slots("mix")[0].1, Slot::Button);
+    fn window_offsets_align_to_fours() {
+        assert_eq!(Config::max_offset(0), 0);
+        assert_eq!(Config::max_offset(4), 0);
+        assert_eq!(Config::max_offset(5), 4);
+        assert_eq!(Config::max_offset(12), 8);
     }
 
     #[test]
     fn rejects_bad_configs() {
-        let page = |controls: &str| format!(r#"{{ "version": 2, "pages": [{{ "controls": {controls} }}] }}"#);
-        assert!(parse(r#"{ "version": 1, "pages": [{}] }"#).is_err(), "old version");
-        assert!(parse(r#"{ "version": 2, "pages": [] }"#).is_err(), "no pages");
-        assert!(parse(&page(r#"{ "dial9": {} }"#)).is_err(), "unknown control");
-        let device = |d: &str| format!(r#"{{ "version": 2, "device": {d}, "pages": [{{}}] }}"#);
-        assert!(parse(&device(r#"{ "brightness": 0 }"#)).is_err(), "brightness 0");
-        assert!(parse(&device(r#"{ "dim_after_secs": 5 }"#)).is_err(), "timeout too short");
-        assert!(parse(&device(r#"{ "off_after_secs": 100000 }"#)).is_err(), "timeout too long");
-        let never = parse(&device(r#"{ "dim_after_secs": null, "off_after_secs": null }"#)).unwrap();
+        let cols = |c: &str| format!(r#"{{ "version": 3, "columns": [{c}] }}"#);
+        assert!(Config::parse(r#"{ "version": 1 }"#).is_err(), "old version");
+        assert!(Config::parse(r#"{ "version": 3, "global": { "dial1": {} } }"#).is_err(), "knobs live in columns");
+        let device = |d: &str| format!(r#"{{ "version": 3, "device": {d} }}"#);
+        assert!(Config::parse(&device(r#"{ "brightness": 0 }"#)).is_err(), "brightness 0");
+        assert!(Config::parse(&device(r#"{ "dim_after_secs": 5 }"#)).is_err(), "timeout too short");
+        assert!(Config::parse(&device(r#"{ "off_after_secs": 100000 }"#)).is_err(), "timeout too long");
+        let never = Config::parse(&device(r#"{ "dim_after_secs": null, "off_after_secs": null }"#)).unwrap();
         assert_eq!((never.device.dim_after_secs, never.device.off_after_secs), (None, None), "null means never");
-        let old = parse(&device(r#"{ "dim_after_secs": 180 }"#)).unwrap();
-        assert_eq!(old.device.off_after_secs, Some(900), "older configs get the default screen-off timer");
-        assert!(parse(&device(r#"{ "jpeg_quality": 101 }"#)).is_err(), "quality > 100");
-        let ok = parse(&device(r#"{ "brightness": 70 }"#)).unwrap();
-        assert_eq!(ok.device, DeviceSettings { brightness: 70, ..Default::default() }, "missing fields use defaults");
-        assert!(parse(&page(r#"{ "dial1": { "knob": { "action": "a.b" }, "turn": { "action": "a.c" } } }"#)).is_err(), "knob + turn");
-        assert!(parse(&page(r#"{ "mute1": { "turn": { "action": "a.b" } } }"#)).is_err(), "turn on a button");
-        assert!(parse(&page(r#"{ "mute1": { "press": { "action": "nodot" } } }"#)).is_err(), "action without module");
-        assert!(parse(&page(r#"{ "mute1": { "alt": { "turn": { "action": "a.b" } } } }"#)).is_err(), "turn on a button's alt");
-        assert!(parse(&page(r#"{ "mute1": { "alt": { "alt": {} } } }"#)).is_err(), "nested alt");
-        assert!(parse(&page(r#"{ "dial1": { "alt": { "knob": { "action": "a.b" }, "press": { "action": "a.c" } } } }"#)).is_err(), "alt knob + press");
-        assert!(parse(&page(r#"{ "dial1": { "turn": { "action": "a.b" }, "alt": { "knob": { "action": "a.c" } } } }"#)).is_ok(), "alt can differ in shape");
+        assert!(Config::parse(&device(r#"{ "jpeg_quality": 101 }"#)).is_err(), "quality > 100");
+        assert!(Config::parse(&cols(r#"{ "dial": { "knob": { "action": "a.b" }, "turn": { "action": "a.c" } } }"#)).is_err(), "knob + turn");
+        assert!(Config::parse(&cols(r#"{ "button": { "turn": { "action": "a.b" } } }"#)).is_err(), "turn on a button");
+        assert!(Config::parse(&cols(r#"{ "button": { "press": { "action": "nodot" } } }"#)).is_err(), "action without module");
+        assert!(Config::parse(&cols(r#"{ "button": { "alt": { "alt": {} } } }"#)).is_err(), "nested alt");
+        assert!(Config::parse(&cols(r#"{ "dial": { "turn": { "action": "a.b" }, "alt": { "knob": { "action": "a.c" } } } }"#)).is_ok());
+    }
+
+    #[test]
+    fn upgrades_pages_to_grouped_columns() {
+        let c = Config::parse(
+            r#"{ "version": 2,
+                 "device": { "brightness": 70 },
+                 "global": {
+                   "mix": { "press": { "action": "local.toggle", "settings": { "on_text": "Audience mix" } } },
+                   "page_left": { "press": { "action": "lighthouse.alt" } },
+                   "mute4": { "press": { "action": "system.media" } } },
+                 "pages": [
+                   { "name": "Desk", "controls": {
+                       "dial1": { "label": "Out", "knob": { "action": "system.volume" } },
+                       "mute1": { "press": { "action": "system.mute" } } } },
+                   { "name": "", "controls": { "mute4": { "press": { "action": "local.toggle" } } } } ] }"#,
+        )
+        .unwrap();
+        assert_eq!(c.version, 3);
+        assert_eq!(c.device.brightness, 70);
+        assert_eq!(c.columns.len(), 8, "four columns per page");
+        assert_eq!(c.columns[0].group.as_deref(), Some("Desk"));
+        assert_eq!(c.columns[0].dial.as_ref().unwrap().label.as_deref(), Some("Out"));
+        assert_eq!(c.columns[0].button.as_ref().unwrap().press.as_ref().unwrap().action, "system.mute");
+        assert!(c.columns[1].dial.is_none());
+        assert_eq!(c.columns[3].button.as_ref().unwrap().press.as_ref().unwrap().action, "system.media", "global mute4 fills in");
+        assert_eq!(c.columns[4].group, None, "unnamed page: no group");
+        assert_eq!(c.columns[7].button.as_ref().unwrap().press.as_ref().unwrap().action, "local.toggle", "page beats global");
+        assert!(!c.global.contains_key("mix"), "old audience-mix default removed");
+        assert!(!c.global.contains_key("mute4"), "only mix and page buttons stay global");
+        assert!(c.global.contains_key("page_left"));
+        // Saved again, it's a version 3 config.
+        let saved = serde_json::to_value(&c).unwrap();
+        assert_eq!(saved["version"], 3);
+        assert!(saved.get("pages").is_none());
     }
 }

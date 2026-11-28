@@ -5,11 +5,23 @@
 <!--
   Lighthouse default theme (generic mode), 800x480.
 
+  The screen shows four columns: a window onto all the columns in the config. Knob N and
+  button N belong to the Nth visible column.
+
   State available to themes (filled from the bound actions; see docs/actions-design.md and
   crates/lighthouse-actions/src/host.rs):
-    page, page.count, page.name      the current page
+    view.first, .last, .count        visible column range (1-based) and total columns
+    view.page, .pages                which group of four, and how many
+    view.start, .size                window position and width as percentages, for a scrollbar
+    view.scrollable                  bool, more than four columns
+    colN.exists                      bool, a column is in slot N (the last window can be partial)
+    colN.index, colN.tone            the column's number (1-based), and a colour slot 1-4 that
+                                     stays with the column while scrolling
+    colN.group, .grouped             the column's group heading, if any
+    colN.group_start, .group_end     bool, a run of same-group columns starts/ends at slot N
     <control>.label, .text           text; controls are dial1-4, mute1-4, mix, page_left, page_right
     <control>.active, .bound         bool
+    <control>.muted                  bool, an action reports it's muted (data.muted)
     <control>.data.<key>             anything else an action reports
     dialN.value                      number 0-100 (the knob's turn or whole-knob action)
     dialN.pressed                    bool, while the knob is held down
@@ -31,30 +43,43 @@
     position: relative;
     font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
     color: #eceaf5;
-    display: flex; flex-direction: column;
   }
-
-  .top {
-    height: 56px; padding: 0 24px;
-    display: flex; align-items: center; justify-content: space-between;
-    background: linear-gradient(90deg, #1d1530, #121022);
-    border-bottom: 1px solid #2a2340;
-  }
-  .page { display: flex; align-items: baseline; gap: 10px; font-size: 22px; font-weight: 600; }
-  .page small { color: #8f88aa; font-weight: 400; font-size: 16px; }
-  .mix {
-    font-size: 13px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase;
-    padding: 4px 10px; border-radius: 6px; background: #2a2340; color: #b9b2d6;
-  }
-  .mix[data-on="true"] { background: #ff8c1a; color: #1a0f00; }
-  .mix[data-alt-button="true"] { display: none; }
 
   .cols {
-    flex: 1;
+    position: absolute; left: 0; top: 0; right: 0; bottom: 0;
     display: grid; grid-template-columns: repeat(4, 1fr);
-    gap: 14px; padding: 18px 18px 14px;
+    gap: 14px; padding: 14px 18px 16px;
   }
-  .col {
+  .col { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .col:nth-child(1) { --v: var(--dial1-value); }
+  .col:nth-child(2) { --v: var(--dial2-value); }
+  .col:nth-child(3) { --v: var(--dial3-value); }
+  .col:nth-child(4) { --v: var(--dial4-value); }
+  /* Colours stay with the column (not the slot) as the window scrolls. */
+  .col[data-tone="1"] { --c: #00c8ff; }
+  .col[data-tone="2"] { --c: #78ff78; }
+  .col[data-tone="3"] { --c: #ffc800; }
+  .col[data-tone="4"] { --c: #ff50a0; }
+  .col[data-exists="false"] { opacity: 0; }
+
+  /* Group heading: only on grouped columns. A run of same-group columns shares one bar
+     (each cell reaches across the gap to its neighbour), with the name at the start. */
+  .head {
+    display: none;
+    height: 30px; padding: 0 12px;
+    align-items: center;
+    border-radius: 10px;
+    background: #2a2145;
+    font-size: 14px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
+    color: #d6cdf5; white-space: nowrap; overflow: hidden;
+  }
+  .col[data-grouped="true"] .head { display: flex; }
+  .col[data-group-end="false"] .head { margin-right: -14px; border-top-right-radius: 0; border-bottom-right-radius: 0; }
+  .col[data-group-start="false"] .head { border-top-left-radius: 0; border-bottom-left-radius: 0; color: #2a2145; }
+
+  /* The column card fills whatever height is left: all of it when ungrouped. */
+  .card {
+    flex: 1;
     border-radius: 16px;
     background: linear-gradient(180deg, #1a1726, #141220);
     box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.05);
@@ -62,13 +87,9 @@
     padding: 16px 10px 14px;
     border: 2px solid transparent;
   }
-  .col:nth-child(1) { --c: #00c8ff; --v: var(--dial1-value); }
-  .col:nth-child(2) { --c: #78ff78; --v: var(--dial2-value); }
-  .col:nth-child(3) { --c: #ffc800; --v: var(--dial3-value); }
-  .col:nth-child(4) { --c: #ff50a0; --v: var(--dial4-value); }
-  .col[data-pressed="true"] { border-color: var(--c); }
-  .col[data-muted="true"] { background: linear-gradient(180deg, #3a1420, #22101a); }
-  .col[data-bound="false"] { opacity: 0.35; }
+  .col[data-pressed="true"] .card { border-color: var(--c); }
+  .col[data-muted="true"] .card { background: linear-gradient(180deg, #3a1420, #22101a); }
+  .col[data-bound="false"] .card { opacity: 0.35; }
 
   .label { display: flex; align-items: center; gap: 8px; font-size: 20px; font-weight: 600; }
   .badge {
@@ -98,8 +119,21 @@
   .bar > div { height: 100%; width: calc(var(--v) * 1%); background: var(--c); border-radius: 4px; }
   .col[data-muted="true"] .bar > div { background: #6b5a66; }
 
+  /* Where the four visible columns sit among all of them. */
+  .pos {
+    display: none;
+    position: absolute; left: 18px; right: 18px; bottom: 5px; height: 4px;
+    border-radius: 2px; background: #1e1a2c;
+  }
+  body[data-scrollable="true"] .pos { display: block; }
+  .pos > div {
+    position: absolute; top: 0; bottom: 0;
+    left: calc(var(--view-start) * 1%); width: calc(var(--view-size) * 1%);
+    border-radius: 2px; background: #6d5fa3;
+  }
+
   /* Alternate actions: a panel over the bottom of the screen while Alt is held, laid out in
-     the same four columns as the knobs and mute buttons below the screen. */
+     the same four columns as the knobs and buttons below the screen. */
   .alt-panel {
     display: none;
     position: absolute; left: 0; right: 0; bottom: 0; height: 168px;
@@ -123,37 +157,50 @@
   .alt-item[data-bound="false"] span { color: #4a4362; }
 </style>
 </head>
-<body data-alt="{{alt.held}}">
-  <div class="top">
-    <div class="page">{{page.name}} <small>{{page}} of {{page.count}}</small></div>
-    <div class="mix" data-on="{{mix.active}}" data-alt-button="{{mix.is_alt}}">{{mix.text}}</div>
-  </div>
+<body data-alt="{{alt.held}}" data-scrollable="{{view.scrollable}}">
   <div class="cols">
-    <div class="col" data-muted="{{mute1.active}}" data-pressed="{{dial1.pressed}}" data-bound="{{dial1.bound}}">
-      <div class="label">{{dial1.label}}<span class="badge">MUTED</span></div>
-      <div class="ring"><div class="ring-inner">{{dial1.value}}</div></div>
-      <div class="bar"><div></div></div>
-      <div class="status">{{dial1.text}}</div>
+    <div class="col" data-exists="{{col1.exists}}" data-grouped="{{col1.grouped}}" data-group-start="{{col1.group_start}}" data-group-end="{{col1.group_end}}"
+         data-muted="{{mute1.muted}}" data-tone="{{col1.tone}}" data-pressed="{{dial1.pressed}}" data-bound="{{dial1.bound}}">
+      <div class="head">{{col1.group}}</div>
+      <div class="card">
+        <div class="label">{{dial1.label}}<span class="badge">MUTED</span></div>
+        <div class="ring"><div class="ring-inner">{{dial1.value}}</div></div>
+        <div class="bar"><div></div></div>
+        <div class="status">{{dial1.text}}</div>
+      </div>
     </div>
-    <div class="col" data-muted="{{mute2.active}}" data-pressed="{{dial2.pressed}}" data-bound="{{dial2.bound}}">
-      <div class="label">{{dial2.label}}<span class="badge">MUTED</span></div>
-      <div class="ring"><div class="ring-inner">{{dial2.value}}</div></div>
-      <div class="bar"><div></div></div>
-      <div class="status">{{dial2.text}}</div>
+    <div class="col" data-exists="{{col2.exists}}" data-grouped="{{col2.grouped}}" data-group-start="{{col2.group_start}}" data-group-end="{{col2.group_end}}"
+         data-muted="{{mute2.muted}}" data-tone="{{col2.tone}}" data-pressed="{{dial2.pressed}}" data-bound="{{dial2.bound}}">
+      <div class="head">{{col2.group}}</div>
+      <div class="card">
+        <div class="label">{{dial2.label}}<span class="badge">MUTED</span></div>
+        <div class="ring"><div class="ring-inner">{{dial2.value}}</div></div>
+        <div class="bar"><div></div></div>
+        <div class="status">{{dial2.text}}</div>
+      </div>
     </div>
-    <div class="col" data-muted="{{mute3.active}}" data-pressed="{{dial3.pressed}}" data-bound="{{dial3.bound}}">
-      <div class="label">{{dial3.label}}<span class="badge">MUTED</span></div>
-      <div class="ring"><div class="ring-inner">{{dial3.value}}</div></div>
-      <div class="bar"><div></div></div>
-      <div class="status">{{dial3.text}}</div>
+    <div class="col" data-exists="{{col3.exists}}" data-grouped="{{col3.grouped}}" data-group-start="{{col3.group_start}}" data-group-end="{{col3.group_end}}"
+         data-muted="{{mute3.muted}}" data-tone="{{col3.tone}}" data-pressed="{{dial3.pressed}}" data-bound="{{dial3.bound}}">
+      <div class="head">{{col3.group}}</div>
+      <div class="card">
+        <div class="label">{{dial3.label}}<span class="badge">MUTED</span></div>
+        <div class="ring"><div class="ring-inner">{{dial3.value}}</div></div>
+        <div class="bar"><div></div></div>
+        <div class="status">{{dial3.text}}</div>
+      </div>
     </div>
-    <div class="col" data-muted="{{mute4.active}}" data-pressed="{{dial4.pressed}}" data-bound="{{dial4.bound}}">
-      <div class="label">{{dial4.label}}<span class="badge">MUTED</span></div>
-      <div class="ring"><div class="ring-inner">{{dial4.value}}</div></div>
-      <div class="bar"><div></div></div>
-      <div class="status">{{dial4.text}}</div>
+    <div class="col" data-exists="{{col4.exists}}" data-grouped="{{col4.grouped}}" data-group-start="{{col4.group_start}}" data-group-end="{{col4.group_end}}"
+         data-muted="{{mute4.muted}}" data-tone="{{col4.tone}}" data-pressed="{{dial4.pressed}}" data-bound="{{dial4.bound}}">
+      <div class="head">{{col4.group}}</div>
+      <div class="card">
+        <div class="label">{{dial4.label}}<span class="badge">MUTED</span></div>
+        <div class="ring"><div class="ring-inner">{{dial4.value}}</div></div>
+        <div class="bar"><div></div></div>
+        <div class="status">{{dial4.text}}</div>
+      </div>
     </div>
   </div>
+  <div class="pos"><div></div></div>
   <div class="alt-panel">
     <div class="alt-grid">
       <div class="alt-item" data-bound="{{dial1.alt.bound}}"><small>Knob 1</small><span>{{dial1.alt.label}}</span><em>{{dial1.alt.press}}</em></div>

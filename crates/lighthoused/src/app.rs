@@ -36,8 +36,9 @@ pub struct DeviceInfo {
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Status {
     pub device: Option<DeviceInfo>,
-    pub page: usize,
-    pub page_count: usize,
+    /// Index of the leftmost visible column, and how many columns there are.
+    pub offset: usize,
+    pub column_count: usize,
     pub alt_held: bool,
     /// Bindings that were skipped (unknown module or action, wrong control).
     pub problems: Vec<String>,
@@ -78,6 +79,8 @@ impl Default for Shared {
 /// Requests from the API that the main loop carries out.
 pub enum Command {
     SetConfig { config: Config, reply: oneshot::Sender<Result<Vec<String>, String>> },
+    /// Scroll the device to show columns starting at `offset`.
+    SetView { offset: usize },
 }
 
 pub struct App {
@@ -101,8 +104,8 @@ impl App {
     /// Refresh the parts of the shared status that come from the host.
     pub fn sync_status(&self) {
         let mut s = self.shared.status.write().unwrap();
-        s.page = self.host.page();
-        s.page_count = self.shared.config.read().unwrap().as_ref().map_or(0, |c| c.pages.len());
+        s.offset = self.host.offset();
+        s.column_count = self.host.column_count();
         s.alt_held = self.host.alt_held();
         s.problems = self.host.problems().to_vec();
         s.kept_awake = self.host.keep_awake();
@@ -112,13 +115,15 @@ impl App {
     /// Validate, save and apply a new config. Returns the bindings that were skipped.
     pub async fn set_config(&mut self, config: Config) -> anyhow::Result<Vec<String>> {
         config.check()?;
-        let (host, events) = Host::start(&config, builtin_modules())?;
+        let (mut host, events) = Host::start(&config, builtin_modules())?;
         save_config(&self.config_path, &config)?;
+        // Keep showing the same columns (clamped if some were removed).
+        host.scroll_to(self.host.offset());
         let old = std::mem::replace(&mut self.host, host);
         self.events = events;
         old.shutdown().await;
         let problems = self.host.problems().to_vec();
-        info!("config saved and applied ({} pages, {} problem(s))", config.pages.len(), problems.len());
+        info!("config saved and applied ({} columns, {} problem(s))", config.columns.len(), problems.len());
         self.shared.quality.store(config.device.jpeg_quality, Ordering::Relaxed);
         *self.shared.config.write().unwrap() = Some(config);
         self.sync_status();
@@ -133,6 +138,10 @@ impl App {
                     warn!("rejected config: {e}");
                 }
                 let _ = reply.send(result);
+            }
+            Command::SetView { offset } => {
+                self.host.scroll_to(offset);
+                self.sync_status();
             }
         }
     }

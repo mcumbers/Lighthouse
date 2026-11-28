@@ -17,11 +17,11 @@ The motivating example (context only, not to be built yet) is a Home Assistant i
 |---|---|---|
 | **Module** | A provider of actions. It is built in or a plugin, and has a stable id. | `system`, `obs`, `homeassistant` |
 | **Action** | Something a control can be bound to. A module declares its actions with a name, the controls they suit, and a settings form. | `system.volume`, `homeassistant.light` |
-| **Binding** | One action attached to one control on one page, with its settings. This is what the config file stores. | knob 1 on page 1 → `homeassistant.light` with `{ "entity": "light.office" }` |
+| **Binding** | One action attached to one control (a column's knob or button, or a global button), with its settings. This is what the config file stores. | column 1's knob → `homeassistant.light` with `{ "entity": "light.office" }` |
 | **Input** | What the host sends a binding: presses, releases and turns. | `turn { delta: +3 }` |
 | **Feedback** | What a binding sends back: a value, a label, an on/off state, a colour. The host turns this into theme state and LED colours. | `{ "value": 63, "active": true, "label": "Office" }` |
 
-Lighthouse (the host) owns the device, pages, rendering and config. Modules never touch the device directly. They receive inputs for their own bindings and publish feedback for them. This keeps every module simple and lets the host enforce timing, coalescing and safety in one place.
+Lighthouse (the host) owns the device, the columns and scrolling, rendering and config. Modules never touch the device directly. They receive inputs for their own bindings and publish feedback for them. This keeps every module simple and lets the host enforce timing, coalescing and safety in one place.
 
 ## One API, two kinds of module
 
@@ -87,7 +87,7 @@ The host sends a binding:
 | Event | When | Notes |
 |---|---|---|
 | `binding.added` / `binding.removed` | Config loaded or changed | Carries the action id, settings and control. |
-| `binding.visible` / `binding.hidden` | Its page is shown or hidden | Lets an integration subscribe to updates only for what's on screen. |
+| `binding.visible` / `binding.hidden` | Its column scrolls onto or off the screen | Lets an integration subscribe to updates only for what's on screen. |
 | `press` / `release` | Button or knob press | Gestures such as long press or double press can come later as host-detected events, so modules never time them. |
 | `turn { delta }` | Knob turned | **Coalesced:** while a module hasn't acknowledged the previous turn, the host adds up the deltas and sends one. Knobs report every 50 ms with accelerated deltas, and a network integration shouldn't receive 20 service calls a second. |
 
@@ -112,6 +112,36 @@ Buttons get the equivalent keys (`mute1.active`, `mix.active`, ...). A module's 
 - The knob's value, label and text come from its `knob` action, or else from its `knob_turn` action.
 - Each button's LED comes from that button's binding.
 - If nothing provides a field, theme defaults apply.
+
+## Columns (config version 3, added 2026-11-28)
+
+Lighthouse doesn't process audio, so it has no audience mix. Its unit of layout is the **column**: one of the device's four slots, made of the knob, the button under it, and the screen area above them. The config is a list of columns plus the global buttons:
+
+```json
+{
+  "version": 3,
+  "device": { "brightness": 40 },
+  "global": { "mix": { "press": { "action": "lighthouse.alt" } } },
+  "columns": [
+    { "group": "Desk",
+      "dial":   { "knob": { "action": "system.volume", "settings": { "target": "output" } } },
+      "button": { "press": { "action": "system.mute", "settings": { "target": "output" } } } },
+    { "dial": { "label": "Screen", "knob": { "action": "lighthouse.screen_brightness" } } }
+  ]
+}
+```
+
+- **The window.** The device shows four consecutive columns; knob N and button N belong to the Nth visible column.
+  - Unbound page buttons scroll by four. Windows start at multiples of four when paging, so the last one may be partly empty.
+  - The host actions `lighthouse.page_prev` / `page_next` (by four), `column_prev` / `column_next` (by one) and `scroll_columns` (a knob) scroll however you bind them. For example, bind them to the page buttons' alternates to nudge one column at a time.
+  - Binding ids are `c<column>.dial.<slot>`, `c<column>.button.press` and `g.<control>.press`.
+- **Groups.** A column's optional `group` is a heading. Themes get `colN.group`, `colN.grouped`, and `colN.group_start` / `colN.group_end` for where a run of the same group begins and ends on screen. The default theme draws one bar across such a run, with the name once. Ungrouped columns get no heading and use the full height.
+- **Other theme values:**
+  - `view.first` / `last` / `count` / `page` / `pages` / `start` / `size` / `scrollable` describe the window; the default theme shows a position bar.
+  - `colN.tone` keeps a column's colour as it scrolls.
+  - `<control>.muted` comes from an action's `data.muted`. "Active" no longer means muted.
+- **Upgrading.** Version 2 configs are upgraded when loaded: each page becomes four columns grouped under the page's name, and the old default "audience mix" toggle on Mix is removed. The next save writes version 3.
+- **Settings UI.** It navigates columns by four or by one, and edits each column's group, position, insertion and deletion. Scrolling in the settings UI scrolls the device too (`PUT /api/view`), so the live preview matches.
 
 ## Device settings and screen actions (added 2026-11-27)
 
@@ -150,7 +180,7 @@ Buttons get the equivalent keys (`mute1.active`, `mix.active`, ...). A module's 
 
 The host provides one action itself: **`lighthouse.alt`, "Alternate (hold)"**. It lives in the host because it changes routing, which modules can't do. It's offered like any other action and is bound to nothing by default.
 
-- Any control can have an `alt` section in the config, per page or global, with the same shape as the control (`knob` / `turn` / `press`, `label`), but no nested `alt`. While any button bound to `lighthouse.alt` is held, those bindings replace the normal ones.
+- Any control can have an `alt` section in the config (a column's knob or button, or a global button), with the same shape as the control (`knob` / `turn` / `press`, `label`), but no nested `alt`. While any button bound to `lighthouse.alt` is held, those bindings replace the normal ones.
 - Controls without an alternate do nothing while Alt is held, so the alternate layer is exactly what's shown. Unbound page buttons don't navigate.
 - A release always goes to the binding that received its press, so letting go of Alt first never leaves a key held down.
 - **Themes** get `alt.held`, plus `<control>.alt.label`, `.alt.bound`, and `dialN.alt.press` (a knob's separate alternate press). The default theme shows these in a panel along the bottom of the screen, laid out in the hardware's columns. The label shown is the config label, else the action's reported label, else the action's name. System press actions report labels such as "Play / pause" and "Ctrl+Z".
@@ -199,7 +229,7 @@ Plugins are found in a `plugins/` folder in the Lighthouse config directory. Eac
 
 ## Config format
 
-The settings UI's saved JSON grows from `{ "type": "volume", ... }` to name the module and keep settings separate. Pages also become explicit:
+**Superseded by version 3 (columns); see "Columns" below.** Version 2, kept here for history, grouped controls into pages:
 
 ```json
 {

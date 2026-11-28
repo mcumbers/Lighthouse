@@ -1,80 +1,144 @@
 {
-  "version": 2,
+  "version": 3,
+  "device": {
+    "brightness": 40,
+    "dim_after_secs": 180,
+    "off_after_secs": 900,
+    "lights_off_with_screen": true,
+    "jpeg_quality": 100
+  },
   "global": {
     "mix": {
       "label": "Alt",
       "press": {
         "action": "lighthouse.alt"
       }
+    },
+    "page_left": {
+      "alt": {
+        "press": {
+          "action": "lighthouse.column_prev"
+        }
+      }
+    },
+    "page_right": {
+      "alt": {
+        "press": {
+          "action": "lighthouse.column_next"
+        }
+      }
     }
   },
-  "pages": [
+  "columns": [
     {
-      "name": "Desk",
-      "controls": {
-        "dial1": {
-          "knob": {
+      "group": "Desk",
+      "dial": {
+        "knob": {
+          "action": "system.volume",
+          "settings": {
+            "target": "output",
+            "step": 2
+          }
+        },
+        "alt": {
+          "label": "Media volume",
+          "turn": {
             "action": "system.volume",
             "settings": {
               "target": "output",
-              "step": 2
+              "step": 5
             }
           },
-          "alt": {
-            "label": "Spotify",
-            "turn": {
-              "action": "system.volume",
-              "settings": {
-                "target": "app",
-                "app": "spotify.exe"
-              }
-            },
-            "press": {
-              "action": "system.media",
-              "settings": {
-                "key": "play_pause"
-              }
-            }
-          }
-        },
-        "mute1": {
           "press": {
-            "action": "system.mute",
+            "action": "system.media",
             "settings": {
-              "target": "output",
-              "off_colour": "#00c8ff"
+              "key": "play_pause"
             }
           }
-        },
-        "dial2": {
-          "knob": {
-            "action": "system.volume",
-            "settings": {
-              "target": "input",
-              "step": 2
-            }
+        }
+      },
+      "button": {
+        "press": {
+          "action": "system.mute",
+          "settings": {
+            "target": "output",
+            "off_colour": "#00c8ff"
+          }
+        }
+      }
+    },
+    {
+      "group": "Desk",
+      "dial": {
+        "knob": {
+          "action": "system.volume",
+          "settings": {
+            "target": "input",
+            "step": 2
+          }
+        }
+      },
+      "button": {
+        "press": {
+          "action": "system.mute",
+          "settings": {
+            "target": "input",
+            "off_colour": "#78ff78"
+          }
+        }
+      }
+    },
+    {
+      "group": "Desk",
+      "dial": {
+        "knob": {
+          "action": "system.scroll",
+          "settings": {
+            "direction": "horizontal",
+            "amount": 2
           }
         },
-        "mute2": {
+        "alt": {
+          "label": "Zoom",
+          "turn": {
+            "action": "system.keystroke_turn",
+            "settings": {
+              "left": "Ctrl+Minus",
+              "right": "Ctrl+Plus"
+            }
+          }
+        }
+      },
+      "button": {
+        "press": {
+          "action": "system.media",
+          "settings": {
+            "key": "play_pause"
+          }
+        },
+        "alt": {
+          "label": "Previous track",
           "press": {
-            "action": "system.mute",
+            "action": "system.media",
             "settings": {
-              "target": "input",
-              "off_colour": "#78ff78"
+              "key": "previous"
             }
           }
+        }
+      }
+    },
+    {
+      "group": "Desk",
+      "dial": {
+        "knob": {
+          "action": "system.scroll",
+          "settings": {
+            "direction": "vertical",
+            "amount": 1
+          }
         },
-        "dial3": {
-          "alt": {
-            "label": "Zoom",
-            "turn": {
-              "action": "system.keystroke_turn",
-              "settings": {
-                "left": "Ctrl+Minus",
-                "right": "Ctrl+Plus"
-              }
-            }
-          },
+        "alt": {
+          "label": "Scroll sideways",
           "knob": {
             "action": "system.scroll",
             "settings": {
@@ -82,78 +146,40 @@
               "amount": 2
             }
           }
-        },
-        "mute3": {
-          "press": {
-            "action": "system.media",
-            "settings": {
-              "key": "play_pause"
-            }
-          },
-          "alt": {
-            "label": "Previous track",
-            "press": {
-              "action": "system.media",
-              "settings": {
-                "key": "previous"
-              }
-            }
+        }
+      },
+      "button": {
+        "press": {
+          "action": "system.media",
+          "settings": {
+            "key": "next"
           }
         },
-        "mute4": {
+        "alt": {
+          "label": "Test toggle",
           "press": {
-            "action": "system.media",
+            "action": "local.toggle",
             "settings": {
-              "key": "next"
-            }
-          },
-          "alt": {
-            "label": "Test toggle",
-            "press": {
-              "action": "local.toggle",
-              "settings": {
-                "on_colour": "#00ff88",
-                "off_colour": "#204030"
-              }
-            }
-          }
-        },
-        "dial4": {
-          "knob": {
-            "action": "system.scroll",
-            "settings": {
-              "direction": "vertical",
-              "amount": 1
-            }
-          },
-          "alt": {
-            "label": "Scroll sideways",
-            "knob": {
-              "action": "system.scroll",
-              "settings": {
-                "direction": "horizontal",
-                "amount": 2
-              }
+              "on_colour": "#00ff88",
+              "off_colour": "#204030"
             }
           }
         }
       }
     },
     {
-      "name": "Second page",
-      "controls": {
-        "dial1": {
-          "label": "Value",
+      "group": "More",
+      "dial": {
+        "label": "Value",
+        "turn": {
+          "action": "local.value"
+        },
+        "alt": {
+          "label": "Fine value",
           "turn": {
-            "action": "local.value"
-          },
-          "alt": {
-            "label": "Fine value",
-            "turn": {
-              "action": "local.value",
-              "settings": {
-                "step": 0.5
-              }
+            "action": "local.value",
+            "settings": {
+              "step": 0.5
             }
           }
         }

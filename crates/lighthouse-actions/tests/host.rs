@@ -15,10 +15,10 @@ fn d(n: u8) -> Dial {
     Dial::new(n).unwrap()
 }
 
+/// Tests mostly use version 2 (pages) configs, which also exercises the upgrade to columns:
+/// each page becomes four columns, so binding ids are `c<column>.dial.*` / `c<column>.button.*`.
 fn config(json: &str) -> Config {
-    let c: Config = serde_json::from_str(json).expect("valid JSON");
-    c.check().expect("valid config");
-    c
+    Config::parse(json).expect("valid config")
 }
 
 /// Apply module events until none arrive for a moment.
@@ -137,7 +137,7 @@ async fn whole_knob_action_gets_turns_and_presses_and_scales_its_value() {
     settle(&mut host, &mut rx).await;
 
     let log = log.lock().unwrap().clone();
-    let b = "0.dial2.knob".to_string();
+    let b = "c1.dial.knob".to_string();
     assert!(log.contains(&HostMsg::Turn { binding: b.clone(), delta: 2 }));
     assert!(log.contains(&HostMsg::Press { binding: b.clone() }));
     assert!(log.contains(&HostMsg::Release { binding: b.clone() }));
@@ -183,13 +183,13 @@ async fn globals_apply_on_every_page_unless_overridden_and_page_buttons_navigate
     let (mut host, mut rx) = Host::start(&cfg, vec![Box::new(LocalModule::new()), rec]).unwrap();
     settle(&mut host, &mut rx).await;
 
-    assert_eq!(host.theme_state()["page.name"], Value::from("One"));
+    assert_eq!(host.theme_state()["col1.group"], Value::from("One"));
     assert!(host.lights().contains(&(Light::PageLeft, Rgb::OFF)), "can't go left from page 1");
     assert!(host.lights().iter().any(|&(l, c)| l == Light::PageRight && c != Rgb::OFF));
 
     host.input(InputEvent::ButtonDown(Button::Mute(d(4)))); // global rec.button on page 1
     assert!(host.input(InputEvent::ButtonDown(Button::PageRight)));
-    assert_eq!(host.theme_state()["page.name"], Value::from("Two"));
+    assert_eq!(host.theme_state()["col1.group"], Value::from("Two"));
     assert!(!host.input(InputEvent::ButtonDown(Button::PageRight)), "already on the last page");
 
     host.input(InputEvent::ButtonDown(Button::Mute(d(4)))); // page 2 overrides with local.toggle
@@ -219,9 +219,9 @@ async fn bad_bindings_are_reported_and_skipped() {
     let (mut host, mut rx) = Host::start(&cfg, vec![Box::new(LocalModule::new())]).unwrap();
     settle(&mut host, &mut rx).await;
     let problems = host.problems().join("\n");
-    assert!(problems.contains("0.dial1.turn: no module \"nope\""), "{problems}");
-    assert!(problems.contains("0.dial2.turn: module \"local\" has no action \"missing\""), "{problems}");
-    assert!(problems.contains("0.dial3.turn: local.toggle can't be bound as KnobTurn"), "{problems}");
+    assert!(problems.contains("c0.dial.turn: no module \"nope\""), "{problems}");
+    assert!(problems.contains("c1.dial.turn: module \"local\" has no action \"missing\""), "{problems}");
+    assert!(problems.contains("c2.dial.turn: local.toggle can't be bound as KnobTurn"), "{problems}");
     assert_eq!(host.problems().len(), 3);
     assert_eq!(host.theme_state()["dial4.value"], Value::from(50), "the good binding still works");
     assert_eq!(host.theme_state()["dial1.bound"], Value::from(false));
@@ -239,7 +239,7 @@ async fn visibility_follows_pages() {
     let (mut host, mut rx) = Host::start(&cfg, vec![rec]).unwrap();
     host.input(InputEvent::ButtonDown(Button::PageRight));
     settle(&mut host, &mut rx).await;
-    let b = "0.dial1.knob".to_string();
+    let b = "c0.dial.knob".to_string();
     let log = log.lock().unwrap().clone();
     let visible = log.iter().position(|m| *m == HostMsg::Visible { binding: b.clone() });
     let hidden = log.iter().position(|m| *m == HostMsg::Hidden { binding: b.clone() });
@@ -289,14 +289,14 @@ async fn holding_alt_routes_to_alternate_bindings() {
     host.input(InputEvent::DialTurned { dial: d(1), delta: 2 });
     host.input(InputEvent::DialTurned { dial: d(2), delta: 5 }); // no alt for dial2: nothing happens
     host.input(InputEvent::ButtonDown(Button::PageRight)); // no navigation while alt is held
-    assert_eq!(host.page(), 0);
+    assert_eq!(host.offset(), 0);
     assert!(host.input(InputEvent::ButtonUp(Button::Mix)), "hiding the alt layer changes the display");
     assert!(!host.alt_held());
     host.input(InputEvent::DialTurned { dial: d(1), delta: 3 });
     settle(&mut host, &mut rx).await;
 
-    assert_eq!(turns_for(&log, "0.dial1.knob"), 4, "normal layer got the turns outside alt");
-    assert_eq!(turns_for(&log, "0.dial1.alt.knob"), 2, "alt layer got the turn while held");
+    assert_eq!(turns_for(&log, "c0.dial.knob"), 4, "normal layer got the turns outside alt");
+    assert_eq!(turns_for(&log, "c0.dial.alt.knob"), 2, "alt layer got the turn while held");
     assert_eq!(host.theme_state()["dial2.value"], Value::from(50), "dial2 ignored the turn during alt");
     host.shutdown().await;
 }
@@ -322,10 +322,10 @@ async fn release_goes_to_the_binding_that_got_the_press() {
     assert_eq!(
         presses,
         vec![
-            HostMsg::Press { binding: "0.mute1.press".into() },
-            HostMsg::Release { binding: "0.mute1.press".into() },
-            HostMsg::Press { binding: "0.dial1.alt.knob".into() },
-            HostMsg::Release { binding: "0.dial1.alt.knob".into() },
+            HostMsg::Press { binding: "c0.button.press".into() },
+            HostMsg::Release { binding: "c0.button.press".into() },
+            HostMsg::Press { binding: "c0.dial.alt.knob".into() },
+            HostMsg::Release { binding: "c0.dial.alt.knob".into() },
         ]
     );
     host.shutdown().await;
@@ -370,16 +370,15 @@ async fn alt_layer_is_described_for_themes_and_lights() {
 async fn alt_cannot_be_its_own_alternate() {
     let cfg = config(
         r#"{ "version": 2, "pages": [{ "controls": {
-            "mix": { "press": { "action": "lighthouse.alt" } },
             "mute1": { "alt": { "press": { "action": "lighthouse.alt" } } },
             "dial1": { "turn": { "action": "lighthouse.alt" } },
             "mute2": { "press": { "action": "lighthouse.nope" } } } }] }"#,
     );
     let (host, _rx) = Host::start(&cfg, vec![]).unwrap();
     let p = host.problems().join("\n");
-    assert!(p.contains("0.mute1.alt.press: lighthouse.alt can't be an alternate action itself"), "{p}");
-    assert!(p.contains("0.dial1.turn: lighthouse.alt can't be bound as KnobTurn"), "{p}");
-    assert!(p.contains("0.mute2.press: the host has no action \"nope\""), "{p}");
+    assert!(p.contains("c0.button.alt.press: lighthouse.alt can't be an alternate action itself"), "{p}");
+    assert!(p.contains("c0.dial.turn: lighthouse.alt can't be bound as KnobTurn"), "{p}");
+    assert!(p.contains("c1.button.press: the host has no action \"nope\""), "{p}");
     assert_eq!(host.problems().len(), 3);
     assert!(host.manifests().iter().any(|m| m.id == "lighthouse" && m.action("alt").is_some()));
     host.shutdown().await;
@@ -391,11 +390,12 @@ async fn alt_cannot_be_its_own_alternate() {
 async fn screen_actions_queue_device_commands_and_report_state() {
     use lighthouse_actions::DeviceCommand;
     let cfg = config(
-        r#"{ "version": 2, "device": { "brightness": 40 }, "pages": [{ "controls": {
-            "dial1": { "knob": { "action": "lighthouse.screen_brightness", "settings": { "step": 10 } } },
-            "mute1": { "press": { "action": "lighthouse.screen" } },
-            "mute2": { "alt": { "press": { "action": "lighthouse.screen" } } },
-            "mix": { "press": { "action": "lighthouse.alt" } } } }] }"#,
+        r#"{ "version": 3, "device": { "brightness": 40 },
+             "global": { "mix": { "press": { "action": "lighthouse.alt" } } },
+             "columns": [
+               { "dial": { "knob": { "action": "lighthouse.screen_brightness", "settings": { "step": 10 } } },
+                 "button": { "press": { "action": "lighthouse.screen" } } },
+               { "button": { "alt": { "press": { "action": "lighthouse.screen" } } } } ] }"#,
     );
     let (mut host, _rx) = Host::start(&cfg, vec![]).unwrap();
     assert!(host.problems().is_empty(), "{:?}", host.problems());
@@ -487,5 +487,65 @@ async fn modules_can_keep_the_device_awake_and_wake_it() {
     host.input(InputEvent::ButtonDown(Button::Mute(d(1))));
     settle(&mut host, &mut rx).await;
     assert!(!host.keep_awake(), "released after the second press");
+    host.shutdown().await;
+}
+
+// ---------- columns: window, scrolling, groups ----------
+
+#[tokio::test]
+async fn columns_scroll_by_page_or_by_one_and_report_groups() {
+    let cfg = config(
+        r#"{ "version": 3,
+             "global": { "page_left":  { "alt": { "press": { "action": "lighthouse.column_prev" } } },
+                         "page_right": { "alt": { "press": { "action": "lighthouse.column_next" } } },
+                         "mix": { "press": { "action": "lighthouse.alt" } } },
+             "columns": [
+               { "group": "Desk", "dial": { "label": "A" } },
+               { "group": "Desk", "dial": { "label": "B" } },
+               { "group": "Media", "dial": { "label": "C" } },
+               { "dial": { "label": "D", "turn": { "action": "lighthouse.scroll_columns" } } },
+               { "dial": { "label": "E" } },
+               { "group": "Media", "dial": { "label": "F" } } ] }"#,
+    );
+    let (mut host, _rx) = Host::start(&cfg, vec![]).unwrap();
+    assert!(host.problems().is_empty(), "{:?}", host.problems());
+    let s = host.theme_state();
+    assert_eq!(s["view.count"], Value::from(6));
+    assert_eq!((s["view.first"].clone(), s["view.last"].clone()), (Value::from(1), Value::from(4)));
+    assert_eq!(s["dial1.label"], Value::from("A"));
+    assert_eq!(s["col1.group"], Value::from("Desk"));
+    assert_eq!((s["col1.group_start"].clone(), s["col1.group_end"].clone()), (Value::from(true), Value::from(false)));
+    assert_eq!((s["col2.group_start"].clone(), s["col2.group_end"].clone()), (Value::from(false), Value::from(true)), "Desk spans 1-2");
+    assert_eq!((s["col3.group_start"].clone(), s["col3.group_end"].clone()), (Value::from(true), Value::from(true)));
+    assert_eq!(s["col4.grouped"], Value::from(false), "ungrouped: no heading");
+    assert!(host.lights().contains(&(Light::PageLeft, Rgb::OFF)));
+
+    // Unbound page buttons move by four; the last window may be partly empty.
+    assert!(host.input(InputEvent::ButtonDown(Button::PageRight)));
+    host.input(InputEvent::ButtonUp(Button::PageRight));
+    let s = host.theme_state();
+    assert_eq!(host.offset(), 4);
+    assert_eq!(s["dial1.label"], Value::from("E"));
+    assert_eq!(s["col3.exists"], Value::from(false));
+    assert_eq!(s["dial3.label"], Value::from("Knob 3"), "empty slot shows the default");
+    assert!(!host.input(InputEvent::ButtonDown(Button::PageRight)), "already at the end");
+    host.input(InputEvent::ButtonUp(Button::PageRight));
+
+    // Alt + page button nudges by one.
+    host.input(InputEvent::ButtonDown(Button::Mix));
+    assert!(host.input(InputEvent::ButtonDown(Button::PageLeft)));
+    host.input(InputEvent::ButtonUp(Button::PageLeft));
+    host.input(InputEvent::ButtonUp(Button::Mix));
+    assert_eq!(host.offset(), 3);
+    let s = host.theme_state();
+    assert_eq!(s["dial1.label"], Value::from("D"));
+    assert_eq!(s["col1.group_start"], Value::from(false), "D is ungrouped");
+    assert_eq!((s["col3.group_start"].clone(), s["col3.group_end"].clone()), (Value::from(true), Value::from(true)), "F's run starts in view");
+
+    // The scroll knob (on column D, now in slot 1) scrolls by its delta, clamped.
+    host.input(InputEvent::DialTurned { dial: d(1), delta: -2 });
+    assert_eq!(host.offset(), 1);
+    assert!(host.scroll_to(99));
+    assert_eq!(host.offset(), 4, "clamped to the last page");
     host.shutdown().await;
 }

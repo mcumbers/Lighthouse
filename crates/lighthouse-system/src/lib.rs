@@ -590,7 +590,7 @@ mod tests {
         if audio::SUPPORTED {
             json["pages"][0]["controls"]["dial1"] = serde_json::json!({ "knob": { "action": "system.volume" } });
         }
-        let config: Config = serde_json::from_value(json).unwrap();
+        let config = Config::from_value(json).unwrap();
         let (mut host, mut rx) = Host::start(&config, vec![Box::new(SystemModule::new())]).unwrap();
         assert!(host.problems().is_empty(), "{:?}", host.problems());
 
