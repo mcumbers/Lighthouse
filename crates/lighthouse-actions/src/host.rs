@@ -1100,7 +1100,13 @@ impl Host {
             };
             let label = card.settings.get("label").and_then(|l| l.as_str()).filter(|l| !l.trim().is_empty()).map(String::from).unwrap_or(label);
             s.insert(k("label"), Value::from(label));
-            s.insert(k("display"), Value::from(if available { display } else { "\u{2013}".to_string() }));
+            let display = if available { display } else { "\u{2013}".to_string() };
+            // How long the text is, so a theme can size it to fit a small space (themes can't
+            // measure text): in characters on one line, and on the longer of two lines.
+            let shown = format!("{display}{}", if available { unit.as_str() } else { "" });
+            s.insert(k("display_chars"), Value::from(shown.chars().count().max(1) as u32));
+            s.insert(k("display_fit"), Value::from(two_line_fit(&shown) as u32));
+            s.insert(k("display"), Value::from(display));
             s.insert(k("value"), Value::from(percent.round()));
             s.insert(k("on"), Value::from(on));
             s.insert(k("unit"), Value::from(if available { unit } else { String::new() }));
@@ -1173,6 +1179,14 @@ impl Host {
             }
         }
     }
+}
+
+/// Characters on the longer line when `text` is split between words onto at most two lines,
+/// as evenly as it can be.
+fn two_line_fit(text: &str) -> usize {
+    let words: Vec<&str> = text.split(' ').collect();
+    let len = |ws: &[&str]| ws.join(" ").chars().count();
+    (1..words.len()).map(|i| len(&words[..i]).max(len(&words[i..]))).fold(len(&words), usize::min).max(1)
 }
 
 fn json_value(v: &serde_json::Value) -> Value {

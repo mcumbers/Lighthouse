@@ -12,11 +12,11 @@ Tried in the browser against a daemon without the device.
 - [ ] Adding columns and then editing their knobs and buttons no longer jumps back to an earlier page.
 - [ ] Undo and Redo (buttons, Ctrl+Z / Ctrl+Y) step through the last five changes; on the MacBook, Cmd+Z and Cmd+Shift+Z.
 
-## Ring card without its bar (2026-11-28)
+## Ring card without its bar, text sized to fit (2026-11-28)
 
-Rendered without the device only.
+Windows with the Mix Create: confirmed 2026-11-28, including text sized to fit the ring.
 
-- [ ] Ring cards show the knob's text in the middle (e.g. OBS's dB level) without it being cut off, and look right at 2×2, 2×3 and 2×4 on the device.
+- [ ] MacBook: ring text fits the circle (fonts there are a little different).
 
 ## Plugin values on cards (2026-11-28)
 

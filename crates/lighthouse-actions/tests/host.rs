@@ -711,6 +711,8 @@ async fn cards_show_values_modules_publish() {
     assert_eq!(s["card3.on"], Value::from(true));
     assert_eq!(s["card3.settings.on_text"], Value::from("On"), "status defaults");
     assert_eq!(s["card4.display"], Value::from("1:02:05"));
+    assert_eq!((&s["card4.display_chars"], &s["card4.display_fit"]), (&Value::from(7), &Value::from(7)), "one word");
+    assert_eq!(s["card2.display_chars"], Value::from(5), "the unit counts: 12.3%");
     assert_eq!(s["card5.available"], Value::from(false));
     assert_eq!(s["card5.display"], Value::from("\u{2013}"), "a dash when there's no value");
     assert_eq!(s["card7.available"], Value::from(false), "nothing chosen yet");

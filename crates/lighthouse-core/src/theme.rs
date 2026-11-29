@@ -16,8 +16,9 @@
 //!    then `card1.*`, `card2.*`, ...), the template for its `cardN.type` is copied in, inside
 //!    `<div class="lh-card" data-card="TYPE" ...>`, with `{{card.KEY}}` meaning that card's
 //!    `cardN.KEY`. The wrapper carries `data-` attributes for the card's type, size and common
-//!    states, and its numbers and booleans as custom properties: `cardN.col0` becomes
-//!    `--card-col0` on that card, so its CSS can position it.
+//!    states, and its numbers and booleans as custom properties, with dots and underscores
+//!    as dashes: `cardN.col0` becomes `--card-col0` and `cardN.display_chars` becomes
+//!    `--card-display-chars` on that card, so its CSS can use them.
 //!
 //! There is no JavaScript: logic lives in the daemon (and later, its scripting layer).
 
@@ -250,7 +251,7 @@ impl Theme {
             for (key, value) in state.range(own.clone()..) {
                 let Some(field) = key.strip_prefix(&own) else { break };
                 if let (true, Some(v)) = (valid_key(key), value.css()) {
-                    let _ = write!(html, "--card-{}:{};", field.replace('.', "-"), v);
+                    let _ = write!(html, "--card-{}:{};", field.replace(['.', '_'], "-"), v);
                 }
             }
             html.push_str("\">");
@@ -342,6 +343,7 @@ mod tests {
             ("card1.label", "Music".into()),
             ("card1.col0", (-1).into()),
             ("card1.muted", true.into()),
+            ("card1.display_fit", 4.into()),
             ("card2.type", "text".into()),
             ("card2.settings.text", "<hi>".into()),
             ("card3.type", "nope".into()),
@@ -353,7 +355,7 @@ mod tests {
         assert!(b.html.contains("<!-- Cards: <template data-card=\"TYPE\">"), "comments are left alone");
         assert!(
             b.html.contains(
-                "<main><div class=\"lh-card\" data-card=\"ring\" data-muted=\"true\" style=\"--card-col0:-1;--card-muted:1;\"><b>Music</b> 2</div>"
+                "<main><div class=\"lh-card\" data-card=\"ring\" data-muted=\"true\" style=\"--card-col0:-1;--card-display-fit:4;--card-muted:1;\"><b>Music</b> 2</div>"
             ),
             "{}",
             b.html
