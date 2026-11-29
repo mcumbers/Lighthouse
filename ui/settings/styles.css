@@ -69,10 +69,14 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
   border: 0; background: transparent; padding: 5px 12px; border-radius: 6px; color: var(--muted);
 }
 .mode.active { background: var(--surface-2); color: var(--text); }
+.mode .experimental {
+  margin-left: 6px; padding: 1px 5px; border-radius: 4px; vertical-align: 1px;
+  font-size: 10px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase;
+  color: var(--accent); background: var(--accent-soft);
+}
 /* Mackie Control mode: the DAW decides the layout, so the column and layout tools go away. */
 body.mackie-mode .nav,
-body.mackie-mode #layout-toggle,
-body.mackie-mode .layer-switch,
+body.mackie-mode .layer-control,
 body.mackie-mode .column-strip { display: none; }
 body.mackie-mode .hw.mapped::after { display: none; }
 .mackie-state { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 13px; }
@@ -422,6 +426,8 @@ body.offline-mode .layout { opacity: 0.45; pointer-events: none; }
 .tab-actions { display: flex; gap: 4px; margin-left: 6px; }
 .ghost.small, .primary.small { padding: 3px 8px; font-size: 12px; }
 
+.layer-control { display: flex; align-items: center; gap: 8px; }
+.layer-label { font-size: 12px; color: var(--muted); white-space: nowrap; cursor: help; }
 .layer-switch {
   display: flex; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 3px;
 }
@@ -497,8 +503,38 @@ body.alt-layer .device { outline: 2px dashed rgba(255, 140, 26, 0.45); outline-o
 #toast.error { border-color: var(--danger); color: var(--danger); }
 
 /* ---------- screen layout (cards) ---------- */
-#layout-toggle.active { background: var(--accent); border-color: var(--accent); color: #1a0f00; font-weight: 600; }
-body.layout-mode .layer-switch { visibility: hidden; }
+.screen-frame { position: relative; width: 100%; }
+.layout-open {
+  position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 2;
+  padding: 6px 12px; border-radius: 6px; font-weight: 600;
+  background: rgba(20, 20, 20, 0.85); color: var(--text); border: 1px solid var(--border);
+  opacity: 0; pointer-events: none; transition: opacity 0.15s;
+}
+.layout-open:hover { border-color: var(--accent); color: var(--accent); }
+.screen-frame:hover .layout-open,
+.layout-open:focus-visible { opacity: 1; pointer-events: auto; }
+/* A light wash over the screen (under the button) so the button stands out. */
+.screen::after {
+  content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none;
+  background: rgba(255, 255, 255, 0.14); opacity: 0; transition: opacity 0.15s;
+}
+.screen-frame:hover .screen::after,
+.screen-frame:has(.layout-open:focus-visible) .screen::after { opacity: 1; }
+body.layout-mode .screen::after,
+body.mackie-mode .screen::after { display: none; }
+body.layout-mode .layout-open,
+body.mackie-mode .layout-open { display: none; }
+.layout-close {
+  position: absolute; top: -11px; right: -11px; z-index: 3;
+  display: none; place-items: center;
+  width: 26px; height: 26px; padding: 0; border-radius: 50%;
+  background: var(--danger); color: #fff; border: 2px solid var(--bg);
+  font-size: 18px; line-height: 1; font-weight: 700;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
+}
+.layout-close:hover { filter: brightness(1.15); }
+body.layout-mode .layout-close { display: grid; }
+body.layout-mode .layer-control { visibility: hidden; }
 body.layout-mode .screen img { opacity: 0.18; }
 body.layout-mode .screen { border-color: #3a2a14; }
 .card-layout { position: absolute; inset: 0; user-select: none; touch-action: none; }

@@ -44,9 +44,9 @@ changing or pulling plugin code.
 - `--exit-after SECONDS` shuts down cleanly after a while; useful for testing.
 - `RUST_LOG=lighthoused=debug` logs every frame with its render and send times.
 
-## Mackie Control mode
+## DAW Control mode (experimental)
 
-Switch the settings UI's header from **Generic** to **Mackie Control** and the Mix Create
+Switch the settings UI's header from **Generic** to **DAW Control** and the Mix Create
 becomes a Mackie Control surface for a DAW (tested with Reaper, Ableton Live and Logic Pro in
 mind). Each column is one of the DAW's tracks: its name, colour (if the DAW sends colours),
 meter, fader, record arm, solo and mute. Turn a knob for the track's volume and press it to
@@ -58,7 +58,7 @@ back.
   Control surface's input and output in your DAW.
 - **Windows:** apps can't make MIDI ports there, so create two in
   [loopMIDI](https://www.tobias-erichsen.de/software/loopmidi.html) (for example "Lighthouse to
-  DAW" and "Lighthouse from DAW") and choose them in the Mackie Control panel. In the DAW, the
+  DAW" and "Lighthouse from DAW") and choose them in the DAW Control panel. In the DAW, the
   surface's input is the port Lighthouse sends to, and its output the one Lighthouse listens to.
 
 The panel also has short setup steps for Reaper, Live and Logic.

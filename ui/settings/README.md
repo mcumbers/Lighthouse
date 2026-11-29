@@ -19,7 +19,8 @@ straight from disk doesn't work, because the page needs the daemon's API.
 ## What it does
 
 - **Mode.** The header switches between **Generic** (your own columns and cards) and
-  **Mackie Control** (a fixed layout for a DAW). In Mackie Control mode the column tools,
+  **DAW Control** (experimental: a Mackie Control surface with a fixed layout for a DAW). In
+  DAW Control mode the column tools,
   the layout editor and the Alternate layer are hidden and the controls can't be remapped;
   the side panel instead shows the DAW connection, the MIDI ports (`GET /api/midi-ports`)
   and setup steps for Reaper, Live and Logic.
@@ -29,8 +30,9 @@ straight from disk doesn't work, because the page needs the daemon's API.
   column's **group** (a heading shared with neighbouring columns of the same group; none
   means no heading), move it, insert a column next to it, or delete it. **+ Column** adds
   one at the end. Mix and the page buttons are global, the same whatever's shown.
-- **Screen layout.** The **Screen layout** button switches the device preview to the
-  screen's card grid: two slots across and four down per column. Drag a card to move it
+- **Screen layout.** **Edit Screen Layout** (shown while the pointer is over the screen
+  preview) switches the preview to the screen's card grid, and the red &times; above its
+  top-right corner switches back. The grid: two slots across and four down per column. Drag a card to move it
   (dropping it on other cards puts it in the nearest free spot) and drag its corner to resize
   it. A card can run on into the next columns. Arrow keys move the selected card, Shift+arrows
   resize it, and Delete removes it. The side panel adds cards (ring, compact knob, button,

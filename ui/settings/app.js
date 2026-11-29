@@ -1012,8 +1012,6 @@
   function renderLayout() {
     const on = state.layoutMode;
     document.body.classList.toggle("layout-mode", on);
-    $("#layout-toggle").classList.toggle("active", on);
-    $("#layout-toggle").setAttribute("aria-pressed", String(on));
     $("#card-layout").hidden = !on;
     $("#mapping-view").hidden = on;
     $("#layout-view").hidden = !on;
@@ -1359,11 +1357,14 @@
     }
   }
 
-  $("#layout-toggle").addEventListener("click", () => {
-    state.layoutMode = !state.layoutMode;
-    if (!state.layoutMode) state.selectedCard = null;
+  function setLayoutMode(on) {
+    state.layoutMode = on;
+    if (!on) state.selectedCard = null;
     renderAll();
-  });
+    $(on ? "#layout-close" : "#layout-open").focus({ preventScroll: true });
+  }
+  $("#layout-open").addEventListener("click", () => setLayoutMode(true));
+  $("#layout-close").addEventListener("click", () => setLayoutMode(false));
 
   // ---------- live preview ----------
 
@@ -1446,7 +1447,7 @@
     const node = e.target.closest("[data-control]");
     if (!node || editor.open || node.closest("dialog")) return;
     if (isMackie()) {
-      toast("In Mackie Control mode the controls are fixed: knobs are volume (press to solo), buttons mute.");
+      toast("In DAW Control mode the controls are fixed: knobs are volume (press to solo), buttons mute.");
       return;
     }
     openEditor(node.dataset.control);
@@ -1472,8 +1473,8 @@
     }
     $("#mapping-view").hidden = true;
     $("#layout-view").hidden = true;
-    $("#panel-title").textContent = "Mackie Control";
-    $("#hint").textContent = "Mackie Control mode: the screen shows your DAW's tracks. The layout and controls are fixed.";
+    $("#panel-title").textContent = "DAW Control";
+    $("#hint").textContent = "DAW Control mode (experimental; Mackie Control): the screen shows your DAW's tracks. The layout and controls are fixed.";
     if (!state.ports) loadPorts();
     renderPorts();
     renderMackieState();

@@ -16,7 +16,7 @@
     <div class="mode-switch" role="radiogroup" aria-label="Controller mode">
       <button type="button" role="radio" aria-checked="true" class="mode active" data-mode="generic">Generic</button>
       <button type="button" role="radio" aria-checked="false" class="mode" data-mode="mackie"
-              title="Act as a Mackie Control surface for a DAW">Mackie Control</button>
+              title="Experimental: act as a Mackie Control surface for a DAW">DAW Control<span class="experimental">Experimental</span></button>
     </div>
 
     <div class="status" id="device-status" role="status">
@@ -47,10 +47,13 @@
           <button type="button" class="ghost small" id="nav-page-next" title="Next four columns" aria-label="Next four columns">&#9654;&#9654;</button>
           <button type="button" class="ghost small" id="add-column">+ Column</button>
         </div>
-        <button type="button" class="ghost" id="layout-toggle" aria-pressed="false" title="Arrange the cards on the screen">Screen layout</button>
-        <div class="layer-switch" role="radiogroup" aria-label="Layer">
-          <button type="button" role="radio" class="layer active" data-layer="normal" aria-checked="true">Normal</button>
-          <button type="button" role="radio" class="layer" data-layer="alt" aria-checked="false">Alternate</button>
+        <div class="layer-control">
+          <span class="layer-label" id="layer-label"
+                title="Which actions you're editing: the usual ones, or the ones used while an Alternate (hold) button is held">Control layer</span>
+          <div class="layer-switch" role="radiogroup" aria-labelledby="layer-label">
+            <button type="button" role="radio" class="layer active" data-layer="normal" aria-checked="true">Normal</button>
+            <button type="button" role="radio" class="layer" data-layer="alt" aria-checked="false">Alternate</button>
+          </div>
         </div>
       </div>
       <p class="hint" id="hint">Click a knob or button to choose what it does.</p>
@@ -61,11 +64,16 @@
       <!-- Physical layout of the Mix Create. -->
       <div class="device" id="device">
         <div class="screen-row">
-          <div class="screen" id="screen" aria-label="Device screen">
-            <img id="live" alt="Live view of the device screen" hidden>
-            <div class="screen-empty" id="screen-empty">No screen image yet</div>
-            <!-- Screen layout mode: the slot grid and the cards on it, drawn over the preview. -->
-            <div class="card-layout" id="card-layout" hidden></div>
+          <div class="screen-frame">
+            <div class="screen" id="screen" aria-label="Device screen">
+              <img id="live" alt="Live view of the device screen" hidden>
+              <div class="screen-empty" id="screen-empty">No screen image yet</div>
+              <!-- Screen layout mode: the slot grid and the cards on it, drawn over the preview. -->
+              <div class="card-layout" id="card-layout" hidden></div>
+            </div>
+            <!-- Shown while the pointer is over the screen; the round button closes the editor. -->
+            <button type="button" class="layout-open" id="layout-open" title="Arrange the cards on the screen">Edit Screen Layout</button>
+            <button type="button" class="layout-close" id="layout-close" title="Exit Screen Layout Editor" aria-label="Exit Screen Layout Editor">&times;</button>
           </div>
         </div>
 

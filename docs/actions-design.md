@@ -221,7 +221,7 @@ next ones, so the whole config is one grid two slots per column wide.
 - **Themes** get `cards.count` and `cardN.*` for each card on screen, and draw them from
   `<template data-card="TYPE">` elements at a `{{cards}}` placeholder; see the default theme's
   header comment. Clock cards are redrawn when the minute changes.
-- **Settings UI.** **Screen layout** shows the slot grid over the live preview. Cards are
+- **Settings UI.** **Edit Screen Layout** (over the screen preview) shows the slot grid over the live preview. Cards are
   dragged to move them (onto the nearest free spot if the drop point is taken) and by their
   corner to resize them; the arrow keys do the same. The side panel adds cards and edits the
   selected one: its type, what it shows, and its settings.
