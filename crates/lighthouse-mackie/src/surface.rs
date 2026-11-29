@@ -60,13 +60,16 @@ pub struct Surface {
     display: [u8; 2 * ROW],
     /// Whether the DAW has sent anything yet.
     pub talking: bool,
-    /// Keep the track names as they are (while a fader is touched).
-    names_held: bool,
+    /// Keep the display as it is (while a fader is being turned): the names of every strip,
+    /// and the value text of every strip but the ones in `live`.
+    held: bool,
+    /// Strips being turned: their value text keeps updating while the display is held.
+    live: u8,
 }
 
 impl Default for Surface {
     fn default() -> Self {
-        Surface { strips: Default::default(), display: [b' '; 2 * ROW], talking: false, names_held: false }
+        Surface { strips: Default::default(), display: [b' '; 2 * ROW], talking: false, held: false, live: 0 }
     }
 }
 
@@ -162,13 +165,13 @@ impl Surface {
         changed
     }
 
-    /// Copy the display into the strips' names (unless held) and value texts. Returns the
-    /// strips that changed.
+    /// Copy the display into the strips' names and value texts, except what's held. Returns
+    /// the strips that changed.
     fn take_cells(&mut self) -> u8 {
         let mut changed = 0;
         for s in 0..STRIPS {
-            let name = if self.names_held { self.strips[s].name.clone() } else { self.cell(0, s) };
-            let text = self.cell(1, s);
+            let name = if self.held { self.strips[s].name.clone() } else { self.cell(0, s) };
+            let text = if self.held && self.live & (1 << s) == 0 { self.strips[s].text.clone() } else { self.cell(1, s) };
             let strip = &mut self.strips[s];
             if strip.name != name || strip.text != text {
                 strip.name = name;
@@ -179,12 +182,21 @@ impl Surface {
         changed
     }
 
-    /// Hold the track names (`true`) while a fader is touched: DAWs write the value over
-    /// the display's top row then. Letting go takes in what the DAW sent meanwhile, and
-    /// returns the strips that changed.
-    pub fn hold_names(&mut self, hold: bool) -> u8 {
-        let was = std::mem::replace(&mut self.names_held, hold);
-        if was && !hold { self.take_cells() } else { 0 }
+    /// Hold the display while `strip`'s fader is being turned: DAWs write the value over the
+    /// track names and the neighbours' value text then. The turned strips' own value text
+    /// keeps updating.
+    pub fn hold(&mut self, strip: usize) {
+        self.held = true;
+        self.live |= 1 << strip;
+    }
+
+    /// Stop holding: take in what the DAW sent meanwhile. Returns the strips that changed.
+    pub fn release(&mut self) -> u8 {
+        if !std::mem::take(&mut self.held) {
+            return 0;
+        }
+        self.live = 0;
+        self.take_cells()
     }
 
     /// Our own fader move (the DAW doesn't echo faders back while they're touched).
@@ -249,18 +261,24 @@ mod tests {
     }
 
     #[test]
-    fn holds_names_while_a_fader_is_touched() {
+    fn holds_the_display_while_a_fader_is_turned() {
         let mut s = Surface::default();
         let now = Instant::now();
         s.receive(&lcd(0, "Kick   Snare  "), now);
-        s.hold_names(true);
-        // Logic-style: the touched strip's value written across the top row.
-        s.receive(&lcd(0, "Volume:-3.2dB "), now);
+        s.receive(&lcd(56, " 0.0dB -6.0dB"), now);
+        s.hold(0);
+        // Logic-style: the value written across the top row, and over the neighbour's
+        // value text; the turned strip's own value text still updates.
+        s.receive(&lcd(0, "Volume        "), now);
+        s.receive(&lcd(56, "-1.5dB        "), now);
         assert_eq!((s.strips[0].name.as_str(), s.strips[1].name.as_str()), ("Kick", "Snare"));
-        // The names come back; anything real that changed meanwhile is taken in on release.
+        assert_eq!((s.strips[0].text.as_str(), s.strips[1].text.as_str()), ("-1.5dB", "-6.0dB"));
+        // The display comes back; anything real that changed meanwhile is taken in on release.
         s.receive(&lcd(0, "Kick   Snare2 "), now);
-        assert_eq!(s.hold_names(false), 0b10);
+        s.receive(&lcd(56, "-1.5dB -6.0dB"), now);
+        assert_eq!(s.release(), 0b10);
         assert_eq!(s.strips[1].name, "Snare2");
+        assert_eq!(s.release(), 0, "nothing held any more");
     }
 
     #[test]

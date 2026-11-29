@@ -29,7 +29,7 @@ Build everything first with `cargo build --release`.
 - [ ] Pressing a knob solos the track (S lights); the button under it mutes (M lights, button LED red).
 - [ ] Arming a track in the DAW lights REC.
 - [ ] Page right/left move four tracks at a time, and every track can be reached, including the last ones (fixed 2026-11-28: Logic left the last tracks on strips 5-8, which weren't shown).
-- [ ] Turning a knob doesn't dim the card to its right or rename its own to "Volume", even a couple of seconds after you stop (fixed 2026-11-28, twice; Logic). Renaming a track still shows up within about 4 seconds. If it still does, run with `RUST_LOG=lighthouse_mackie=debug` and note what the display lines say.
+- [ ] Turning a knob doesn't dim the card to its right or rename its own to "Volume", even a couple of seconds after you stop (fixed 2026-11-28, twice; Logic). The neighbour's value line stays put too, while the turned channel's own value keeps updating. Renaming a track still shows up within about 4 seconds. If it still does, run with `RUST_LOG=lighthouse_mackie=debug` and note what the display lines say.
 - [ ] Holding Mix shows the (empty) Alternate panel.
 - [ ] What the DAW shows on the value line under each strip makes sense (it varies by DAW).
 - [ ] Track colours: none of these DAWs send them out of the box, so each column keeps its usual colour.

@@ -53,14 +53,19 @@ async fn the_daw_drives_the_screen_and_the_knobs_drive_the_daw() {
     assert_eq!(s["card4.data.present"], Value::from(false), "no track on strip 4");
     assert!(host.lights().contains(&(Light::Mute(Dial::new(2).unwrap()), Rgb(230, 30, 40))), "strip 2's mute is lit red");
 
+    daw.send(&lcd(56, " 0.0dB -6.0dB"));
+    settle(&mut host, &mut rx).await;
+
     // Knob 1 turns strip 1's fader, touching it first.
     host.input(InputEvent::DialTurned { dial: Dial::new(1).unwrap(), delta: 2 });
     settle(&mut host, &mut rx).await;
     let sent = daw.received();
     assert_eq!(sent[0], protocol::button(protocol::note::FADER_TOUCH, true).to_vec());
     assert_eq!(sent[1][0], 0xE0, "then the fader moves: {sent:?}");
-    // Logic shows the value over the names meanwhile ("Volume" and a blank)...
+    // Logic shows the value over the names meanwhile ("Volume" and a blank), and over the
+    // neighbour's value line...
     daw.send(&lcd(0, "Volume        "));
+    daw.send(&lcd(56, " 1.2dB       "));
     // ...lets go of the fader shortly after...
     tokio::time::sleep(Duration::from_millis(700)).await;
     assert_eq!(daw.received(), vec![protocol::button(protocol::note::FADER_TOUCH, false).to_vec()]);
@@ -69,6 +74,7 @@ async fn the_daw_drives_the_screen_and_the_knobs_drive_the_daw() {
     settle(&mut host, &mut rx).await;
     let s = host.theme_state();
     assert_eq!((&s["card1.label"], &s["card2.label"]), (&Value::from("Kick"), &Value::from("Snare")), "names held");
+    assert_eq!((&s["card1.text"], &s["card2.text"]), (&Value::from("1.2dB"), &Value::from("-6.0dB")), "only the turned strip's value moves");
     daw.send(&lcd(0, "Kick   Snare  "));
     tokio::time::sleep(Duration::from_millis(2500)).await;
     settle(&mut host, &mut rx).await;

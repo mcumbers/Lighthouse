@@ -50,9 +50,9 @@ pub const VIRTUAL_PORT: &str = "Lighthouse MCU";
 const STEP: f64 = 1.5;
 /// A fader is let go (touch off) this long after the last turn.
 const TOUCH_HOLD: Duration = Duration::from_millis(500);
-/// Track names are held this long after the last turn: DAWs keep showing the value over the
-/// names for a while after the fader is let go (Logic: "Volume" and a blank, a couple of
-/// seconds).
+/// The display (names, and other strips' value text) is held this long after the last turn:
+/// DAWs keep showing the value over it for a while after the fader is let go (Logic:
+/// "Volume" and a blank, a couple of seconds).
 const NAME_HOLD: Duration = Duration::from_secs(4);
 const RETRY: Duration = Duration::from_secs(3);
 
@@ -149,7 +149,7 @@ struct Inner {
     state: Mutex<(bool, String)>,
     /// When each strip's fader was last turned, while it's touched.
     touched: Mutex<[Option<Instant>; STRIPS]>,
-    /// The last knob turn, while track names are held.
+    /// The last knob turn, while the display is held.
     names_held_since: Mutex<Option<Instant>>,
     /// The first strip on screen: 0 (strips 1-4) or 4 (strips 5-8).
     first: std::sync::atomic::AtomicUsize,
@@ -326,7 +326,7 @@ impl Inner {
         if held.is_some_and(|t| now.duration_since(t) >= NAME_HOLD) {
             *held = None;
             drop(held);
-            let changed = self.surface.lock().unwrap().hold_names(false);
+            let changed = self.surface.lock().unwrap().release();
             if changed != 0 {
                 self.report(changed);
             }
@@ -338,9 +338,8 @@ impl Inner {
         let value = {
             let mut surface = self.surface.lock().unwrap();
             // While a fader is touched and for a while after, DAWs (Logic especially) write
-            // its value over the display's top row, which would blank out a neighbour's
-            // track name.
-            surface.hold_names(true);
+            // its value over the track names and the neighbours' value text.
+            surface.hold(strip);
             *self.names_held_since.lock().unwrap() = Some(Instant::now());
             let current = surface.strips[strip].fader as f64;
             let next = (current + delta as f64 * STEP / 100.0 * protocol::FADER_MAX as f64).round().clamp(0.0, protocol::FADER_MAX as f64) as u16;

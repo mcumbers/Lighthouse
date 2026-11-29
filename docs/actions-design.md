@@ -248,10 +248,11 @@ back.
   fader, meter (falling one step every 300 ms without updates, as on hardware), clip,
   record arm, solo, mute, select and colour (the X-Touch colour extension, if a DAW sends
   it). Knob turns touch the fader (so DAWs record automation), move it, and let go 500 ms
-  after the last turn. Track names are held until 4 s after the last turn, because DAWs
-  write the value over the display's top row while a fader is touched and for a while after
-  (Logic shows "Volume" and a blank for a couple of seconds, which renamed the strip and
-  dimmed the next card); then whatever the DAW sent meanwhile is taken in. `RUST_LOG=lighthouse_mackie=debug`
+  after the last turn. The display is held until 4 s after the last turn (the track names,
+  and the value text of every strip but the ones being turned), because DAWs write the
+  value over it while a fader is touched and for a while after (Logic shows "Volume" and a
+  blank for a couple of seconds, which renamed the strip and dimmed the next card); then
+  whatever the DAW sent meanwhile is taken in. `RUST_LOG=lighthouse_mackie=debug`
   logs the display text the DAW sends.
 - **Feedback:** the volume binding carries the strip for the card: label (name), value
   (fader), text (the DAW's value text, else the fader in percent), and data meter, clip,
