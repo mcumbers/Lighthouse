@@ -69,6 +69,21 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
   border: 0; background: transparent; padding: 5px 12px; border-radius: 6px; color: var(--muted);
 }
 .mode.active { background: var(--surface-2); color: var(--text); }
+/* Mackie Control mode: the DAW decides the layout, so the column and layout tools go away. */
+body.mackie-mode .nav,
+body.mackie-mode #layout-toggle,
+body.mackie-mode .layer-switch,
+body.mackie-mode .column-strip { display: none; }
+body.mackie-mode .hw.mapped::after { display: none; }
+.mackie-state { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 13px; }
+.mackie-state .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex: none; }
+.mackie-state.connected .dot { background: var(--ok); }
+.mackie-state.down .dot { background: var(--danger); }
+.mackie-ports { display: flex; flex-direction: column; gap: 10px; }
+.daw-help { margin-top: 6px; font-size: 13px; }
+.daw-help summary { cursor: pointer; font-weight: 600; }
+.daw-help p { margin: 6px 0 4px; color: var(--muted); }
+
 .soon {
   font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em;
   padding: 1px 5px; border-radius: 4px; background: var(--surface-2); margin-left: 4px;

@@ -2015,6 +2015,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "lighthouse-mackie"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "lighthouse-actions",
+ "lighthouse-core",
+ "midir",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "lighthouse-obs"
 version = "0.1.0"
 dependencies = [
@@ -2089,6 +2103,7 @@ dependencies = [
  "lighthouse-actions",
  "lighthouse-beacn",
  "lighthouse-core",
+ "lighthouse-mackie",
  "lighthouse-render-blitz",
  "lighthouse-system",
  "serde",

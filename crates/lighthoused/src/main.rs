@@ -191,6 +191,7 @@ async fn main() -> anyhow::Result<()> {
     }
     let shared = app.shared.clone();
     shared.media.stop();
+    shared.mackie.lock().unwrap().take();
     app.host.shutdown().await;
     App::stop_plugins(&shared).await;
     info!("shut down cleanly");
@@ -514,6 +515,51 @@ mod tests {
             assert!(types.contains(&t.id), "no template for card type {}", t.id);
         }
         let _ = (Button::PageRight, InputEvent::ButtonDown(Button::PageRight));
+        host.shutdown().await;
+    }
+
+    /// Mackie Control mode with a simulated DAW: the theme has everything the channel cards
+    /// use. With LIGHTHOUSE_PREVIEW_PNG set, the rendered screen is saved there to look at.
+    #[tokio::test]
+    async fn mackie_mode_renders_with_the_default_theme() {
+        use lighthouse_core::render::Renderer;
+        let mut base = Config::load(&repo_file("config/default.json")).unwrap();
+        base.mode = lighthouse_actions::config::Mode::Mackie;
+        let (link, daw) = lighthouse_mackie::Link::simulated();
+        let (mut host, mut rx) = Host::start(&lighthouse_mackie::mackie_config(&base), vec![link.module()]).unwrap();
+        let lcd = |offset: u8, text: &str| {
+            let mut m = vec![0xF0, 0, 0, 0x66, 0x14, 0x12, offset];
+            m.extend_from_slice(text.as_bytes());
+            m.push(0xF7);
+            m
+        };
+        for msg in [
+            lcd(0, "Kick   LeadVoxGuitar "),
+            lcd(56, "-2.5dB -6.0dB  0.0dB"),
+            vec![0xE0, 0x00, 0x58],
+            vec![0xE1, 0x00, 0x70],
+            vec![0xE2, 0x00, 0x40],
+            vec![0xD0, 0x08],
+            vec![0xD0, 0x1C],
+            vec![0xD0, 0x1E],
+            vec![0xD0, 0x24],
+            vec![0x90, 0x01, 0x7F],
+            vec![0x90, 0x09, 0x7F],
+            vec![0x90, 0x12, 0x7F],
+            vec![0xF0, 0, 0, 0x66, 0x14, 0x72, 1, 4, 2, 0, 0, 0, 0, 0, 0xF7],
+        ] {
+            daw.send(&msg);
+        }
+        while let Ok(Some(ev)) = tokio::time::timeout(Duration::from_millis(50), rx.recv()).await {
+            host.apply(ev);
+        }
+        let theme = Theme::load(&repo_file("themes/default/index.html")).unwrap();
+        let bound = theme.bind(&host.theme_state());
+        assert!(bound.missing.is_empty(), "missing {:?}", bound.missing);
+        if let Ok(path) = std::env::var("LIGHTHOUSE_PREVIEW_PNG") {
+            let f = lighthouse_render_blitz::BlitzRenderer::new().render(&bound.html, 800, 480).unwrap();
+            image::RgbImage::from_raw(f.width, f.height, f.rgb.clone()).unwrap().save(path).unwrap();
+        }
         host.shutdown().await;
     }
 

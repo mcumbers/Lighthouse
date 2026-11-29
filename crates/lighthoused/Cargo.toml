@@ -12,6 +12,7 @@ lighthouse-actions.workspace = true
 lighthouse-system.workspace = true
 lighthouse-beacn.workspace = true
 lighthouse-render-blitz.workspace = true
+lighthouse-mackie.workspace = true
 anyhow.workspace = true
 tokio = { workspace = true, features = ["process", "io-util"] }
 # Media cards: pictures and animations decoded here.

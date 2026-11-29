@@ -44,6 +44,25 @@ changing or pulling plugin code.
 - `--exit-after SECONDS` shuts down cleanly after a while; useful for testing.
 - `RUST_LOG=lighthoused=debug` logs every frame with its render and send times.
 
+## Mackie Control mode
+
+Switch the settings UI's header from **Generic** to **Mackie Control** and the Mix Create
+becomes a Mackie Control surface for a DAW (tested with Reaper, Ableton Live and Logic Pro in
+mind). Each column is one of the DAW's tracks: its name, colour (if the DAW sends colours),
+meter, fader, record arm, solo and mute. Turn a knob for the track's volume and press it to
+solo; the buttons mute; the page buttons move four tracks at a time; Mix is Alternate (hold).
+The layout is fixed in this mode, and your own columns and cards are kept for when you switch
+back.
+
+- **macOS:** Lighthouse makes a MIDI port called "Lighthouse MCU". Pick it as the Mackie
+  Control surface's input and output in your DAW.
+- **Windows:** apps can't make MIDI ports there, so create two in
+  [loopMIDI](https://www.tobias-erichsen.de/software/loopmidi.html) (for example "Lighthouse to
+  DAW" and "Lighthouse from DAW") and choose them in the Mackie Control panel. In the DAW, the
+  surface's input is the port Lighthouse sends to, and its output the one Lighthouse listens to.
+
+The panel also has short setup steps for Reaper, Live and Logic.
+
 **Stop it with Ctrl+C or by closing its window, never by killing the process.** Killing it
 while an image is being sent can freeze the Mix Create until it is unplugged.
 
@@ -56,6 +75,7 @@ Windows builds need the MSVC toolchain (Visual Studio Build Tools, C++ workload)
 | `crates/lighthouse-core` | Input events, `Controller` and `Renderer` traits, theme binding, frame diffing |
 | `crates/lighthouse-actions` | Action modules: the module contract, bindings config, feedback, the plugin host, and the built-in `local` module |
 | `crates/lighthouse-plugin` | SDK for writing plugins in Rust |
+| `crates/lighthouse-mackie` | Mackie Control mode: the protocol, the MIDI link to the DAW, and the fixed layout |
 | `crates/lighthouse-system` | The `system` module: volume, mute, keystrokes, scrolling, media keys, launch, open |
 | `crates/lighthouse-beacn` | Mix Create backend on [beacn-lib](https://github.com/beacn-on-linux/beacn-lib) |
 | `crates/lighthouse-render-blitz` | Renderer using [Blitz](https://github.com/DioxusLabs/blitz) |

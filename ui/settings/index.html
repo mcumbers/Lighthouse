@@ -15,8 +15,8 @@
 
     <div class="mode-switch" role="radiogroup" aria-label="Controller mode">
       <button type="button" role="radio" aria-checked="true" class="mode active" data-mode="generic">Generic</button>
-      <button type="button" role="radio" aria-checked="false" class="mode" data-mode="mcu" disabled
-              title="Mackie Control mode is not built yet">Mackie Control <span class="soon">soon</span></button>
+      <button type="button" role="radio" aria-checked="false" class="mode" data-mode="mackie"
+              title="Act as a Mackie Control surface for a DAW">Mackie Control</button>
     </div>
 
     <div class="status" id="device-status" role="status">
@@ -118,6 +118,38 @@
         <h3 class="sub-head">Add a card</h3>
         <div class="card-palette" id="card-palette"><!-- filled by app.js --></div>
         <div class="card-inspector" id="card-inspector"><!-- filled by app.js --></div>
+      </div>
+      <div id="mackie-view" hidden>
+        <p class="mackie-state" id="mackie-state"><span class="dot" aria-hidden="true"></span><span id="mackie-state-text"></span></p>
+        <p class="section-note">Your DAW decides what's on the screen: each column is one of its tracks.
+          Turn a knob for the track's volume and press it to solo; the buttons mute; the page buttons
+          move four tracks at a time; Mix is Alternate (hold). Your own columns and cards are kept for
+          when you switch back to Generic.</p>
+        <h3 class="sub-head">MIDI ports</h3>
+        <div class="mackie-ports">
+          <label class="field"><span>From the DAW (Lighthouse listens here)</span><select id="mackie-from"></select></label>
+          <label class="field"><span>To the DAW (Lighthouse sends here)</span><select id="mackie-to"></select></label>
+          <div><button type="button" class="ghost small" id="mackie-reload">Look for ports again</button></div>
+          <p class="section-note" id="mackie-ports-note"></p>
+        </div>
+        <h3 class="sub-head">Setting up your DAW</h3>
+        <p class="section-note">Add a Mackie Control surface in your DAW. Its <b>input</b> is the port
+          Lighthouse sends to, and its <b>output</b> is the port Lighthouse listens to.</p>
+        <details class="daw-help">
+          <summary>Reaper</summary>
+          <p>Preferences &rarr; Control/OSC/Web &rarr; Add &rarr; <b>Mackie Control Universal</b>. Set MIDI input
+            to the port Lighthouse sends to, and MIDI output to the one it listens to.</p>
+        </details>
+        <details class="daw-help">
+          <summary>Ableton Live</summary>
+          <p>Settings &rarr; Link, Tempo &amp; MIDI. In a free Control Surface row choose <b>MackieControl</b>,
+            then its Input (the port Lighthouse sends to) and Output (the one it listens to).</p>
+        </details>
+        <details class="daw-help">
+          <summary>Logic Pro</summary>
+          <p>Logic Pro &rarr; Control Surfaces &rarr; Setup. New &rarr; Install, choose Mackie Designs
+            <b>Mackie Control</b>, then set its Output Port and Input Port to Lighthouse MCU.</p>
+        </details>
       </div>
       <div class="problems" id="problems" hidden>
         <h3>Skipped bindings and cards</h3>

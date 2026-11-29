@@ -38,7 +38,8 @@
   screen, holding the template (data-card="TYPE") for its type. Inside a template, a card.KEY
   placeholder is that card's state, and the wrapper has its numbers and bools as properties
   (--card-KEY, with dots and underscores as dashes: --card-display-chars). Placeholders work in comments too, so this one doesn't write them out:
-    card.type                        ring, knob, button, value, meter, status, media, text, clock
+    card.type                        ring, knob, button, value, meter, status, media, text, clock,
+                                     and channel (Mackie Control mode's fixed layout, below)
     card.x, .y, .w, .h               position and size in slots; x is relative to the window
                                      and is negative for a card that starts off the left edge
     card.col0, .half0                the visible column (0-3, can be negative) and half (0-1)
@@ -66,6 +67,11 @@
                                      format, date; value, meter, status: label; meter: style;
                                      status: on_text, off_text, on_colour, off_colour)
     card.time, .ampm, .date          clock cards only
+    card.data.<key>                  a channel card's strip, from the mackie module: meter
+                                     (0-100), clip, rec, solo, muted, select, colour ("#rrggbb"
+                                     or empty) and coloured, present (the DAW shows a track
+                                     there), connected (the DAW is talking); label is the
+                                     track's name, value the fader, text the DAW's value text
     card.media, .media_status, .frame
                                      media cards only: the image to show (lh-media://..., the
                                      current frame), what's wrong or "Loading..." (empty
@@ -293,6 +299,46 @@
   .media-card[data-status=""] .media-status { display: none; }
   .lh-card[data-card="media"] { padding: 0; }
 
+  /* Mackie channel strip: colour bar, name, REC/S/M, meter beside the fader, value text */
+  .strip {
+    width: 100%; height: 100%; padding: 14px 12px 12px; position: relative;
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .strip[data-coloured="true"] { --c: var(--strip); }
+  .strip .strip-colour { position: absolute; left: 0; right: 0; top: 0; height: 6px; background: var(--c); }
+  .strip .strip-name {
+    font-size: 19px; font-weight: 700; text-align: center; white-space: nowrap; overflow: hidden; height: 24px;
+  }
+  .strip .strip-waiting { display: none; font-size: 12px; color: #8f88aa; text-align: center; }
+  .strip[data-connected="false"] .strip-waiting { display: block; }
+  .strip .strip-flags { display: flex; justify-content: center; gap: 6px; }
+  .strip .flag {
+    font-size: 11px; font-weight: 800; letter-spacing: 0.05em; padding: 3px 7px; border-radius: 5px;
+    background: #24203a; color: #4f4868;
+  }
+  .strip[data-rec="true"] .flag.rec { background: #e5394f; color: #fff; }
+  .strip[data-solo="true"] .flag.solo { background: #ffc800; color: #1a1400; }
+  .strip[data-muted="true"] .flag.mute { background: #e5394f; color: #fff; }
+  .strip .strip-levels { flex: 1; display: flex; justify-content: center; gap: 14px; min-height: 0; }
+  .strip .meter, .strip .fader { position: relative; height: 100%; border-radius: 6px; overflow: hidden; }
+  .strip .meter {
+    width: 30px;
+    background: linear-gradient(0deg, #3ccf6e 0%, #3ccf6e 62%, #ffc800 62%, #ffc800 84%, #ff3b4e 84%, #ff3b4e 100%);
+  }
+  .strip .meter .meter-mask {
+    position: absolute; left: 0; right: 0; top: 0;
+    height: calc((100 - var(--card-data-meter)) * 1%); background: #1f1b2e;
+  }
+  .strip .meter .meter-clip { position: absolute; left: 0; right: 0; top: 0; height: 6px; background: #ff3b4e; display: none; z-index: 1; }
+  .strip[data-clip="true"] .meter .meter-clip { display: block; }
+  .strip .fader { width: 14px; background: #1f1b2e; }
+  .strip .fader > div { position: absolute; left: 0; right: 0; bottom: 0; height: calc(var(--card-value) * 1%); background: var(--c); }
+  .strip[data-muted="true"] .fader > div { background: #6b5a66; }
+  .strip .strip-text { font-size: 13px; color: #b9b2d6; text-align: center; height: 16px; white-space: nowrap; overflow: hidden; }
+  .strip[data-present="false"] .strip-levels,
+  .strip[data-present="false"] .strip-flags,
+  .strip[data-present="false"] .strip-text { opacity: 0.25; }
+
   /* Text */
   .text-card {
     width: 100%; height: 100%; padding: 8px 12px;
@@ -430,6 +476,22 @@
     <div class="media-card" data-fit="{{card.settings.fit}}" data-status="{{card.media_status}}">
       <img src="{{card.media}}" alt="">
       <div class="media-status">{{card.media_status}}</div>
+    </div>
+  </template>
+
+  <template data-card="channel">
+    <div class="strip" data-present="{{card.data.present}}" data-connected="{{card.data.connected}}" data-coloured="{{card.data.coloured}}"
+         data-rec="{{card.data.rec}}" data-solo="{{card.data.solo}}" data-muted="{{card.data.muted}}" data-clip="{{card.data.clip}}"
+         style="--strip: {{card.data.colour}}">
+      <div class="strip-colour"></div>
+      <div class="strip-name">{{card.label}}</div>
+      <div class="strip-waiting">Waiting for the DAW</div>
+      <div class="strip-flags"><span class="flag rec">REC</span><span class="flag solo">S</span><span class="flag mute">M</span></div>
+      <div class="strip-levels">
+        <div class="meter"><div class="meter-clip"></div><div class="meter-mask"></div></div>
+        <div class="fader"><div></div></div>
+      </div>
+      <div class="strip-text">{{card.text}}</div>
     </div>
   </template>
 

@@ -4,6 +4,7 @@
 //   GET /api/status     device, page, skipped bindings, config path
 //   GET /api/actions    module manifests: every action, where it fits, and its settings form
 //   GET /api/cards      card types for the screen: sizes, what they show, settings form
+//   GET /api/midi-ports MIDI inputs and outputs, for Mackie Control mode
 //   GET /api/config     the bindings config (version 3: columns + global buttons, alt layers)
 //   PUT /api/view       scroll the device: { offset }
 //   PUT /api/config     save and apply; returns { problems }
@@ -64,6 +65,7 @@
     cardTypes: [], // from /api/cards
     layoutMode: false, // arranging the screen's cards
     selectedCard: null, // { col, k }: column index and position in its cards list
+    ports: null, // { inputs, outputs, virtual } from /api/midi-ports
     undo: [], // configs (JSON) before each saved change, newest last
     redo: [], // configs (JSON) undone, newest last
     saving: false, // a save is in flight
@@ -321,6 +323,7 @@
     renderDevice();
     renderList();
     renderLayout();
+    renderMode();
     renderProblems();
     // Every change ends up here, so this is where saving starts. A failed save waits for the
     // next change (or Undo) rather than retrying the same thing.
@@ -1196,7 +1199,7 @@
   function renderPalette() {
     const host = $("#card-palette");
     host.replaceChildren(
-      ...state.cardTypes.map((t) =>
+      ...state.cardTypes.filter((t) => !t.internal).map((t) =>
         el("button", { type: "button", class: "ghost small", title: `${t.description} (${t.default_size[0]}×${t.default_size[1]} slots)`, textContent: `+ ${t.name}`, onclick: () => addCard(t.id) }),
       ),
     );
@@ -1224,7 +1227,7 @@
     );
 
     // Type: keeps the position, growing the card to the new type's smallest size if needed.
-    const typeSelect = el("select", {}, ...state.cardTypes.map((t) => el("option", { value: t.id, textContent: t.name })));
+    const typeSelect = el("select", {}, ...state.cardTypes.filter((t) => !t.internal || t.id === card.type).map((t) => el("option", { value: t.id, textContent: t.name })));
     typeSelect.value = card.type;
     typeSelect.addEventListener("change", () => {
       const next = cardType(typeSelect.value);
@@ -1413,6 +1416,7 @@
       } else {
         renderStatus();
         renderProblems();
+        if (isMackie()) renderMackieState();
       }
       refreshPluginStates();
       if (!status.device) {
@@ -1440,8 +1444,101 @@
 
   document.addEventListener("click", (e) => {
     const node = e.target.closest("[data-control]");
-    if (node && !editor.open && !node.closest("dialog")) openEditor(node.dataset.control);
+    if (!node || editor.open || node.closest("dialog")) return;
+    if (isMackie()) {
+      toast("In Mackie Control mode the controls are fixed: knobs are volume (press to solo), buttons mute.");
+      return;
+    }
+    openEditor(node.dataset.control);
   });
+
+  // ---------- Mackie Control mode ----------
+
+  const isMackie = () => state.config?.mode === "mackie";
+
+  function renderMode() {
+    const mackie = isMackie();
+    document.body.classList.toggle("mackie-mode", mackie);
+    document.querySelectorAll(".mode").forEach((b) => {
+      const on = (b.dataset.mode === "mackie") === mackie;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-checked", String(on));
+    });
+    $("#mackie-view").hidden = !mackie;
+    if (!mackie) return;
+    if (state.layoutMode) {
+      state.layoutMode = false;
+      renderLayout();
+    }
+    $("#mapping-view").hidden = true;
+    $("#layout-view").hidden = true;
+    $("#panel-title").textContent = "Mackie Control";
+    $("#hint").textContent = "Mackie Control mode: the screen shows your DAW's tracks. The layout and controls are fixed.";
+    if (!state.ports) loadPorts();
+    renderPorts();
+    renderMackieState();
+  }
+
+  function renderMackieState() {
+    const st = state.status?.mackie;
+    const box = $("#mackie-state");
+    box.classList.toggle("connected", !!st?.connected);
+    box.classList.toggle("down", !!st && !st.connected && !/^Waiting|^Opening/.test(st.message));
+    $("#mackie-state-text").textContent = !state.online ? "Lighthouse isn't running" : st ? st.message : "Starting…";
+  }
+
+  async function loadPorts() {
+    try {
+      state.ports = await api("/api/midi-ports");
+    } catch {
+      state.ports = { inputs: [], outputs: [], virtual: null };
+    }
+    renderPorts();
+  }
+
+  function renderPorts() {
+    const p = state.ports;
+    const m = state.config.mackie || {};
+    const fill = (select, names, current) => {
+      const options = [el("option", { value: "", textContent: p?.virtual ? `${p.virtual} (made by Lighthouse)` : "Choose a port…" })];
+      for (const n of names || []) options.push(el("option", { value: n, textContent: n }));
+      if (current && !(names || []).includes(current)) options.push(el("option", { value: current, textContent: `${current} (not found)` }));
+      select.replaceChildren(...options);
+      select.value = current || "";
+    };
+    fill($("#mackie-from"), p?.inputs, m.from_daw);
+    fill($("#mackie-to"), p?.outputs, m.to_daw);
+    $("#mackie-ports-note").textContent = !p
+      ? "Looking for MIDI ports…"
+      : p.virtual
+        ? `Leave both on ${p.virtual} and pick that in your DAW, or choose other ports.`
+        : "Windows can't make MIDI ports for apps, so create two in loopMIDI (for example \u201cLighthouse to DAW\u201d and \u201cLighthouse from DAW\u201d), then choose them here.";
+  }
+
+  function setPorts() {
+    const to_daw = $("#mackie-to").value;
+    const from_daw = $("#mackie-from").value;
+    if (to_daw || from_daw) state.config.mackie = { to_daw, from_daw };
+    else delete state.config.mackie;
+    renderAll();
+  }
+
+  $("#mackie-to").addEventListener("change", setPorts);
+  $("#mackie-from").addEventListener("change", setPorts);
+  $("#mackie-reload").addEventListener("click", () => {
+    state.ports = null;
+    renderPorts();
+    loadPorts();
+  });
+  document.querySelectorAll(".mode").forEach((b) =>
+    b.addEventListener("click", () => {
+      if (!state.config) return;
+      if (b.dataset.mode === "mackie") state.config.mode = "mackie";
+      else delete state.config.mode;
+      state.selectedCard = null;
+      renderAll();
+    }),
+  );
 
   document.querySelectorAll(".layer").forEach((b) =>
     b.addEventListener("click", () => {

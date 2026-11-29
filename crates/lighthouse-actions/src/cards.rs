@@ -17,6 +17,9 @@ pub struct CardType {
     pub shows: Option<&'static str>,
     /// What `shows` may pick.
     pub picks: Picks,
+    /// Used by a fixed layout (Mackie Control mode), not offered in the editor.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub internal: bool,
     /// Settings form, in the same field format as action settings.
     pub settings: Vec<Value>,
 }
@@ -39,12 +42,24 @@ fn label_field() -> Value {
 pub fn card_types() -> Vec<CardType> {
     vec![
         CardType {
+            id: "channel",
+            name: "Mackie channel",
+            description: "A DAW channel in Mackie Control mode: name, meter, fader, record arm, solo and mute.",
+            default_size: (2, 4),
+            min_size: (2, 4),
+            shows: Some("dial"),
+            internal: true,
+            picks: Picks::Controls,
+            settings: vec![],
+        },
+        CardType {
             id: "ring",
             name: "Ring",
             description: "A knob's value as a ring, with its label, and its text in the middle.",
             default_size: (2, 4),
             min_size: (2, 2),
             shows: Some("dial"),
+            internal: false,
             picks: Picks::Controls,
             settings: vec![],
         },
@@ -55,6 +70,7 @@ pub fn card_types() -> Vec<CardType> {
             default_size: (2, 2),
             min_size: (2, 1),
             shows: Some("dial"),
+            internal: false,
             picks: Picks::Controls,
             settings: vec![],
         },
@@ -65,6 +81,7 @@ pub fn card_types() -> Vec<CardType> {
             default_size: (1, 1),
             min_size: (1, 1),
             shows: Some("button"),
+            internal: false,
             picks: Picks::Controls,
             settings: vec![],
         },
@@ -75,6 +92,7 @@ pub fn card_types() -> Vec<CardType> {
             default_size: (2, 1),
             min_size: (1, 1),
             shows: None,
+            internal: false,
             picks: Picks::Anything,
             settings: vec![label_field()],
         },
@@ -85,6 +103,7 @@ pub fn card_types() -> Vec<CardType> {
             default_size: (2, 2),
             min_size: (1, 1),
             shows: None,
+            internal: false,
             picks: Picks::Anything,
             settings: vec![
                 label_field(),
@@ -101,6 +120,7 @@ pub fn card_types() -> Vec<CardType> {
             default_size: (1, 1),
             min_size: (1, 1),
             shows: None,
+            internal: false,
             picks: Picks::Anything,
             settings: vec![
                 label_field(),
@@ -117,6 +137,7 @@ pub fn card_types() -> Vec<CardType> {
             default_size: (2, 2),
             min_size: (1, 1),
             shows: None,
+            internal: false,
             picks: Picks::Nothing,
             settings: vec![
                 json!({ "key": "source", "label": "Picture, video or link", "type": "text",
@@ -134,6 +155,7 @@ pub fn card_types() -> Vec<CardType> {
             default_size: (2, 1),
             min_size: (1, 1),
             shows: None,
+            internal: false,
             picks: Picks::Nothing,
             settings: vec![
                 json!({ "key": "text", "label": "Text", "type": "text", "placeholder": "e.g. Stream" }),
@@ -151,6 +173,7 @@ pub fn card_types() -> Vec<CardType> {
             default_size: (2, 1),
             min_size: (2, 1),
             shows: None,
+            internal: false,
             picks: Picks::Nothing,
             settings: vec![
                 json!({ "key": "format", "label": "Format", "type": "select", "default": "24h", "options": [

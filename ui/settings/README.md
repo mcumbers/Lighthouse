@@ -18,6 +18,11 @@ straight from disk doesn't work, because the page needs the daemon's API.
 
 ## What it does
 
+- **Mode.** The header switches between **Generic** (your own columns and cards) and
+  **Mackie Control** (a fixed layout for a DAW). In Mackie Control mode the column tools,
+  the layout editor and the Alternate layer are hidden and the controls can't be remapped;
+  the side panel instead shows the DAW connection, the MIDI ports (`GET /api/midi-ports`)
+  and setup steps for Reaper, Live and Logic.
 - **Columns.** The device shows four columns at a time. The navigation bar moves by four or
   by one, and moves the device's own view too, so the live screen matches what you're
   editing. Above the device, each visible column has a header. Click it to set the
@@ -71,6 +76,7 @@ straight from disk doesn't work, because the page needs the daemon's API.
 | `GET /api/config` / `PUT /api/config` | read, or save and apply, the bindings config |
 | `GET /api/frame.jpg` | the latest screen image |
 | `GET /api/cards` | card types for the screen: default and smallest sizes, what they show, settings form |
+| `GET /api/midi-ports` | MIDI inputs and outputs, and the virtual port's name on macOS, for Mackie Control mode |
 | `GET /api/plugins` | each plugin's settings form, saved values, which secrets are stored, and state |
 | `PUT /api/plugins/{id}/settings` | save a plugin's settings and restart it: `{ "values": { ... } }`; a secret set to `null` is forgotten |
 | `POST /api/options` | a dynamic select's choices: `{ module, action, field, settings }` |

@@ -50,6 +50,7 @@ pub async fn serve(port: u16, ui_dir: PathBuf, shared: Arc<Shared>, commands: mp
         .route("/api/status", get(status))
         .route("/api/actions", get(actions))
         .route("/api/cards", get(cards))
+        .route("/api/midi-ports", get(midi_ports))
         .route("/api/config", get(get_config).put(put_config))
         .route("/api/view", axum::routing::put(put_view))
         .route("/api/plugins", get(plugins))
@@ -175,6 +176,13 @@ async fn options(State(api): State<Api>, Json(req): Json<OptionsRequest>) -> Res
         Ok(items) => Json(items).into_response(),
         Err(e) => (StatusCode::BAD_GATEWAY, Json(json!({ "error": e }))).into_response(),
     }
+}
+
+/// The MIDI ports there are now, for Mackie Control mode's settings.
+async fn midi_ports() -> Response {
+    let (inputs, outputs) = tokio::task::spawn_blocking(lighthouse_mackie::port_names).await.unwrap_or_default();
+    Json(json!({ "inputs": inputs, "outputs": outputs, "virtual": cfg!(target_os = "macos").then_some(lighthouse_mackie::VIRTUAL_PORT) }))
+        .into_response()
 }
 
 /// The card types the screen can show, with their sizes and settings forms.

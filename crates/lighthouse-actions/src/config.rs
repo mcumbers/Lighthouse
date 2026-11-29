@@ -33,6 +33,10 @@
 //! control of the kind its type expects. A column without `cards` gets one ring
 //! card filling it, showing its knob; `"cards": []` leaves it empty. See [`crate::cards`].
 //!
+//! **Mode.** `"mode": "mackie"` turns the device into a Mackie Control surface for a DAW
+//! (the `lighthouse-mackie` crate), with a fixed layout; `columns` and `global` are kept, unused,
+//! for switching back. `mackie` names the MIDI ports for it. Without `mode`, it's `generic`.
+//!
 //! Version 2 configs (pages of controls) are upgraded when read: each page becomes four
 //! columns grouped under the page's name.
 
@@ -51,6 +55,12 @@ pub const GLOBAL_CONTROLS: [&str; 3] = ["mix", "page_left", "page_right"];
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Config {
     pub version: u32,
+    /// Generic (your own columns) or Mackie Control.
+    #[serde(default, skip_serializing_if = "Mode::is_generic")]
+    pub mode: Mode,
+    /// The MIDI ports Mackie Control mode uses.
+    #[serde(default, skip_serializing_if = "MackieSettings::is_empty")]
+    pub mackie: MackieSettings,
     /// Settings for the device itself (screen brightness, timers, picture quality).
     #[serde(default)]
     pub device: DeviceSettings,
@@ -63,6 +73,39 @@ pub struct Config {
     /// Fields of type `secret` are kept in the OS keychain instead, never here.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub modules: BTreeMap<String, serde_json::Value>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    /// The config's own columns and cards.
+    #[default]
+    Generic,
+    /// A Mackie Control surface for a DAW, with a fixed layout.
+    Mackie,
+}
+
+impl Mode {
+    pub fn is_generic(&self) -> bool {
+        *self == Mode::Generic
+    }
+}
+
+/// MIDI ports for Mackie Control mode, each matched by part of its name. Empty on macOS: a
+/// virtual "Lighthouse MCU" port; on Windows they have to be chosen.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MackieSettings {
+    /// Lighthouse's output: the DAW's Mackie Control input.
+    pub to_daw: String,
+    /// Lighthouse's input: the DAW's Mackie Control output.
+    pub from_daw: String,
+}
+
+impl MackieSettings {
+    pub fn is_empty(&self) -> bool {
+        self.to_daw.trim().is_empty() && self.from_daw.trim().is_empty()
+    }
 }
 
 /// One column: the knob, the button under it, and the screen area above them.
@@ -405,7 +448,15 @@ fn upgrade_v2(v2: V2) -> Config {
     if is_audience_mix {
         global.remove("mix");
     }
-    Config { version: VERSION, device: v2.device, global, columns, modules: BTreeMap::new() }
+    Config {
+        version: VERSION,
+        mode: Mode::Generic,
+        mackie: MackieSettings::default(),
+        device: v2.device,
+        global,
+        columns,
+        modules: BTreeMap::new(),
+    }
 }
 
 #[cfg(test)]
@@ -458,6 +509,17 @@ mod tests {
         assert!(Config::parse(&cols(r#"{ "button": { "press": { "action": "nodot" } } }"#)).is_err(), "action without module");
         assert!(Config::parse(&cols(r#"{ "button": { "alt": { "alt": {} } } }"#)).is_err(), "nested alt");
         assert!(Config::parse(&cols(r#"{ "dial": { "turn": { "action": "a.b" }, "alt": { "knob": { "action": "a.c" } } } }"#)).is_ok());
+    }
+
+    #[test]
+    fn mode_defaults_to_generic_and_is_saved_only_when_not() {
+        let c = Config::parse(r#"{ "version": 3 }"#).unwrap();
+        assert_eq!(c.mode, Mode::Generic);
+        let saved = serde_json::to_value(&c).unwrap();
+        assert!(saved.get("mode").is_none() && saved.get("mackie").is_none());
+        let m = Config::parse(r#"{ "version": 3, "mode": "mackie", "mackie": { "to_daw": "MCU in" } }"#).unwrap();
+        assert_eq!((m.mode, m.mackie.to_daw.as_str(), m.mackie.from_daw.as_str()), (Mode::Mackie, "MCU in", ""));
+        assert!(Config::parse(r#"{ "version": 3, "mode": "other" }"#).is_err());
     }
 
     #[test]

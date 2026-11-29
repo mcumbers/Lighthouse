@@ -11,7 +11,7 @@
 //! plugin; secrets among them go to the OS keychain.
 
 use anyhow::Context;
-use lighthouse_actions::config::Config;
+use lighthouse_actions::config::{Config, Mode};
 use lighthouse_actions::local::LocalModule;
 use lighthouse_actions::manifest::ModuleManifest;
 use lighthouse_actions::plugin::{self, PluginHandle, PluginState};
@@ -60,6 +60,15 @@ pub struct Status {
     pub config_path: String,
     /// Each plugin's state (running, connected, message), by id.
     pub modules: BTreeMap<String, PluginState>,
+    /// Mackie Control mode's connection to the DAW, while that mode is on.
+    pub mackie: Option<MackieState>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct MackieState {
+    /// The DAW is talking.
+    pub connected: bool,
+    pub message: String,
 }
 
 /// The plugins, for the API.
@@ -88,6 +97,9 @@ pub struct Shared {
     /// rendering (for the preview) but stops sending, since drawing turns the screen back on.
     pub screen_on: AtomicBool,
     pub plugins: RwLock<Plugins>,
+    /// Mackie Control mode's MIDI connection, while that mode is on. It outlives config
+    /// saves, so the DAW connection and what the DAW said survive them.
+    pub mackie: Mutex<Option<lighthouse_mackie::Link>>,
     /// The media cards' players, and their current frames for the renderer.
     pub media: Arc<crate::media::Media>,
 }
@@ -102,6 +114,7 @@ impl Default for Shared {
             quality: AtomicU8::new(100),
             screen_on: AtomicBool::new(true),
             plugins: Default::default(),
+            mackie: Default::default(),
             media: Default::default(),
         }
     }
@@ -128,7 +141,8 @@ impl App {
     /// Start the plugins found in `plugin_folders`, then the host.
     pub fn start(config: Config, config_path: PathBuf, plugin_folders: Vec<PathBuf>, shared: Arc<Shared>) -> anyhow::Result<Self> {
         start_plugins(&config, plugin_folders, &shared);
-        let (host, events) = Host::start(&config, modules(&shared))?;
+        let (running, modules) = running_config(&config, &shared);
+        let (host, events) = Host::start(&running, modules)?;
         let app = App { host, events, config_path, shared };
         app.shared.media.set(app.host.media_sources(), app.host.event_sender());
         app.shared.quality.store(config.device.jpeg_quality, Ordering::Relaxed);
@@ -148,6 +162,10 @@ impl App {
         s.problems.extend(self.shared.plugins.read().unwrap().problems.iter().cloned());
         s.kept_awake = self.host.keep_awake();
         s.config_path = self.config_path.display().to_string();
+        s.mackie = self.shared.mackie.lock().unwrap().as_ref().map(|l| {
+            let (connected, message) = l.state();
+            MackieState { connected, message }
+        });
     }
 
     /// Validate, save and apply a new config. Returns the bindings that were skipped.
@@ -155,7 +173,8 @@ impl App {
         config.check()?;
         // Module settings are saved on their own; keep the current ones.
         config.modules = self.shared.config.read().unwrap().as_ref().map(|c| c.modules.clone()).unwrap_or_default();
-        let (mut host, events) = Host::start(&config, modules(&self.shared))?;
+        let (running, modules) = running_config(&config, &self.shared);
+        let (mut host, events) = Host::start(&running, modules)?;
         save_config(&self.config_path, &config)?;
         // Keep showing the same columns (clamped if some were removed).
         host.scroll_to(self.host.offset());
@@ -278,6 +297,24 @@ impl App {
 }
 
 /// The modules for a new host: the built-in ones and an adapter for each plugin.
+/// What the host runs: the config itself, or in Mackie Control mode its fixed layout, with
+/// the `mackie` module. Starts the Mackie link (or restarts it for new ports) or stops it.
+fn running_config(config: &Config, shared: &Shared) -> (Config, Vec<Box<dyn ActionModule>>) {
+    let mut modules = modules(shared);
+    let mut link = shared.mackie.lock().unwrap();
+    if config.mode != Mode::Mackie {
+        link.take();
+        return (config.clone(), modules);
+    }
+    if link.as_ref().is_none_or(|l| *l.ports() != config.mackie) {
+        // Close the old ports first: on macOS the new ones may have the same name.
+        link.take();
+        *link = Some(lighthouse_mackie::Link::start(config.mackie.clone()));
+    }
+    modules.push(link.as_ref().expect("just started").module());
+    (lighthouse_mackie::mackie_config(config), modules)
+}
+
 fn modules(shared: &Shared) -> Vec<Box<dyn ActionModule>> {
     let mut m = builtin_modules();
     m.extend(shared.plugins.read().unwrap().handles.iter().map(|h| h.module()));

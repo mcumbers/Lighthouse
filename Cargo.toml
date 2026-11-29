@@ -14,6 +14,7 @@ lighthouse-system = { path = "crates/lighthouse-system" }
 lighthouse-beacn = { path = "crates/lighthouse-beacn" }
 lighthouse-render-blitz = { path = "crates/lighthouse-render-blitz" }
 lighthouse-plugin = { path = "crates/lighthouse-plugin" }
+lighthouse-mackie = { path = "crates/lighthouse-mackie" }
 
 anyhow = "1"
 async-trait = "0.1"
