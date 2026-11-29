@@ -79,11 +79,33 @@ async fn the_daw_drives_the_screen_and_the_knobs_drive_the_daw() {
         ]
     );
 
-    // Page right shifts the DAW's strips by four.
-    host.input(InputEvent::ButtonDown(Button::PageRight));
-    host.input(InputEvent::ButtonUp(Button::PageRight));
+    // Page right first shows strips 5-8, without asking the DAW...
+    daw.send(&lcd(28, "Pad    Keys   FX     Out    "));
+    let page = |host: &mut Host, b: Button| {
+        host.input(InputEvent::ButtonDown(b));
+        host.input(InputEvent::ButtonUp(b));
+    };
+    page(&mut host, Button::PageRight);
     settle(&mut host, &mut rx).await;
-    let shifts: Vec<_> = daw.received().into_iter().filter(|m| m[2] == 0x7F).collect();
+    assert!(daw.received().is_empty());
+    let s = host.theme_state();
+    assert_eq!((&s["card1.label"], &s["card4.label"]), (&Value::from("Pad"), &Value::from("Out")));
+    // ...and knob 1 now turns strip 5.
+    host.input(InputEvent::DialTurned { dial: Dial::new(1).unwrap(), delta: 1 });
+    settle(&mut host, &mut rx).await;
+    assert_eq!(daw.received()[1][0], 0xE4, "strip 5's fader");
+    // Then it moves the DAW's tracks by four, staying on strips 5-8.
+    page(&mut host, Button::PageRight);
+    settle(&mut host, &mut rx).await;
+    let shifts: Vec<_> = daw.received().into_iter().filter(|m| m[2] == 0x7F && m[1] != protocol::note::FADER_TOUCH + 4).collect();
     assert_eq!(shifts, vec![protocol::button(protocol::note::CHANNEL_RIGHT, true).to_vec(); 4]);
+    // Page left mirrors it: back to strips 1-4 first, then the DAW.
+    page(&mut host, Button::PageLeft);
+    settle(&mut host, &mut rx).await;
+    assert_eq!(host.theme_state()["card1.label"], Value::from("Kick"));
+    page(&mut host, Button::PageLeft);
+    settle(&mut host, &mut rx).await;
+    let back: Vec<_> = daw.received().into_iter().filter(|m| m[2] == 0x7F && m[1] != protocol::note::FADER_TOUCH + 4).collect();
+    assert_eq!(back, vec![protocol::button(protocol::note::CHANNEL_LEFT, true).to_vec(); 4]);
     host.shutdown().await;
 }

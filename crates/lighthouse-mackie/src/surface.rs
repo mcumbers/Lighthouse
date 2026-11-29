@@ -60,11 +60,13 @@ pub struct Surface {
     display: [u8; 2 * ROW],
     /// Whether the DAW has sent anything yet.
     pub talking: bool,
+    /// Keep the track names as they are (while a fader is touched).
+    names_held: bool,
 }
 
 impl Default for Surface {
     fn default() -> Self {
-        Surface { strips: Default::default(), display: [b' '; 2 * ROW], talking: false }
+        Surface { strips: Default::default(), display: [b' '; 2 * ROW], talking: false, names_held: false }
     }
 }
 
@@ -86,21 +88,13 @@ impl Surface {
         self.talking = true;
         match protocol::parse(msg) {
             Incoming::Display { offset, text } => {
+                tracing::debug!("display at {offset}: {:?}", String::from_utf8_lossy(&text));
                 for (i, b) in text.into_iter().enumerate() {
                     if let Some(slot) = self.display.get_mut(offset + i) {
                         *slot = if (0x20..0x7F).contains(&b) { b } else { b' ' };
                     }
                 }
-                for s in 0..STRIPS {
-                    let name = self.cell(0, s);
-                    let text = self.cell(1, s);
-                    let strip = &mut self.strips[s];
-                    if strip.name != name || strip.text != text {
-                        strip.name = name;
-                        strip.text = text;
-                        r.changed |= 1 << s;
-                    }
-                }
+                r.changed |= self.take_cells();
             }
             Incoming::Fader { strip, value } => {
                 if self.strips[strip].fader != value {
@@ -168,6 +162,31 @@ impl Surface {
         changed
     }
 
+    /// Copy the display into the strips' names (unless held) and value texts. Returns the
+    /// strips that changed.
+    fn take_cells(&mut self) -> u8 {
+        let mut changed = 0;
+        for s in 0..STRIPS {
+            let name = if self.names_held { self.strips[s].name.clone() } else { self.cell(0, s) };
+            let text = self.cell(1, s);
+            let strip = &mut self.strips[s];
+            if strip.name != name || strip.text != text {
+                strip.name = name;
+                strip.text = text;
+                changed |= 1 << s;
+            }
+        }
+        changed
+    }
+
+    /// Hold the track names (`true`) while a fader is touched: DAWs write the value over
+    /// the display's top row then. Letting go takes in what the DAW sent meanwhile, and
+    /// returns the strips that changed.
+    pub fn hold_names(&mut self, hold: bool) -> u8 {
+        let was = std::mem::replace(&mut self.names_held, hold);
+        if was && !hold { self.take_cells() } else { 0 }
+    }
+
     /// Our own fader move (the DAW doesn't echo faders back while they're touched).
     pub fn set_fader(&mut self, strip: usize, value: u16) {
         self.strips[strip].fader = value.min(FADER_MAX);
@@ -227,6 +246,21 @@ mod tests {
         assert_eq!(s.strips[0].meter, 10, "two steps after 600 ms");
         s.decay(t0 + Duration::from_secs(10));
         assert_eq!(s.strips[0].meter, 0);
+    }
+
+    #[test]
+    fn holds_names_while_a_fader_is_touched() {
+        let mut s = Surface::default();
+        let now = Instant::now();
+        s.receive(&lcd(0, "Kick   Snare  "), now);
+        s.hold_names(true);
+        // Logic-style: the touched strip's value written across the top row.
+        s.receive(&lcd(0, "Volume:-3.2dB "), now);
+        assert_eq!((s.strips[0].name.as_str(), s.strips[1].name.as_str()), ("Kick", "Snare"));
+        // The names come back; anything real that changed meanwhile is taken in on release.
+        s.receive(&lcd(0, "Kick   Snare2 "), now);
+        assert_eq!(s.hold_names(false), 0b10);
+        assert_eq!(s.strips[1].name, "Snare2");
     }
 
     #[test]

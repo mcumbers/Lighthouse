@@ -28,7 +28,8 @@ Build everything first with `cargo build --release`.
 - [ ] Turning a knob moves the track's fader in the DAW, and moving the fader in the DAW moves the card's fader. Writing automation while turning records the move (touch).
 - [ ] Pressing a knob solos the track (S lights); the button under it mutes (M lights, button LED red).
 - [ ] Arming a track in the DAW lights REC.
-- [ ] Page right/left move four tracks at a time, and the screen follows.
+- [ ] Page right/left move four tracks at a time, and every track can be reached, including the last ones (fixed 2026-11-28: Logic left the last tracks on strips 5-8, which weren't shown).
+- [ ] Turning a knob doesn't dim the card to its right any more (fixed 2026-11-28; Logic). If it still does, run with `RUST_LOG=lighthouse_mackie=debug` and note what the display lines say.
 - [ ] Holding Mix shows the (empty) Alternate panel.
 - [ ] What the DAW shows on the value line under each strip makes sense (it varies by DAW).
 - [ ] Track colours: none of these DAWs send them out of the box, so each column keeps its usual colour.

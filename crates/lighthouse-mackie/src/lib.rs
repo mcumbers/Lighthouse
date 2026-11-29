@@ -7,11 +7,16 @@
 //!   saving a config (which restarts the host) keeps the connection and what the DAW said.
 //! - [`MackieModule`]: the `mackie` action module each host gets. Its actions drive a strip:
 //!   `volume` (knob turn: the strip's fader), `solo` and `mute` (presses), and `bank_left` /
-//!   `bank_right` (move the DAW's strips by four). Feedback carries the strip's name, fader,
-//!   meter, record arm, solo, mute and colour for the screen.
+//!   `bank_right` (paging). Feedback carries the strip's name, fader, meter, record arm, solo,
+//!   mute and colour for the screen.
 //! - [`mackie_config`]: the fixed layout Mackie mode uses: four columns, each a knob (turn:
-//!   volume, press: solo), a button (mute) and one channel card; the page buttons move by
-//!   four; Mix is the Alternate (hold) button.
+//!   volume, press: solo), a button (mute) and one channel card; Mix is the Alternate (hold)
+//!   button.
+//!
+//! **Paging.** The DAW sends eight strips; the screen shows four of them, strips 1-4 or 5-8.
+//! Page right first moves the screen to strips 5-8, and after that asks the DAW to move its
+//! tracks by four (page left mirrors it). DAWs stop moving once the last track is on strip 8,
+//! and strips 5-8 then show the last four tracks, so every track can be reached.
 //!
 //! **Ports.** On macOS, leaving a port setting empty creates a virtual port called
 //! "Lighthouse MCU" the DAW can pick. Windows has no virtual ports for apps, so there each
@@ -140,6 +145,8 @@ struct Inner {
     state: Mutex<(bool, String)>,
     /// When each strip's fader was last turned, while it's touched.
     touched: Mutex<[Option<Instant>; STRIPS]>,
+    /// The first strip on screen: 0 (strips 1-4) or 4 (strips 5-8).
+    first: std::sync::atomic::AtomicUsize,
     next_owner: AtomicU64,
 }
 
@@ -254,6 +261,7 @@ impl Inner {
                 *self.input.lock().unwrap() = Some(input);
                 *self.out.lock().unwrap() = Some(Box::new(out));
                 self.surface.lock().unwrap().reset();
+                self.first.store(0, Ordering::Relaxed);
                 self.set_state(false, format!("Waiting for the DAW (in: {}, out: {})", names.0, names.1));
                 self.report(0xFF);
             }
@@ -300,10 +308,19 @@ impl Inner {
 
     fn release_touches(&self, now: Instant) {
         let mut touched = self.touched.lock().unwrap();
+        let was_touching = touched.iter().any(Option::is_some);
         for (strip, t) in touched.iter_mut().enumerate() {
             if t.is_some_and(|t| now.duration_since(t) >= TOUCH_HOLD) {
                 *t = None;
                 self.send(&protocol::button(note::FADER_TOUCH + strip as u8, false));
+            }
+        }
+        if was_touching && touched.iter().all(Option::is_none) {
+            drop(touched);
+            // Let go of every fader: take in the names the DAW sent meanwhile.
+            let changed = self.surface.lock().unwrap().hold_names(false);
+            if changed != 0 {
+                self.report(changed);
             }
         }
     }
@@ -312,6 +329,9 @@ impl Inner {
     fn turn(&self, strip: usize, delta: i32) {
         let value = {
             let mut surface = self.surface.lock().unwrap();
+            // While a fader is touched, DAWs (Logic especially) write its value over the
+            // display's top row, which would blank out a neighbour's track name.
+            surface.hold_names(true);
             let current = surface.strips[strip].fader as f64;
             let next = (current + delta as f64 * STEP / 100.0 * protocol::FADER_MAX as f64).round().clamp(0.0, protocol::FADER_MAX as f64) as u16;
             surface.set_fader(strip, next);
@@ -325,15 +345,39 @@ impl Inner {
         self.report(1 << strip);
     }
 
+    /// The DAW strip a column shows.
+    fn strip(&self, column: usize) -> usize {
+        (column + self.first.load(Ordering::Relaxed)).min(STRIPS - 1)
+    }
+
     /// Push the feedback for strips in `mask` to the current host.
     fn report(&self, mask: u8) {
         let host = self.host.lock().unwrap();
         let Some(a) = host.as_ref() else { return };
         let surface = self.surface.lock().unwrap();
-        for (binding, (role, strip)) in &a.bindings {
+        for (binding, (role, column)) in &a.bindings {
             let global = matches!(role, Role::BankLeft | Role::BankRight);
+            let strip = self.strip(*column);
             if global && mask == 0xFF || !global && mask & (1 << strip) != 0 {
-                a.ctx.feedback(binding, feedback(*role, &surface, *strip));
+                a.ctx.feedback(binding, feedback(*role, &surface, strip));
+            }
+        }
+    }
+
+    /// Page left or right: across the DAW's eight strips first, then the DAW's tracks.
+    fn page(&self, right: bool) {
+        let first = self.first.load(Ordering::Relaxed);
+        match (right, first) {
+            (true, 0) | (false, COLUMNS) => {
+                self.first.store(if right { COLUMNS } else { 0 }, Ordering::Relaxed);
+                self.report(0xFF);
+            }
+            _ => {
+                let n = if right { note::CHANNEL_RIGHT } else { note::CHANNEL_LEFT };
+                for _ in 0..COLUMNS {
+                    self.send(&protocol::button(n, true));
+                    self.send(&protocol::button(n, false));
+                }
             }
         }
     }
@@ -466,18 +510,12 @@ pub struct MackieModule {
 }
 
 impl MackieModule {
-    fn press(&self, role: Role, strip: usize, down: bool) {
+    fn press(&self, role: Role, column: usize, down: bool) {
+        let strip = self.link.strip(column);
         match role {
             Role::Solo => self.link.send(&protocol::button(note::SOLO + strip as u8, down)),
             Role::Mute => self.link.send(&protocol::button(note::MUTE + strip as u8, down)),
-            // Move the DAW's strips by four (one at a time: Mackie banks are eight wide).
-            Role::BankLeft | Role::BankRight if down => {
-                let n = if role == Role::BankLeft { note::CHANNEL_LEFT } else { note::CHANNEL_RIGHT };
-                for _ in 0..COLUMNS {
-                    self.link.send(&protocol::button(n, true));
-                    self.link.send(&protocol::button(n, false));
-                }
-            }
+            Role::BankLeft | Role::BankRight if down => self.link.page(role == Role::BankRight),
             _ => {}
         }
     }
@@ -493,7 +531,7 @@ pub fn manifest() -> ModuleManifest {
         id: id.into(),
         name: name.into(),
         controls,
-        settings: vec![json!({ "key": "strip", "label": "Strip (0-7)", "type": "number", "default": 0, "min": 0, "max": 7 })],
+        settings: vec![json!({ "key": "strip", "label": "Column (0-3)", "type": "number", "default": 0, "min": 0, "max": 3 })],
         feedback,
     };
     let lit = FeedbackSpec { label: true, active: true, ..Default::default() };
@@ -547,12 +585,13 @@ impl ActionModule for MackieModule {
                     "bank_right" => Role::BankRight,
                     _ => return Ok(()),
                 };
-                let strip = settings.get("strip").and_then(Json::as_u64).unwrap_or(0).min(STRIPS as u64 - 1) as usize;
+                // The column it's in; which strip that shows depends on the paging.
+                let column = settings.get("strip").and_then(Json::as_u64).unwrap_or(0).min(COLUMNS as u64 - 1) as usize;
                 let mut host = self.link.host.lock().unwrap();
                 if let Some(a) = host.as_mut().filter(|a| a.owner == self.owner) {
-                    a.bindings.insert(binding.clone(), (role, strip));
+                    a.bindings.insert(binding.clone(), (role, column));
                     let surface = self.link.surface.lock().unwrap();
-                    a.ctx.feedback(&binding, feedback(role, &surface, strip));
+                    a.ctx.feedback(&binding, feedback(role, &surface, self.link.strip(column)));
                 }
             }
             HostMsg::BindingRemoved { binding } => {
@@ -571,8 +610,8 @@ impl ActionModule for MackieModule {
                 }
             }
             HostMsg::Turn { binding, delta } => {
-                if let Some((Role::Volume, strip)) = self.bound(&binding) {
-                    self.link.turn(strip, delta);
+                if let Some((Role::Volume, column)) = self.bound(&binding) {
+                    self.link.turn(self.link.strip(column), delta);
                 }
             }
             HostMsg::Shutdown => {

@@ -235,10 +235,12 @@ back.
 
 - **Layout:** four columns. Each knob's turn is `mackie.volume` (the strip's fader), its press
   `mackie.solo`, and the button under it `mackie.mute`. One internal `channel` card (2×4)
-  per column. The page buttons are `mackie.bank_left` / `bank_right`, which move the DAW's
-  strips by four (four "channel" steps, since Mackie banks are eight wide); Mix is
-  `lighthouse.alt`, with no alternates yet. The screen shows the first four of the DAW's
-  eight strips.
+  per column. Mix is `lighthouse.alt`, with no alternates yet.
+- **Paging:** the DAW sends eight strips and the screen shows four, strips 1-4 or 5-8. The
+  page buttons (`mackie.bank_left` / `bank_right`) first switch between those halves, and
+  only then move the DAW's tracks by four (four "channel" steps). DAWs stop moving once the
+  last track is on strip 8 (Logic does), so the second half is what makes the last tracks
+  reachable.
 - **The link** (`Link`) owns the MIDI ports and what the DAW has said, and lives as long as
   the mode is on, like a plugin's supervisor: config saves give the new host a new thin
   `mackie` module, so the connection and track names survive. It answers the handshake
@@ -246,7 +248,10 @@ back.
   fader, meter (falling one step every 300 ms without updates, as on hardware), clip,
   record arm, solo, mute, select and colour (the X-Touch colour extension, if a DAW sends
   it). Knob turns touch the fader (so DAWs record automation), move it, and let go 500 ms
-  after the last turn.
+  after the last turn. Track names are held while a fader is touched, because DAWs write
+  the value over the display's top row then (in Logic that blanked the next strip's name
+  and dimmed its card); they're taken in again on letting go. `RUST_LOG=lighthouse_mackie=debug`
+  logs the display text the DAW sends.
 - **Feedback:** the volume binding carries the strip for the card: label (name), value
   (fader), text (the DAW's value text, else the fader in percent), and data meter, clip,
   rec, solo, muted, select, colour, coloured, present (a track is on that strip) and
