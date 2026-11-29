@@ -59,9 +59,20 @@ async fn the_daw_drives_the_screen_and_the_knobs_drive_the_daw() {
     let sent = daw.received();
     assert_eq!(sent[0], protocol::button(protocol::note::FADER_TOUCH, true).to_vec());
     assert_eq!(sent[1][0], 0xE0, "then the fader moves: {sent:?}");
-    // ...and lets go of it shortly after.
+    // Logic shows the value over the names meanwhile ("Volume" and a blank)...
+    daw.send(&lcd(0, "Volume        "));
+    // ...lets go of the fader shortly after...
     tokio::time::sleep(Duration::from_millis(700)).await;
     assert_eq!(daw.received(), vec![protocol::button(protocol::note::FADER_TOUCH, false).to_vec()]);
+    // ...and keeps the value up a while longer before putting the names back.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    settle(&mut host, &mut rx).await;
+    let s = host.theme_state();
+    assert_eq!((&s["card1.label"], &s["card2.label"]), (&Value::from("Kick"), &Value::from("Snare")), "names held");
+    daw.send(&lcd(0, "Kick   Snare  "));
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    settle(&mut host, &mut rx).await;
+    assert_eq!(host.theme_state()["card2.label"], Value::from("Snare"));
 
     // Knob 2's press solos strip 2; button 3 mutes strip 3.
     host.input(InputEvent::ButtonDown(Button::DialPress(Dial::new(2).unwrap())));

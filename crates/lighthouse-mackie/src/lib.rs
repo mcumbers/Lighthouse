@@ -50,6 +50,10 @@ pub const VIRTUAL_PORT: &str = "Lighthouse MCU";
 const STEP: f64 = 1.5;
 /// A fader is let go (touch off) this long after the last turn.
 const TOUCH_HOLD: Duration = Duration::from_millis(500);
+/// Track names are held this long after the last turn: DAWs keep showing the value over the
+/// names for a while after the fader is let go (Logic: "Volume" and a blank, a couple of
+/// seconds).
+const NAME_HOLD: Duration = Duration::from_secs(4);
 const RETRY: Duration = Duration::from_secs(3);
 
 const RED: Rgb = Rgb(230, 30, 40);
@@ -145,6 +149,8 @@ struct Inner {
     state: Mutex<(bool, String)>,
     /// When each strip's fader was last turned, while it's touched.
     touched: Mutex<[Option<Instant>; STRIPS]>,
+    /// The last knob turn, while track names are held.
+    names_held_since: Mutex<Option<Instant>>,
     /// The first strip on screen: 0 (strips 1-4) or 4 (strips 5-8).
     first: std::sync::atomic::AtomicUsize,
     next_owner: AtomicU64,
@@ -308,16 +314,18 @@ impl Inner {
 
     fn release_touches(&self, now: Instant) {
         let mut touched = self.touched.lock().unwrap();
-        let was_touching = touched.iter().any(Option::is_some);
         for (strip, t) in touched.iter_mut().enumerate() {
             if t.is_some_and(|t| now.duration_since(t) >= TOUCH_HOLD) {
                 *t = None;
                 self.send(&protocol::button(note::FADER_TOUCH + strip as u8, false));
             }
         }
-        if was_touching && touched.iter().all(Option::is_none) {
-            drop(touched);
-            // Let go of every fader: take in the names the DAW sent meanwhile.
+        drop(touched);
+        // Long after the last turn: take in the names the DAW sent meanwhile.
+        let mut held = self.names_held_since.lock().unwrap();
+        if held.is_some_and(|t| now.duration_since(t) >= NAME_HOLD) {
+            *held = None;
+            drop(held);
             let changed = self.surface.lock().unwrap().hold_names(false);
             if changed != 0 {
                 self.report(changed);
@@ -329,9 +337,11 @@ impl Inner {
     fn turn(&self, strip: usize, delta: i32) {
         let value = {
             let mut surface = self.surface.lock().unwrap();
-            // While a fader is touched, DAWs (Logic especially) write its value over the
-            // display's top row, which would blank out a neighbour's track name.
+            // While a fader is touched and for a while after, DAWs (Logic especially) write
+            // its value over the display's top row, which would blank out a neighbour's
+            // track name.
             surface.hold_names(true);
+            *self.names_held_since.lock().unwrap() = Some(Instant::now());
             let current = surface.strips[strip].fader as f64;
             let next = (current + delta as f64 * STEP / 100.0 * protocol::FADER_MAX as f64).round().clamp(0.0, protocol::FADER_MAX as f64) as u16;
             surface.set_fader(strip, next);
