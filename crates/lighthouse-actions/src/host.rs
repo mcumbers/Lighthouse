@@ -27,7 +27,9 @@
 //! the control it shows, wherever that control's column is. Bindings shown by a visible card
 //! count as on screen. A card can show a value a module publishes instead (its manifest's
 //! `data`); the host keeps the latest of each, and themes get them all as `data.<module>.<key>`
-//! too.
+//! too. Media cards play a source the daemon decodes: their state names the image the renderer
+//! loads (`card.media`) and carries the frame number the daemon's player announces (as module
+//! `media`), so each new frame redraws the screen.
 //!
 //! **Screen actions.** The host also provides `lighthouse.screen_brightness` (knob: turn to
 //! change the Mix Create's screen brightness; whole-knob press turns the screen on or off) and
@@ -225,6 +227,8 @@ struct Status {
 
 pub struct Host {
     modules: HashMap<String, Running>,
+    /// For things outside the modules that report to the host (the media players).
+    tx: mpsc::UnboundedSender<ModuleEvent>,
     columns: Vec<ColumnLayout>,
     /// `mix`, `page_left`, `page_right`.
     global: HashMap<String, ControlLayout>,
@@ -274,6 +278,7 @@ impl Host {
 
         let mut host = Host {
             modules: running,
+            tx: tx.clone(),
             columns: Vec::new(),
             global: HashMap::new(),
             bindings: HashMap::new(),
@@ -402,6 +407,25 @@ impl Host {
                 });
             }
         }
+    }
+
+    /// A sender into this host's event channel, for reporters that aren't modules (the
+    /// daemon's media players announce frames with `ModuleEvent::Data`).
+    pub fn event_sender(&self) -> mpsc::UnboundedSender<ModuleEvent> {
+        self.tx.clone()
+    }
+
+    /// Every source a media card plays, once each.
+    pub fn media_sources(&self) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .cards
+            .iter()
+            .filter(|c| c.kind == "media")
+            .filter_map(|c| c.settings.get("source").and_then(|s| s.as_str()).map(str::trim).filter(|s| !s.is_empty()).map(String::from))
+            .collect();
+        out.sort();
+        out.dedup();
+        out
     }
 
     /// Cards at least partly inside the window.
@@ -922,7 +946,8 @@ impl Host {
             s.insert(format!("module.{module}.connected"), Value::from(st.connected));
             s.insert(format!("module.{module}.message"), Value::from(st.message.clone().unwrap_or_default()));
         }
-        for (module, values) in &self.data {
+        // Media frames only matter to media cards (and would redraw the screen on every frame).
+        for (module, values) in self.data.iter().filter(|(m, _)| m.as_str() != "media") {
             for (key, v) in values {
                 s.insert(format!("data.{module}.{key}"), json_value(v));
             }
@@ -1116,6 +1141,22 @@ impl Host {
                 for (key, v) in settings {
                     s.insert(k(&format!("settings.{key}")), json_value(v));
                 }
+            }
+            if card.kind == "media" {
+                let source = card.settings.get("source").and_then(|s| s.as_str()).map(str::trim).filter(|s| !s.is_empty());
+                let (url, status, frame) = match source {
+                    Some(src) => {
+                        let key = cards::media_key(src);
+                        let get = |field: &str| self.data.get("media").and_then(|d| d.get(&format!("{key}.{field}")));
+                        let status = get("status").and_then(|s| s.as_str()).unwrap_or("Loading\u{2026}").to_string();
+                        let frame = get("frame").and_then(|f| f.as_f64()).unwrap_or(0.0);
+                        (format!("lh-media://{key}"), status, frame)
+                    }
+                    None => (String::new(), "Choose a picture or video".to_string(), 0.0),
+                };
+                s.insert(k("media"), Value::from(url));
+                s.insert(k("media_status"), Value::from(status));
+                s.insert(k("frame"), Value::from(frame));
             }
             if card.kind == "clock" {
                 let (time, ampm, date) = cards::clock_text(now, &card.settings);

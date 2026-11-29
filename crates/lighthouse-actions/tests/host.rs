@@ -649,6 +649,36 @@ async fn a_card_keeps_the_control_it_shows_visible() {
     host.shutdown().await;
 }
 
+#[tokio::test]
+async fn media_cards_name_their_frames_and_redraw_on_new_ones() {
+    let cfg = config(
+        r#"{ "version": 3, "columns": [ { "cards": [
+            { "type": "media", "w": 2, "h": 2, "settings": { "source": " \"C:\\clips\\cat.gif\" " } },
+            { "type": "media", "y": 2, "w": 2, "h": 2 } ] } ] }"#,
+    );
+    let (mut host, mut rx) = Host::start(&cfg, vec![]).unwrap();
+    settle(&mut host, &mut rx).await;
+    assert_eq!(host.media_sources(), vec!["\"C:\\clips\\cat.gif\"".to_string()]);
+    let key = lighthouse_actions::cards::media_key("C:\\clips\\cat.gif");
+    let s = host.theme_state();
+    assert_eq!(s["card1.media"], Value::from(format!("lh-media://{key}")));
+    assert_eq!(s["card1.media_status"], Value::from("Loading\u{2026}"));
+    assert_eq!(s["card2.media"], Value::from(""));
+    assert_eq!(s["card2.media_status"], Value::from("Choose a picture or video"));
+
+    // The player announces frames through the host's own channel.
+    let frame = |n: u64| ModuleEvent::Data {
+        module: "media".into(),
+        values: [(format!("{key}.frame"), serde_json::json!(n)), (format!("{key}.status"), serde_json::json!(""))].into_iter().collect(),
+    };
+    host.event_sender().send(frame(7)).unwrap();
+    settle(&mut host, &mut rx).await;
+    let s = host.theme_state();
+    assert_eq!((&s["card1.frame"], &s["card1.media_status"]), (&Value::from(7), &Value::from("")));
+    assert!(!s.contains_key(&format!("data.media.{key}.frame")), "frames stay out of the shared values");
+    host.shutdown().await;
+}
+
 /// A module that publishes values on its own, like a plugin's stats.
 struct Publisher;
 

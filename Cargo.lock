@@ -2052,6 +2052,7 @@ dependencies = [
  "blitz-html",
  "blitz-paint",
  "blitz-traits",
+ "image",
  "lighthouse-core",
  "peniko",
 ]

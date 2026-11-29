@@ -548,6 +548,10 @@
 
   function describeBindingId(id) {
     // "c4.button.alt.press" -> "Column 5 · button · alternate press"; "g.mix.press" -> "Mix · press"
+    // Card problems already read as words: "column 1, card 3" -> "Column 1 · card 3".
+    const card = /^column (\d+), card (\d+)$/.exec(id);
+    if (card) return `Column ${card[1]} · card ${card[2]}`;
+    if (!/^(c\d+|g)\./.test(id)) return id;
     const [scope, control, ...rest] = id.split(".");
     const slot = rest.join(" ").replace("alt", "alternate");
     if (scope === "g") return `${controlById[control]?.name || control} · ${slot}`;
@@ -1044,7 +1048,7 @@
         title: p.skipped ? `Not shown: ${p.skipped}` : shows || type?.description || "",
       },
         el("strong", { textContent: type?.name || `Unknown: ${p.card.type}` }),
-        el("span", { textContent: p.skipped ? `Not shown: ${p.skipped}` : p.card.type === "text" ? p.card.settings?.text || "" : shows || (type?.picks === "anything" ? "Choose what it shows" : "") }),
+        el("span", { textContent: p.skipped ? `Not shown: ${p.skipped}` : cardNote(p.card, shows, type) }),
         el("span", { class: "resize", "aria-hidden": "true" }),
       );
       node.addEventListener("pointerdown", (e) => startDrag(e, node, p));
@@ -1052,6 +1056,17 @@
       grid.append(node);
     }
     renderInspector();
+  }
+
+  /** The small print on a card in the layout editor. */
+  function cardNote(card, shows, type) {
+    if (card.type === "text") return card.settings?.text || "";
+    // A media card: the file's name, or the link.
+    if (card.type === "media") {
+      const source = (card.settings?.source || "").trim().replace(/^"|"$/g, "");
+      return source ? (/^https?:/i.test(source) ? source : source.split(/[\\/]/).pop()) : "Choose a picture or video";
+    }
+    return shows || (type?.picks === "anything" ? "Choose what it shows" : "");
   }
 
   /** Drag to move (or by the corner, to resize). Snaps to slots; a move that lands on other

@@ -88,6 +88,8 @@ pub struct Shared {
     /// rendering (for the preview) but stops sending, since drawing turns the screen back on.
     pub screen_on: AtomicBool,
     pub plugins: RwLock<Plugins>,
+    /// The media cards' players, and their current frames for the renderer.
+    pub media: Arc<crate::media::Media>,
 }
 
 impl Default for Shared {
@@ -100,6 +102,7 @@ impl Default for Shared {
             quality: AtomicU8::new(100),
             screen_on: AtomicBool::new(true),
             plugins: Default::default(),
+            media: Default::default(),
         }
     }
 }
@@ -127,6 +130,7 @@ impl App {
         start_plugins(&config, plugin_folders, &shared);
         let (host, events) = Host::start(&config, modules(&shared))?;
         let app = App { host, events, config_path, shared };
+        app.shared.media.set(app.host.media_sources(), app.host.event_sender());
         app.shared.quality.store(config.device.jpeg_quality, Ordering::Relaxed);
         *app.shared.config.write().unwrap() = Some(config);
         *app.shared.manifests.write().unwrap() = app.host.manifests();
@@ -157,6 +161,7 @@ impl App {
         host.scroll_to(self.host.offset());
         let old = std::mem::replace(&mut self.host, host);
         self.events = events;
+        self.shared.media.set(self.host.media_sources(), self.host.event_sender());
         old.shutdown().await;
         let problems = self.host.problems().to_vec();
         info!("config saved and applied ({} columns, {} problem(s))", config.columns.len(), problems.len());

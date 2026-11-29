@@ -4,6 +4,13 @@ Things that were committed before they could be tested on the Mix Create, OBS or
 MacBook. Check an item off (or note what went wrong) once it's been tried, and delete it once
 it's settled.
 
+## Media cards (2026-11-28)
+
+Windows with the Mix Create: confirmed 2026-11-28 (pictures, GIFs, YouTube).
+
+- [ ] A local video file plays and loops (needs ffmpeg).
+- [ ] MacBook: the same, with `brew install ffmpeg yt-dlp`.
+
 ## Settings UI saves as you go (2026-11-28)
 
 Tried in the browser against a daemon without the device.

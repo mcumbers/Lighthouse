@@ -25,6 +25,7 @@
 mod api;
 mod app;
 mod display;
+mod media;
 mod power;
 mod secrets;
 
@@ -189,6 +190,7 @@ async fn main() -> anyhow::Result<()> {
         }
     }
     let shared = app.shared.clone();
+    shared.media.stop();
     app.host.shutdown().await;
     App::stop_plugins(&shared).await;
     info!("shut down cleanly");

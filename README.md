@@ -10,7 +10,8 @@ levels, keystrokes, scrolling, media keys, launching apps; per-app volume is Win
 **Plugins** add more actions from separate programs in any language. The first is OBS Studio
 (scenes, recording, streaming, audio). The settings UI is served by the daemon and edits the
 live config, including the screen's layout: cards (rings, compact knobs, buttons, values,
-meters, status lights, text, a clock) placed on a grid of slots, which can span columns.
+meters, status lights, pictures and videos, text, a clock) placed on a grid of slots, which
+can span columns.
 Cards can show values plugins publish, such as OBS's stream time or current scene. See [`docs/BEACN_PROJECT_BRIEF.md`](docs/BEACN_PROJECT_BRIEF.md) for the
 plan and [`docs/actions-design.md`](docs/actions-design.md) for how actions work.
 

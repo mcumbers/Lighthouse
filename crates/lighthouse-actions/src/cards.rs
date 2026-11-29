@@ -111,6 +111,23 @@ pub fn card_types() -> Vec<CardType> {
             ],
         },
         CardType {
+            id: "media",
+            name: "Media",
+            description: "A picture or animated GIF, a video (needs ffmpeg) or a YouTube link (needs yt-dlp and ffmpeg), looping.",
+            default_size: (2, 2),
+            min_size: (1, 1),
+            shows: None,
+            picks: Picks::Nothing,
+            settings: vec![
+                json!({ "key": "source", "label": "Picture, video or link", "type": "text",
+                        "placeholder": "C:\\Pictures\\cat.gif, a video file, or a YouTube link" }),
+                json!({ "key": "fit", "label": "Fit", "type": "select", "default": "cover", "options": [
+                    { "value": "cover", "label": "Fill the card (crops the edges)" },
+                    { "value": "contain", "label": "Show all of it" },
+                ] }),
+            ],
+        },
+        CardType {
             id: "text",
             name: "Text",
             description: "Text you type, such as a label or a note.",
@@ -144,6 +161,15 @@ pub fn card_types() -> Vec<CardType> {
             ],
         },
     ]
+}
+
+/// The short, stable name a media card's source plays under: the renderer loads its current
+/// frame as `lh-media://<key>`. Quotes and spaces around the source don't change it.
+pub fn media_key(source: &str) -> String {
+    let clean = source.trim().trim_matches('"').trim();
+    // FNV-1a: stable across runs and builds, unlike std's hasher.
+    let hash = clean.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01b3));
+    format!("{hash:016x}")
 }
 
 pub fn card_type(id: &str) -> Option<CardType> {
@@ -182,6 +208,13 @@ mod tests {
             assert!(mw <= w && mh <= h && h <= crate::config::SLOT_ROWS, "{}", t.id);
         }
         assert_eq!(card_type("ring").unwrap().default_size, (2, 4), "the column default fills a column");
+    }
+
+    #[test]
+    fn media_keys_ignore_quotes_and_spaces() {
+        assert_eq!(media_key(" \"C:\\a.gif\" "), media_key("C:\\a.gif"));
+        assert_ne!(media_key("a.gif"), media_key("b.gif"));
+        assert_eq!(media_key("a.gif").len(), 16);
     }
 
     #[test]

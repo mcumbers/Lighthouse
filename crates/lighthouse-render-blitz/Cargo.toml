@@ -16,3 +16,5 @@ blitz-traits.workspace = true
 anyrender.workspace = true
 anyrender_vello_cpu.workspace = true
 peniko.workspace = true
+# Formats Blitz can decode for <img> (it uses `image` with no formats of its own).
+image.workspace = true

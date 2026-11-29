@@ -29,7 +29,7 @@ straight from disk doesn't work, because the page needs the daemon's API.
   (dropping it on other cards puts it in the nearest free spot) and drag its corner to resize
   it. A card can run on into the next columns. Arrow keys move the selected card, Shift+arrows
   resize it, and Delete removes it. The side panel adds cards (ring, compact knob, button,
-  value, meter, status, text, clock) and edits the selected card: its type, what it shows
+  value, meter, status, media, text, clock) and edits the selected card: its type, what it shows
   (any column's knob or button, Mix and the page buttons, or, for value, meter and status
   cards, a value a plugin publishes, listed under the plugin's name), and its settings. The device shows the new layout
   as you make it. Moving, inserting or deleting columns keeps cards showing the same columns.

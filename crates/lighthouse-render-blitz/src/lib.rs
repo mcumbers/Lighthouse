@@ -6,26 +6,58 @@
 //!
 //! Known Blitz CSS gaps (docs/renderer-findings.md): the hard-stop gradient shorthand
 //! (`red 30%, #444 0`) and horizontal margins on inline elements.
+//!
+//! **Images.** There's no network: a renderer made [`with_resources`](BlitzRenderer::with_resources)
+//! loads `<img src>` and CSS `url()` from a [`Resources`] lookup instead, synchronously, so the
+//! frame always has the latest picture (e.g. a media card's current frame). PNG and JPEG
+//! bytes are decoded.
 
 use anyrender::{AntiAliasing, PaintScene as _, render_to_buffer};
 use anyrender_vello_cpu::VelloCpuImageRenderer;
 use blitz_dom::DocumentConfig;
 use blitz_html::HtmlDocument;
 use blitz_paint::paint_scene;
+pub use blitz_traits::net::Bytes;
+use blitz_traits::net::{NetHandler, NetProvider, Request};
 use blitz_traits::shell::{ColorScheme, Viewport};
+use std::sync::Arc;
 use lighthouse_core::frame::Frame;
 use lighthouse_core::render::Renderer;
 use peniko::kurbo::Rect;
 use peniko::{Color, Fill};
 
+/// Where a renderer's images come from, by URL (e.g. `lh-media://3f2a`).
+pub trait Resources: Send + Sync + 'static {
+    /// The encoded image (PNG or JPEG) at `url`, if there is one.
+    fn get(&self, url: &str) -> Option<Bytes>;
+}
+
+/// Answers Blitz's requests from [`Resources`] at once, inside the request.
+struct Lookup(Arc<dyn Resources>);
+
+impl NetProvider for Lookup {
+    fn fetch(&self, _doc_id: usize, request: Request, handler: Box<dyn NetHandler>) {
+        let url = request.url.to_string();
+        match self.0.get(&url) {
+            Some(bytes) => handler.bytes(url, bytes),
+            None => handler.error(url, "no such resource".into()),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct BlitzRenderer {
-    _private: (),
+    resources: Option<Arc<dyn Resources>>,
 }
 
 impl BlitzRenderer {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A renderer that loads images from `resources`.
+    pub fn with_resources(resources: Arc<dyn Resources>) -> Self {
+        Self { resources: Some(resources) }
     }
 }
 
@@ -35,9 +67,12 @@ impl Renderer for BlitzRenderer {
             html,
             DocumentConfig {
                 viewport: Some(Viewport::new(width, height, 1.0, ColorScheme::Dark)),
+                net_provider: self.resources.clone().map(|r| Arc::new(Lookup(r)) as Arc<dyn NetProvider>),
                 ..Default::default()
             },
         );
+        // Images were answered while parsing; take them in before layout.
+        doc.as_mut().handle_messages();
         doc.as_mut().resolve(0.0);
 
         let rgba = render_to_buffer::<VelloCpuImageRenderer, _>(
@@ -78,6 +113,27 @@ mod tests {
         assert_eq!((f.width, f.height), (100, 80));
         assert_eq!(pixel(&f, 25, 40), [255, 0, 0], "inside the red box");
         assert_eq!(pixel(&f, 80, 70), [0x10, 0x20, 0x30], "page background");
+    }
+
+    #[test]
+    fn loads_images_from_resources() {
+        struct One(Bytes);
+        impl Resources for One {
+            fn get(&self, url: &str) -> Option<Bytes> {
+                (url == "lh-media://red").then(|| self.0.clone())
+            }
+        }
+        let mut png = Vec::new();
+        image::RgbImage::from_pixel(4, 4, image::Rgb([255, 0, 0]))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let html = r#"<html><body style="margin:0;background:#000">
+            <img src="lh-media://red" style="display:block;width:40px;height:40px;object-fit:cover">
+            <img src="lh-media://missing" style="display:block;width:40px;height:40px">
+        </body></html>"#;
+        let f = BlitzRenderer::with_resources(Arc::new(One(Bytes::from(png)))).render(html, 100, 100).unwrap();
+        assert_eq!(pixel(&f, 20, 20), [255, 0, 0], "the image, scaled up");
+        assert_eq!(pixel(&f, 20, 60), [0, 0, 0], "a missing image draws nothing");
     }
 
     #[test]

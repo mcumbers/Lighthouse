@@ -182,7 +182,8 @@ next ones, so the whole config is one grid two slots per column wide.
   writes `cards` for columns whose layout has changed.
 - **Card types** (`crates/lighthouse-actions/src/cards.rs`, `GET /api/cards`): `ring` (2×4 by
   default, at least 2×2; the knob's text, or else its value, inside the ring), `knob` (compact, 2×2, at least 2×1), `button` (1×1), `value` (2×1),
-  `meter` (2×2, a ring or a bar), `status` (1×1, on/off texts and colours), `text` (2×1,
+  `meter` (2×2, a ring or a bar), `status` (1×1, on/off texts and colours), `media` (2×2,
+  any size from 1×1 to 8×4; see below), `text` (2×1,
   settings `text` and `size`) and `clock` (2×1, settings `format` 12h/24h and `date`). Each
   type lists its default and smallest sizes, its settings form, and what it can show
   (`picks`: nothing, controls, or anything).
@@ -194,6 +195,19 @@ next ones, so the whole config is one grid two slots per column wide.
   `data.<module>.<key>`. A plugin's values are cleared when it stops. Value, meter and status
   cards can show a control too: its text (or a knob's value), its 0-100 value, and whether
   it's active. See [`plugins.md`](plugins.md).
+- **Media cards** (added 2026-11-28, for fun) play a picture, an animated GIF/WebP/PNG, a
+  video file or a web or YouTube link, looping, filling the card (`"fit": "cover"`) or fitted
+  inside it (`"contain"`). The daemon's players (`crates/lighthoused/src/media.rs`) decode
+  pictures and animations themselves; videos and web links go through `ffmpeg`, and YouTube
+  links through `yt-dlp` first, both found on the PATH (Windows: `winget install Gyan.FFmpeg`
+  and `winget install yt-dlp.yt-dlp`; macOS: `brew install ffmpeg yt-dlp`). YouTube serves
+  picture and sound separately, so only the picture stream is asked for (H.264 up to 480p
+  where there is one). yt-dlp warns without a JavaScript runtime (it suggests deno), which
+  can hide some videos' formats. Video runs at 12
+  frames a second, scaled to the screen; the device shows what it can. The renderer loads
+  each card's current frame as `lh-media://<key>` from memory, and each new frame redraws the
+  screen. A card says what's wrong (no such file, a missing program) in place of the picture.
+  Players keep running while their card is off screen.
 - **Height.** Cards normally sit under the group heading strip. A card whose columns are all
   ungrouped also gets the heading's space, so its rows are a little taller. A card that
   touches a grouped column uses the grouped rows.

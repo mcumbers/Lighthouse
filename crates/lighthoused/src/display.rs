@@ -34,7 +34,8 @@ pub fn spawn<C: Controller>(
     std::thread::Builder::new()
         .name("display".into())
         .spawn(move || {
-            let mut renderer = BlitzRenderer::new();
+            // Images come from the media players (media cards' current frames).
+            let mut renderer = BlitzRenderer::with_resources(settings.shared.media.clone());
             let (width, height) = dev.display_size();
             let mut shown: Option<Frame> = None;
             let mut warned_missing = false;
