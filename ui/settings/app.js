@@ -2,6 +2,7 @@
 // talks to its API on the same origin:
 //
 //   GET /api/status     device, page, skipped bindings, config path
+//   GET /api/themes     screen themes (shipped and the user's) and which is in use
 //   GET /api/actions    module manifests: every action, where it fits, and its settings form
 //   GET /api/cards      card types for the screen: sizes, what they show, settings form
 //   GET /api/midi-ports MIDI inputs and outputs, for Mackie Control mode
@@ -1617,7 +1618,40 @@
   $("#open-device").addEventListener("click", () => {
     if (!state.config) return;
     drawDevice();
+    drawThemes();
     deviceDialog.showModal();
+  });
+
+  /** The theme list, fetched each time the dialog opens (themes can be added any time). */
+  async function drawThemes() {
+    const select = $("#device-theme");
+    const note = $("#theme-note");
+    let info;
+    try {
+      info = await api("/api/themes");
+    } catch (e) {
+      select.replaceChildren(el("option", { textContent: "Couldn't load the themes" }));
+      select.disabled = true;
+      return;
+    }
+    const chosen = state.config.theme || "default";
+    const options = info.themes.map((t) => el("option", { value: t.id, textContent: t.user ? `${t.name} (yours)` : t.name }));
+    if (!info.themes.some((t) => t.id === chosen)) {
+      options.push(el("option", { value: chosen, textContent: `${chosen} (not found: showing the default)` }));
+    }
+    select.replaceChildren(...options);
+    select.value = chosen;
+    select.disabled = info.fixed;
+    note.textContent = info.fixed
+      ? "Lighthouse was started with --theme, which picks the theme instead."
+      : `Add your own: a folder with an index.html in ${info.user_folder || "the themes folder in Lighthouse's config folder"}.`;
+  }
+
+  $("#device-theme").addEventListener("change", (e) => {
+    const id = e.target.value;
+    if (id === "default") delete state.config.theme;
+    else state.config.theme = id;
+    renderAll();
   });
   for (const id of ["#device-brightness", "#device-timeout", "#device-off", "#device-lights-off", "#device-quality"]) {
     $(id).addEventListener("input", readDevice);

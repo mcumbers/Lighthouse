@@ -29,6 +29,7 @@ mod display;
 mod media;
 mod power;
 mod secrets;
+pub mod themes;
 
 use anyhow::Context;
 use app::{App, Command, DeviceInfo, Shared};
@@ -37,7 +38,6 @@ use lighthouse_beacn::{MixCreate, OpenError};
 use lighthouse_core::device::{Controller, DeviceEvent};
 use lighthouse_core::frame::{DiffSettings, Rect};
 use lighthouse_core::input::{Light, Rgb};
-use lighthouse_core::theme::Theme;
 use power::{Power, PowerState};
 use std::collections::HashMap;
 use std::time::Instant;
@@ -51,7 +51,8 @@ use tracing::{error, info, warn};
 
 pub struct Options {
     pub config: Option<PathBuf>,
-    pub theme: PathBuf,
+    /// Always use this theme file, instead of the one the config picks.
+    pub theme: Option<PathBuf>,
     pub port: Option<u16>,
     pub no_device: bool,
     /// Shut down cleanly after this long (for testing without killing the process).
@@ -70,7 +71,7 @@ impl Default for Options {
     fn default() -> Self {
         Options {
             config: None,
-            theme: resource("themes/default/index.html"),
+            theme: None,
             port: Some(DEFAULT_PORT),
             no_device: false,
             exit_after: None,
@@ -87,7 +88,7 @@ pub fn parse_args() -> Options {
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--config" => a.config = it.next().map(PathBuf::from),
-            "--theme" => a.theme = it.next().map(PathBuf::from).unwrap_or(a.theme),
+            "--theme" => a.theme = it.next().map(PathBuf::from).or(a.theme),
             "--port" => a.port = it.next().and_then(|v| v.parse().ok()),
             "--no-api" => a.port = None,
             "--no-device" => a.no_device = true,
@@ -122,8 +123,6 @@ type Shutdown = Pin<Box<dyn Future<Output = ()> + Send>>;
 /// Run the daemon until Ctrl+C, the console closing, `--exit-after`, or `quit` resolving.
 /// Logging is the caller's to set up.
 pub async fn daemon(args: Options, quit: impl Future<Output = ()> + Send + 'static) -> anyhow::Result<()> {
-    let theme = Theme::load(&args.theme).with_context(|| format!("loading theme {}", args.theme.display()))?;
-    info!("theme: {}", args.theme.display());
 
     let config_path = match &args.config {
         Some(p) => p.clone(),
@@ -131,6 +130,16 @@ pub async fn daemon(args: Options, quit: impl Future<Output = ()> + Send + 'stat
     };
     let config = Config::load(&config_path).with_context(|| format!("loading config {}", config_path.display()))?;
     let shared = args.shared.clone();
+    // Themes: the shipped ones, then the user's (which can replace a shipped one).
+    let mut theme_folders = vec![resource("themes")];
+    if let Some(dir) = dirs::config_dir() {
+        let user = dir.join("Lighthouse").join("themes");
+        let _ = std::fs::create_dir_all(&user); // so it's there to drop themes into
+        theme_folders.push(user);
+    }
+    *shared.themes.lock().unwrap() = themes::Picker::new(theme_folders, args.theme.clone());
+    let theme = shared.themes.lock().unwrap().pick(&config)?.context("no theme")?;
+    *shared.theme.write().unwrap() = theme;
     let mut plugin_folders = vec![resource("plugins")];
     if let Some(dir) = dirs::config_dir() {
         let user = dir.join("Lighthouse").join("plugins");
@@ -175,7 +184,6 @@ pub async fn daemon(args: Options, quit: impl Future<Output = ()> + Send + 'stat
         }
     });
 
-    let session = || Session { theme: theme.clone() };
     if args.no_device {
         info!("--no-device: rendering for the preview only");
         let (dev, events) = NullDevice::new();
@@ -185,7 +193,7 @@ pub async fn daemon(args: Options, quit: impl Future<Output = ()> + Send + 'stat
             firmware: String::new(),
             preview_only: true,
         }));
-        run(dev, events, &mut app, &mut commands, session(), &mut shutdown).await;
+        run(dev, events, &mut app, &mut commands, &mut shutdown).await;
     } else {
         loop {
             let Some((dev, events)) = connect(&mut shutdown, &mut app, &mut commands).await else {
@@ -199,7 +207,7 @@ pub async fn daemon(args: Options, quit: impl Future<Output = ()> + Send + 'stat
                 firmware: dev.firmware().into(),
                 preview_only: false,
             }));
-            let ended = run(dev, events, &mut app, &mut commands, session(), &mut shutdown).await;
+            let ended = run(dev, events, &mut app, &mut commands, &mut shutdown).await;
             app.set_device(None);
             match ended {
                 Ended::Shutdown => break,
@@ -307,16 +315,11 @@ enum Ended {
     DeviceLost,
 }
 
-struct Session {
-    theme: Theme,
-}
-
 async fn run<C: Controller>(
     dev: C,
     mut events: mpsc::UnboundedReceiver<DeviceEvent>,
     app: &mut App,
     commands: &mut mpsc::Receiver<Command>,
-    session: Session,
     shutdown: &mut Shutdown,
 ) -> Ended {
     let dev = Arc::new(dev);
@@ -327,7 +330,6 @@ async fn run<C: Controller>(
     let (state_tx, state_rx) = watch::channel(app.host.theme_state());
     let display = display::spawn(
         dev.clone(),
-        session.theme,
         state_rx,
         tokio::runtime::Handle::current(),
         display::Settings { diff: DiffSettings::default(), shared: app.shared.clone() },
@@ -509,6 +511,7 @@ async fn sync_lights(dev: &impl Controller, app: &App, power: &Power, current: &
 mod tests {
     use super::*;
     use lighthouse_actions::Host;
+    use lighthouse_core::theme::Theme;
     use lighthouse_core::input::{Button, InputEvent};
 
     /// Stands in for a shipped plugin: its manifest, without running it.
@@ -539,16 +542,20 @@ mod tests {
         while let Ok(Some(ev)) = tokio::time::timeout(Duration::from_millis(50), rx.recv()).await {
             host.apply(ev);
         }
-        let theme = Theme::load(&resource("themes/default/index.html")).unwrap();
-        for offset in 0..=Config::max_offset(config.columns.len()) {
-            host.scroll_to(offset);
-            let bound = theme.bind(&host.theme_state());
-            assert!(bound.missing.is_empty(), "offset {offset}: missing {:?}", bound.missing);
-        }
-        // Every card type has a template in the default theme.
-        let types: Vec<&str> = theme.card_types().collect();
-        for t in lighthouse_actions::cards::card_types() {
-            assert!(types.contains(&t.id), "no template for card type {}", t.id);
+        // Every shipped theme: all the state it uses exists, and it has every card type.
+        let shipped = themes::discover(&[resource("themes")]);
+        assert!(shipped.iter().any(|t| t.id == themes::DEFAULT) && shipped.len() >= 2, "{shipped:?}");
+        for info in &shipped {
+            let theme = Theme::load(&info.path).unwrap();
+            for offset in 0..=Config::max_offset(config.columns.len()) {
+                host.scroll_to(offset);
+                let bound = theme.bind(&host.theme_state());
+                assert!(bound.missing.is_empty(), "{}, offset {offset}: missing {:?}", info.id, bound.missing);
+            }
+            let types: Vec<&str> = theme.card_types().collect();
+            for t in lighthouse_actions::cards::card_types() {
+                assert!(types.contains(&t.id), "{}: no template for card type {}", info.id, t.id);
+            }
         }
         let _ = (Button::PageRight, InputEvent::ButtonDown(Button::PageRight));
         host.shutdown().await;
@@ -589,14 +596,53 @@ mod tests {
         while let Ok(Some(ev)) = tokio::time::timeout(Duration::from_millis(50), rx.recv()).await {
             host.apply(ev);
         }
+        for info in themes::discover(&[resource("themes")]) {
+            let bound = Theme::load(&info.path).unwrap().bind(&host.theme_state());
+            assert!(bound.missing.is_empty(), "{}: missing {:?}", info.id, bound.missing);
+        }
         let theme = Theme::load(&resource("themes/default/index.html")).unwrap();
         let bound = theme.bind(&host.theme_state());
-        assert!(bound.missing.is_empty(), "missing {:?}", bound.missing);
         if let Ok(path) = std::env::var("LIGHTHOUSE_PREVIEW_PNG") {
             let f = lighthouse_render_blitz::BlitzRenderer::new().render(&bound.html, 800, 480).unwrap();
             image::RgbImage::from_raw(f.width, f.height, f.rgb.clone()).unwrap().save(path).unwrap();
         }
         host.shutdown().await;
+    }
+
+    /// Themes are found by folder, named by their titles; the user's replace shipped ones,
+    /// and the config picks one (falling back to the default).
+    #[test]
+    fn themes_are_found_and_picked() {
+        let dir = std::env::temp_dir().join(format!("lighthouse-themes-{}", std::process::id()));
+        let user = dir.join("user");
+        for (folder, id, html) in [
+            (&dir, "default", "<title>Dark</title>{{view.first}}"),
+            (&dir, "light", "<title>Light</title>"),
+            (&user, "light", "<title>My light</title>"),
+            (&user, "untitled", ""),
+        ] {
+            std::fs::create_dir_all(folder.join(id)).unwrap();
+            std::fs::write(folder.join(id).join("index.html"), html).unwrap();
+        }
+        std::fs::create_dir_all(dir.join("not-a-theme")).unwrap();
+
+        let folders = vec![dir.clone(), user.clone()];
+        let found = themes::discover(&folders);
+        let names: Vec<_> = found.iter().map(|t| (t.id.as_str(), t.name.as_str(), t.user)).collect();
+        assert_eq!(names, [("default", "Dark", false), ("light", "My light", true), ("untitled", "untitled", true)]);
+
+        let mut picker = themes::Picker::new(folders, None);
+        let mut config = Config::load(&resource("config/default.json")).unwrap();
+        assert!(picker.pick(&config).unwrap().is_some());
+        assert_eq!(picker.current(), Some("default"));
+        assert!(picker.pick(&config).unwrap().is_none(), "unchanged: not reloaded");
+        config.theme = Some("light".into());
+        assert!(picker.pick(&config).unwrap().is_some());
+        assert_eq!(picker.current(), Some("light"));
+        config.theme = Some("gone".into());
+        picker.pick(&config).unwrap();
+        assert_eq!(picker.current(), Some("default"), "a missing theme falls back to the default");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

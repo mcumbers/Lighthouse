@@ -44,7 +44,13 @@ changing or pulling plugin code.
 - `--no-device` runs without the Mix Create. The screen is rendered for the settings UI's
   preview only, which is handy for UI and theme work.
 - `--port N` changes the settings UI port, and `--no-api` turns it off.
-- `--theme path/to/index.html` renders a different theme (default: `themes/default/index.html`).
+- **Themes** for the screen: Dark (`themes/default`) and Light (`themes/light`) are shipped;
+  pick one in the settings UI's **Device** panel (saved as `"theme"` in the config). Your own
+  go in `themes` in the config folder (`%APPDATA%\Lighthouse\themes`, macOS:
+  `~/Library/Application Support/Lighthouse/themes`): a folder with an `index.html`, named by
+  its `<title>`. A folder with the same name as a shipped theme replaces it. Start from a copy
+  of `themes/default`, whose header comment documents what a theme can use.
+- `--theme path/to/index.html` always renders that file, whatever the config picks.
 - `--plugins FOLDER` loads plugins from another folder too, e.g. `--plugins examples/plugins`
   for the example Python plugin. See [`docs/plugins.md`](docs/plugins.md).
 - Screen brightness, dimming, screen-off, button lights and picture (JPEG) quality are **device settings**. Set them in the settings UI's **Device** panel, or in the config's `device` section (defaults: brightness 40, dim after 3 min, screen off after 15 min with the lights, quality 100; either timer can be "never").
@@ -93,7 +99,8 @@ Windows builds need the MSVC toolchain (Visual Studio Build Tools, C++ workload)
 | `examples/plugins/counter` | A whole plugin in plain Python, for writing your own |
 | `config/examples/` | Example configs, e.g. `alternate.json` for the Alternate (hold) layer and `cards.json` for a screen layout |
 | `config/default.json` | Default bindings, copied to a new user's config on first run: a Volume group (output and input volume and mute), a column for scrolling and play/pause with an OBS streaming light, one for screen brightness and next track (previous on Alternate) with a clock, Mix as Alternate (hold), the page buttons paging, and four empty columns to page to |
-| `themes/default` | Default theme. Its header comment documents the state a theme can use |
+| `themes/default` | The default (Dark) theme. Its header comment documents the state a theme can use |
+| `themes/light` | The Light theme: the default theme's layout in light colours |
 | `ui/settings` | Settings UI, served by the daemon |
 | `docs/plugins.md` | Installing and writing plugins: `plugin.json`, the protocol, lifecycle, secrets |
 | `docs/` | Brief and findings: [device](docs/spike-findings.md), [renderer](docs/renderer-findings.md), [core loop](docs/core-findings.md) |

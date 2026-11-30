@@ -64,6 +64,10 @@ pub struct Config {
     /// Settings for the device itself (screen brightness, timers, picture quality).
     #[serde(default)]
     pub device: DeviceSettings,
+    /// The screen's theme: a folder name in Lighthouse's `themes` folder or the user's
+    /// (`default` when absent).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<String>,
     /// `mix`, `page_left`, `page_right`.
     #[serde(default)]
     pub global: BTreeMap<String, ControlConfig>,
@@ -453,6 +457,7 @@ fn upgrade_v2(v2: V2) -> Config {
         mode: Mode::Generic,
         mackie: MackieSettings::default(),
         device: v2.device,
+        theme: None,
         global,
         columns,
         modules: BTreeMap::new(),

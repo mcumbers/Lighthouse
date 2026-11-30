@@ -26,7 +26,6 @@ pub struct Settings {
 /// Runs until the state sender is dropped, finishing any in-flight send first.
 pub fn spawn<C: Controller>(
     dev: Arc<C>,
-    theme: Theme,
     mut states: watch::Receiver<State>,
     rt: Handle,
     settings: Settings,
@@ -42,10 +41,20 @@ pub fn spawn<C: Controller>(
             let mut stats = Stats::default();
             let mut last_quality = 0u8;
 
+            let mut theme: Option<Arc<Theme>> = None;
             states.mark_changed(); // draw the initial state immediately
             while rt.block_on(states.changed()).is_ok() {
                 let state = states.borrow_and_update().clone();
                 let t0 = Instant::now();
+
+                // The theme can be switched by a config save: redraw all of it then.
+                let current = settings.shared.theme.read().unwrap().clone();
+                if !theme.as_ref().is_some_and(|t| Arc::ptr_eq(t, &current)) {
+                    theme = Some(current.clone());
+                    shown = None;
+                    warned_missing = false;
+                }
+                let theme = current;
 
                 let bound = theme.bind(&state);
                 if !bound.missing.is_empty() && !warned_missing {

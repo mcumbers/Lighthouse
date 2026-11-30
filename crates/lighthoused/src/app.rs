@@ -105,6 +105,10 @@ pub struct Shared {
     /// Set by the Lighthouse app: brings up its settings window (`POST /api/show-window`,
     /// which a second copy of the app sends instead of starting).
     pub show_window: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
+    /// The screen's theme, which the display loop draws with (switched by config saves).
+    pub theme: RwLock<Arc<lighthouse_core::theme::Theme>>,
+    /// Where themes are found, and which one is loaded.
+    pub themes: Mutex<crate::themes::Picker>,
 }
 
 impl Default for Shared {
@@ -120,6 +124,20 @@ impl Default for Shared {
             mackie: Default::default(),
             media: Default::default(),
             show_window: Default::default(),
+            theme: RwLock::new(Arc::new(lighthouse_core::theme::Theme::from_html(""))),
+            themes: Mutex::new(crate::themes::Picker::new(Vec::new(), None)),
+        }
+    }
+}
+
+impl Shared {
+    /// Switch to the theme `config` names, if that's a change. On a problem the current theme
+    /// stays (and the problem is logged).
+    pub fn apply_theme(&self, config: &Config) {
+        match self.themes.lock().unwrap().pick(config) {
+            Ok(Some(theme)) => *self.theme.write().unwrap() = theme,
+            Ok(None) => {}
+            Err(e) => warn!("{e:#}"),
         }
     }
 }
@@ -189,6 +207,7 @@ impl App {
         let problems = self.host.problems().to_vec();
         info!("config saved and applied ({} columns, {} problem(s))", config.columns.len(), problems.len());
         self.shared.quality.store(config.device.jpeg_quality, Ordering::Relaxed);
+        self.shared.apply_theme(&config);
         *self.shared.config.write().unwrap() = Some(config);
         self.sync_status();
         Ok(problems)

@@ -10,6 +10,7 @@
 //! | `GET /api/plugins` | each plugin: settings form, saved values, which secrets are set, state |
 //! | `PUT /api/plugins/{id}/settings` | save a plugin's settings and restart it: `{ "values": {...} }` |
 //! | `POST /api/options` | a dynamic select's choices: `{ module, action, field, settings }` |
+//! | `GET /api/themes` | the screen themes (shipped and the user's), which is in use, and whether `--theme` fixed one |
 //! | `GET /api/frame.jpg` | the latest rendered screen, for the live preview |
 //! | everything else | the settings UI (`ui/settings`) |
 //!
@@ -53,6 +54,7 @@ pub async fn serve(port: u16, ui_dir: PathBuf, shared: Arc<Shared>, commands: mp
         .route("/api/midi-ports", get(midi_ports))
         .route("/api/config", get(get_config).put(put_config))
         .route("/api/view", axum::routing::put(put_view))
+        .route("/api/themes", get(themes))
         .route("/api/show-window", axum::routing::post(show_window))
         .route("/api/plugins", get(plugins))
         .route("/api/plugins/{id}/settings", axum::routing::put(put_plugin_settings))
@@ -226,6 +228,21 @@ async fn put_view(State(api): State<Api>, Json(view): Json<View>) -> Response {
         Ok(()) => Json(json!({ "ok": true })).into_response(),
         Err(_) => (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "daemon is shutting down" }))).into_response(),
     }
+}
+
+/// The screen themes, looked for afresh each time (so a theme dropped into the user's
+/// folder shows up without a restart).
+async fn themes(State(api): State<Api>) -> Response {
+    let picker = api.shared.themes.lock().unwrap();
+    let list = crate::themes::discover(&picker.folders);
+    let user_folder = picker.folders.last().map(|p| p.display().to_string());
+    Json(json!({
+        "themes": list,
+        "current": picker.current(),
+        "fixed": picker.fixed.is_some(),
+        "user_folder": user_folder,
+    }))
+    .into_response()
 }
 
 /// Bring up the Lighthouse app's settings window (when the daemon runs inside the app).
