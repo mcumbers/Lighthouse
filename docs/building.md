@@ -25,7 +25,7 @@ There are two ways to run it:
 | | Command | |
 |---|---|---|
 | The app | `cargo run --release -p lighthouse-app` | What users get: the tray icon, the settings window, and logs in a file. Debug builds (`cargo run -p lighthouse-app`) also keep a console window with the log |
-| The daemon | `cargo run --release -p lighthoused` | The same engine in a console, without the tray or window. Open the settings at <http://127.0.0.1:4747/> in a browser |
+| The daemon | `cargo run --release -p lighthoused` | The same engine in a console, without the tray or window. Open the settings with the link it prints at startup (`settings UI: http://127.0.0.1:4747/#key=...`) |
 
 `cargo run -p <one>` only rebuilds that one, so run `cargo build --release` again after
 changing a plugin.
@@ -44,6 +44,12 @@ changing a plugin.
 
 Logging: `RUST_LOG=lighthoused=debug` adds detail, including every frame's render and send
 times.
+
+**The settings API's key.** Each time Lighthouse starts, it makes a random key that the
+settings page has to send with every API request, so other programs (including other users'
+on the same computer, which can reach 127.0.0.1 too) can't change the config, which can bind
+"Launch program". The app passes the key to its own window; `lighthoused` puts it in the link
+it prints. A page opened without it, or from an earlier run, says so.
 
 **Stop it cleanly:** Quit from the tray menu, or Ctrl+C (or closing the console window) for
 the daemon. Killing the process while an image is being sent can freeze the Mix Create until

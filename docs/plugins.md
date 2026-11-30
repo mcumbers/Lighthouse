@@ -77,7 +77,7 @@ with the reason.
 {
   "id": "obs",
   "name": "OBS Studio",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "protocol": 1,
   "run": ["lighthouse-obs"],
   "settings": [
@@ -267,7 +267,7 @@ All notifications:
 
 ```jsonc
 // Lighthouse -> plugin
-{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"lighthouse":"0.1.0","protocol":1,"settings":{"url":"ws://127.0.0.1:4455"}}}
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"lighthouse":"1.0.0","protocol":1,"settings":{"url":"ws://127.0.0.1:4455"}}}
 // plugin -> Lighthouse
 {"jsonrpc":"2.0","method":"status","params":{"connected":true,"message":"Connected"}}
 {"jsonrpc":"2.0","id":1,"result":{}}

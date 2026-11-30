@@ -31,6 +31,12 @@
     </div>
   </header>
 
+  <div class="offline" id="locked" hidden>
+    <strong>This page can't reach Lighthouse's settings.</strong>
+    Open them from Lighthouse's tray menu (or, for <code>lighthoused</code>, the link it printed
+    when it started). For your safety, each time Lighthouse starts it only accepts the page it
+    opened itself.
+  </div>
   <div class="offline" id="offline" hidden>
     <strong>Lighthouse isn't running.</strong>
     Start it with <code>cargo run --release -p lighthoused</code>, then this page reconnects by itself.

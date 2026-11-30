@@ -13,8 +13,10 @@ cargo run --release -p lighthoused                # with the Mix Create
 cargo run --release -p lighthoused -- --no-device # without it: preview only
 ```
 
-Then go to <http://127.0.0.1:4747/> (change the port with `--port`). Opening `index.html`
-straight from disk doesn't work, because the page needs the daemon's API.
+Then open the link it prints at startup, `http://127.0.0.1:4747/#key=...` (change the port
+with `--port`). The key is new each run, and the API refuses requests without it; the page
+keeps it for the tab, so reloading works, but a new run needs the new link. Opening
+`index.html` straight from disk doesn't work, because the page needs the daemon's API.
 
 ## What it does
 

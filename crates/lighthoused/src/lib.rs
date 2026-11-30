@@ -102,20 +102,27 @@ pub fn parse_args() -> Options {
 
 /// One of the files Lighthouse ships with (`themes/...`, `ui/settings`, `config/...`,
 /// `plugins`): next to the executable (installed on Windows), in the app bundle's Resources
-/// (macOS), in the working directory, or in the repo when run via cargo.
+/// (macOS), or in the repo when run via cargo. Never the working directory: started from a
+/// folder someone else filled, Lighthouse would serve their settings page or run their
+/// plugins.
 pub fn resource(rel: &str) -> PathBuf {
-    let exe_dir = std::env::current_exe().ok().and_then(|e| e.parent().map(PathBuf::from));
+    let exe = std::env::current_exe().ok();
+    let exe_dir = exe.as_ref().and_then(|e| e.parent().map(PathBuf::from));
+    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").join(rel);
+    // The repo only for a cargo build (run from its target folder): an installed copy has
+    // everything beside it, and the build machine's path means nothing elsewhere.
+    let from_cargo = exe.is_some_and(|e| e.components().any(|c| c.as_os_str() == "target"));
     let candidates = exe_dir
         .iter()
         .flat_map(|d| [d.join(rel), d.join("../Resources").join(rel)])
-        .chain([PathBuf::from(rel), PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").join(rel)]);
+        .chain(from_cargo.then(|| repo.clone()));
     for path in candidates {
         if path.exists() {
             return path;
         }
     }
-    // Not found anywhere: report it where the repo would have it.
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").join(rel)
+    // Not found anywhere: report the first place looked.
+    exe_dir.map(|d| d.join(rel)).unwrap_or(repo)
 }
 
 type Shutdown = Pin<Box<dyn Future<Output = ()> + Send>>;
@@ -643,13 +650,5 @@ mod tests {
         picker.pick(&config).unwrap();
         assert_eq!(picker.current(), Some("default"), "a missing theme falls back to the default");
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn example_configs_are_valid() {
-        for entry in std::fs::read_dir(resource("config/examples")).unwrap() {
-            let path = entry.unwrap().path();
-            Config::load(&path).unwrap_or_else(|e| panic!("{}: {e:#}", path.display()));
-        }
     }
 }

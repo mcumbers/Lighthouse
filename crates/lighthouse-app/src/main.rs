@@ -81,6 +81,8 @@ fn main() {
     }));
 
     let shared = options.shared.clone();
+    // The settings page's address, with the session key the API wants.
+    let settings_url = shared.settings_url(port);
     *shared.show_window.lock().unwrap() = Some(Box::new({
         let proxy = Mutex::new(proxy.clone());
         move || {
@@ -178,7 +180,7 @@ fn main() {
             }
             Event::UserEvent(UserEvent::Menu(e)) => {
                 if e.id == open.id() {
-                    show_settings(target, &mut settings, &mut web_context, port);
+                    show_settings(target, &mut settings, &mut web_context, &settings_url);
                 } else if e.id == login.id() {
                     let on = login.is_checked();
                     if let Err(e) = autostart::set(on) {
@@ -200,9 +202,9 @@ fn main() {
                 button: MouseButton::Left,
                 button_state: MouseButtonState::Up,
                 ..
-            })) if cfg!(windows) => show_settings(target, &mut settings, &mut web_context, port),
+            })) if cfg!(windows) => show_settings(target, &mut settings, &mut web_context, &settings_url),
             Event::UserEvent(UserEvent::Tray(_)) => {}
-            Event::UserEvent(UserEvent::ShowWindow) => show_settings(target, &mut settings, &mut web_context, port),
+            Event::UserEvent(UserEvent::ShowWindow) => show_settings(target, &mut settings, &mut web_context, &settings_url),
             Event::UserEvent(UserEvent::DaemonStopped(error)) => {
                 if let Some(d) = daemon.take() {
                     let _ = d.join();
@@ -241,7 +243,7 @@ fn show_settings(
     target: &EventLoopWindowTarget<UserEvent>,
     settings: &mut Option<(Window, WebView)>,
     web_context: &mut WebContext,
-    port: u16,
+    url: &str,
 ) {
     #[cfg(target_os = "macos")]
     {
@@ -266,7 +268,7 @@ fn show_settings(
         Ok(w) => w,
         Err(e) => return error!("couldn't open the settings window: {e}"),
     };
-    let builder = WebViewBuilder::new_with_web_context(web_context).with_url(format!("http://127.0.0.1:{port}/"));
+    let builder = WebViewBuilder::new_with_web_context(web_context).with_url(url);
     // Windows: keep WebView2's own shortcuts (zoom, reload, find) out of the way.
     #[cfg(windows)]
     let builder = {

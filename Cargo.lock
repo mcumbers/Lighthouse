@@ -2713,7 +2713,7 @@ dependencies = [
 
 [[package]]
 name = "lighthouse-actions"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2727,7 +2727,7 @@ dependencies = [
 
 [[package]]
 name = "lighthouse-app"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "auto-launch",
@@ -2748,7 +2748,7 @@ dependencies = [
 
 [[package]]
 name = "lighthouse-beacn"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "beacn-lib",
@@ -2761,7 +2761,7 @@ dependencies = [
 
 [[package]]
 name = "lighthouse-core"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "image",
@@ -2769,7 +2769,7 @@ dependencies = [
 
 [[package]]
 name = "lighthouse-mackie"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2783,21 +2783,21 @@ dependencies = [
 
 [[package]]
 name = "lighthouse-obs"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
  "futures-util",
  "lighthouse-plugin",
  "serde_json",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "tokio",
  "tokio-tungstenite",
 ]
 
 [[package]]
 name = "lighthouse-plugin"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2810,7 +2810,7 @@ dependencies = [
 
 [[package]]
 name = "lighthouse-render-blitz"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "anyrender",
@@ -2826,7 +2826,7 @@ dependencies = [
 
 [[package]]
 name = "lighthouse-system"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2846,12 +2846,13 @@ dependencies = [
 
 [[package]]
 name = "lighthoused"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "async-trait",
  "axum",
  "dirs 6.0.0",
+ "getrandom 0.2.17",
  "image",
  "keyring",
  "lighthouse-actions",
@@ -4448,9 +4449,9 @@ dependencies = [
 
 [[package]]
 name = "sha2"
-version = "0.11.2"
+version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5b0e5c7d67bc53f435386b2130fdc900488c5703770f6d8a4633060e34288a27"
+checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.1",

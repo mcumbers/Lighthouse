@@ -109,6 +109,10 @@ pub struct Shared {
     pub theme: RwLock<Arc<lighthouse_core::theme::Theme>>,
     /// Where themes are found, and which one is loaded.
     pub themes: Mutex<crate::themes::Picker>,
+    /// The settings API's key, new each time Lighthouse starts: every API request must carry
+    /// it (see api.rs). The app hands it to its settings window; `lighthoused` prints a link
+    /// with it.
+    pub key: String,
 }
 
 impl Default for Shared {
@@ -126,11 +130,25 @@ impl Default for Shared {
             show_window: Default::default(),
             theme: RwLock::new(Arc::new(lighthouse_core::theme::Theme::from_html(""))),
             themes: Mutex::new(crate::themes::Picker::new(Vec::new(), None)),
+            key: new_key(),
         }
     }
 }
 
+/// 32 random bytes as hex.
+fn new_key() -> String {
+    let mut bytes = [0u8; 32];
+    getrandom::getrandom(&mut bytes).expect("the system's random number generator");
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 impl Shared {
+    /// The settings page's address, with the key in the fragment (which browsers never send
+    /// anywhere: the page reads it and sends it as a header).
+    pub fn settings_url(&self, port: u16) -> String {
+        format!("http://127.0.0.1:{port}/#key={}", self.key)
+    }
+
     /// Switch to the theme `config` names, if that's a change. On a problem the current theme
     /// stays (and the problem is logged).
     pub fn apply_theme(&self, config: &Config) {

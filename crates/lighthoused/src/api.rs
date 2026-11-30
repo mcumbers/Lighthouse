@@ -14,12 +14,19 @@
 //! | `GET /api/frame.jpg` | the latest rendered screen, for the live preview |
 //! | everything else | the settings UI (`ui/settings`) |
 //!
-//! **Only this machine's own settings page may use it.** The config can bind "launch program",
-//! so a request that changes it is accepted only if:
-//! - its `Host` is `127.0.0.1:<port>` or `localhost:<port>` (blocks DNS rebinding, where a
+//! **Only this user's own settings page may use it.** The config can bind "launch program",
+//! so:
+//! - every `/api/` request (but `show-window`, which only brings up the app's window) must
+//!   carry the session key in an `X-Lighthouse-Key` header. The key is random and new each
+//!   time Lighthouse starts; only the app's settings window and the link `lighthoused` prints
+//!   have it. This keeps out other programs, including other users' on the same computer,
+//!   which can reach 127.0.0.1 too;
+//! - its `Host` must be `127.0.0.1:<port>` or `localhost:<port>` (blocks DNS rebinding, where a
 //!   web page's own domain is pointed at 127.0.0.1);
-//! - any `Origin` matches that host (blocks other web pages);
-//! - it is `application/json` (forces a CORS preflight, which this server never approves).
+//! - a request that changes something must have no `Origin`, or this one (blocks other web
+//!   pages), and be `application/json` (forces a CORS preflight, which this server never
+//!   approves);
+//! - no other page may show this one in a frame (blocks clickjacking).
 
 use crate::app::{Command, Shared};
 use axum::Router;
@@ -46,6 +53,7 @@ struct Api {
 }
 
 pub async fn serve(port: u16, ui_dir: PathBuf, shared: Arc<Shared>, commands: mpsc::Sender<Command>) -> anyhow::Result<()> {
+    let url = shared.settings_url(port);
     let api = Api { shared, commands, port };
     let app = Router::new()
         .route("/api/status", get(status))
@@ -66,13 +74,22 @@ pub async fn serve(port: u16, ui_dir: PathBuf, shared: Arc<Shared>, commands: mp
 
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    info!("settings UI: http://127.0.0.1:{port}/");
+    info!("settings UI: {}", url);
     axum::serve(listener, app).await?;
     Ok(())
 }
 
 fn forbidden(why: &str) -> Response {
     (StatusCode::FORBIDDEN, Json(json!({ "error": why }))).into_response()
+}
+
+/// The header the settings page sends the session key in.
+const KEY_HEADER: &str = "x-lighthouse-key";
+
+/// Compare without stopping at the first difference, so the time taken says nothing about
+/// how much of a guess was right.
+fn same_key(given: &[u8], key: &[u8]) -> bool {
+    given.len() == key.len() && given.iter().zip(key).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
 }
 
 /// See the module docs: only this machine's own settings page may use the API.
@@ -82,6 +99,17 @@ async fn guard(State(api): State<Api>, req: Request, next: Next) -> Response {
     let allowed_hosts = [format!("127.0.0.1:{}", api.port), format!("localhost:{}", api.port)];
     if !allowed_hosts.iter().any(|h| h == host) {
         return forbidden("unexpected Host header");
+    }
+    let path = req.uri().path();
+    if path.starts_with("/api/") && path != "/api/show-window" {
+        let given = headers.get(KEY_HEADER).map(|v| v.as_bytes()).unwrap_or_default();
+        if !same_key(given, api.shared.key.as_bytes()) {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({ "error": "open the settings from Lighthouse (its tray menu, or the link it printed)", "locked": true })),
+            )
+                .into_response();
+        }
     }
     if req.method() != Method::GET && req.method() != Method::HEAD {
         if let Some(origin) = headers.get(header::ORIGIN).and_then(|o| o.to_str().ok())
@@ -97,7 +125,12 @@ async fn guard(State(api): State<Api>, req: Request, next: Next) -> Response {
             return forbidden("changes must be sent as application/json");
         }
     }
-    next.run(req).await
+    let mut response = next.run(req).await;
+    let h = response.headers_mut();
+    h.insert(header::X_FRAME_OPTIONS, header::HeaderValue::from_static("DENY"));
+    h.insert(header::CONTENT_SECURITY_POLICY, header::HeaderValue::from_static("frame-ancestors 'none'"));
+    h.insert(header::REFERRER_POLICY, header::HeaderValue::from_static("no-referrer"));
+    response
 }
 
 async fn status(State(api): State<Api>) -> Response {

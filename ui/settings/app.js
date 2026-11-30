@@ -1,5 +1,7 @@
 // Lighthouse settings UI. Served by the daemon (lighthoused) on http://127.0.0.1:4747/ and
-// talks to its API on the same origin:
+// talks to its API on the same origin. Every API call carries the session key (header
+// X-Lighthouse-Key), which Lighthouse puts in the page address's fragment (#key=...): the
+// page keeps it for this tab and takes it out of the address.
 //
 //   GET /api/status     device, page, skipped bindings, config path
 //   GET /api/themes     screen themes (shipped and the user's) and which is in use
@@ -16,7 +18,7 @@
 //
 // Edits happen on a working copy of the config, which is saved to the daemon half a second
 // after the last change; the daemon applies it immediately. The last five saved changes can be
-// undone. See docs/actions-design.md for the config format.
+// undone.
 
 (() => {
   "use strict";
@@ -78,14 +80,34 @@
 
   // ---------- API ----------
 
+  // The session key: from the address (#key=...) when Lighthouse opens this page, then kept
+  // for this tab, so reloading works. A new Lighthouse session needs the new link.
+  const KEY_STORE = "lighthouse-key";
+  {
+    const fromAddress = new URLSearchParams(location.hash.slice(1)).get("key");
+    if (fromAddress) {
+      sessionStorage.setItem(KEY_STORE, fromAddress);
+      history.replaceState(null, "", location.pathname + location.search);
+    }
+  }
+  const keyHeader = () => ({ "X-Lighthouse-Key": sessionStorage.getItem(KEY_STORE) || "" });
+
   async function api(path, options = {}) {
     const res = await fetch(path, {
       ...options,
-      headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+      headers: { "Content-Type": "application/json", ...keyHeader(), ...(options.headers || {}) },
     });
     const body = res.headers.get("content-type")?.includes("json") ? await res.json() : null;
+    if (res.status === 401) setLocked(true);
     if (!res.ok) throw new Error(body?.error || `${res.status} ${res.statusText}`);
+    setLocked(false);
     return body;
+  }
+
+  /** Lighthouse is running, but this page doesn't have its current key. */
+  function setLocked(locked) {
+    $("#locked").hidden = !locked;
+    if (locked) $("#offline").hidden = true;
   }
 
   async function loadAll() {
@@ -343,7 +365,8 @@
     const d = state.status?.device;
     box.classList.toggle("connected", state.online && !!d && !d.preview_only);
     box.classList.toggle("preview", state.online && !!d?.preview_only);
-    if (!state.online) text.textContent = "Lighthouse isn't running";
+    if (!$("#locked").hidden) text.textContent = "Needs the link from Lighthouse";
+    else if (!state.online) text.textContent = "Lighthouse isn't running";
     else if (!d) text.textContent = "Waiting for the Mix Create…";
     else if (d.preview_only) text.textContent = "Preview only (no device)";
     else text.textContent = `${d.name} connected · firmware ${d.firmware}`;
@@ -1385,7 +1408,7 @@
     if (previewBusy || document.hidden || !state.online || !state.status?.device) return;
     previewBusy = true;
     try {
-      const res = await fetch(`/api/frame.jpg?t=${Date.now()}`, { cache: "no-store" });
+      const res = await fetch(`/api/frame.jpg?t=${Date.now()}`, { cache: "no-store", headers: keyHeader() });
       if (res.ok) {
         const img = $("#live");
         const old = img.src;
@@ -1405,7 +1428,7 @@
 
   function setOnline(online) {
     state.online = online;
-    $("#offline").hidden = online;
+    $("#offline").hidden = online || !$("#locked").hidden;
     document.body.classList.toggle("offline-mode", !online);
   }
 
