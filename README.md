@@ -58,16 +58,12 @@ include:
 How the screen looks is an HTML and CSS theme. Dark and Light are included, and you pick one in
 the settings window's Device panel. To make your own, copy a theme's folder into `themes` in
 Lighthouse's config folder (`%APPDATA%\Lighthouse` on Windows, `~/Library/Application
-Support/Lighthouse` on macOS) and give it a new `<title>`. The comment at the top of
-`themes/default/index.html` lists everything a theme can show.
+Support/Lighthouse` on macOS) and give it a new `<title>`. See
+[`docs/themes.md`](docs/themes.md) for everything a theme can show.
 
 ## Lightweight
 
-Lighthouse is written in Rust and draws the screen itself with
-[Blitz](https://github.com/DioxusLabs/blitz), a small HTML/CSS renderer, so there's no browser
-running in the background. It sends only the parts of the screen that changed, and a quick spin
-of a knob turns into one redraw instead of a queue of them. The settings window uses your
-system's built-in web view, and only while it's open.
+Lighthouse is written in Rust and draws the screen itself with [Blitz](https://github.com/DioxusLabs/blitz). It was written from the ground up to be lightweight and performant. Lighthouse won't bog your system down. In testing, it uses only about 35MB of Memory with the default config. Lighthouse also intentionally avoids re-rendering or re-drawing the screen on the Mix Create unless changes actually happen.
 
 ## DAW Control mode (experimental)
 

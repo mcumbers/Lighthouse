@@ -1,63 +1,75 @@
 # Plugins
 
-A plugin adds actions to Lighthouse from a separate program: an integration with OBS, Home
-Assistant, or anything else. Plugins can be written in any language. Lighthouse runs each one
-as a child process and talks to it over its stdin and stdout.
+A plugin adds actions to Lighthouse: things a knob or button can do, such as switching OBS
+scenes or dimming a smart light. It's a separate program, written in any language, that
+Lighthouse starts and talks to over its standard input and output. Plugin actions appear in the
+settings window next to the built-in ones and behave the same way.
 
-Plugins appear in the settings UI next to the built-in actions, and they work the same way:
-- a plugin receives presses, releases and knob turns for its bindings;
-- it reports **feedback** (a value, label, text, on/off state, LED colour), which Lighthouse
-  shows on the screen and the button lights.
+This document is the reference for writing one. For the screen side (showing a plugin's
+values), see [`themes.md`](themes.md).
 
-See [`actions-design.md`](actions-design.md) for the concepts (modules, actions, bindings,
-feedback).
+## What a plugin can do
 
-## Installing
+- **Offer actions** for knobs (turn, press, or the whole knob) and buttons, each with its own
+  settings form.
+- **Receive input:** presses, releases and knob turns for every place its actions are bound.
+- **Report feedback** for each binding: a value, label, text, on/off state, a button light
+  colour, and extra data for themes. Lighthouse shows it on the screen and the button lights.
+- **Publish values** of its own, such as a stream's duration or the current scene, for screen
+  cards to show.
+- **Report its connection** to whatever it controls (connected or not, with a message).
+- **Fill in choices** for a settings dropdown at runtime, such as the scenes OBS has.
+- **Keep the device awake**, or wake it, when something important happens.
+- **Have its own settings**, including passwords, which Lighthouse keeps in the system keychain.
 
-A plugin is a folder holding a `plugin.json`. Lighthouse looks for plugin folders in:
+## Quick start
 
-1. the `plugins` folder shipped with Lighthouse (in this repo: `plugins/`);
-2. `plugins` in your Lighthouse config folder: `%APPDATA%\Lighthouse\plugins` on Windows,
+A plugin is a folder with a `plugin.json` and a program:
+
+```
+counter/
+  plugin.json
+  counter.py
+```
+
+```json
+{
+  "id": "counter",
+  "name": "Counter",
+  "protocol": 1,
+  "run": ["python", "counter.py"],
+  "actions": [
+    { "id": "count", "name": "Count", "controls": ["knob", "knob_turn"],
+      "feedback": { "value": { "min": 0, "max": 100 }, "text": true } }
+  ]
+}
+```
+
+The program reads one JSON message per line from stdin, and writes one per line to stdout.
+[`examples/plugins/counter`](../examples/plugins/counter) is a complete plugin in plain
+Python with no dependencies. To try it from the repo:
+
+```
+cargo run --release -p lighthoused -- --plugins examples/plugins
+```
+
+Then bind **Counter (example) → Count** to a knob in the settings window.
+
+## Where plugins live
+
+Lighthouse looks for plugin folders, each holding a `plugin.json`, in:
+
+1. the `plugins` folder that ships with Lighthouse (`plugins/` in this repo);
+2. `plugins` in the config folder: `%APPDATA%\Lighthouse\plugins` on Windows,
    `~/Library/Application Support/Lighthouse/plugins` on macOS;
-3. each folder given with `--plugins FOLDER` (repeatable).
+3. each folder given with `--plugins FOLDER` (it can be repeated).
 
-If two folders have a plugin with the same id, the later one wins, so your own copy replaces a
-shipped one. Restart Lighthouse after adding or removing a plugin.
+When two folders have a plugin with the same `id`, the later one wins, so your own copy
+replaces a shipped one. Plugins are found when Lighthouse starts: restart it after adding or
+removing one. Folders that can't be loaded are listed in the settings window's Plugins panel,
+with the reason.
 
-Plugins run with your permissions, like Stream Deck plugins. Only install ones you trust.
-
-## Settings and secrets
-
-A plugin declares its own settings form, such as a server address and a password. Edit it
-in the settings UI's **Plugins** panel.
-
-- **Saving restarts that plugin** with the new settings. Nothing else restarts.
-- Ordinary values are saved in the config file under `modules.<id>`.
-- **Fields of type `secret`** (passwords, tokens) are kept in the OS keychain: Credential
-  Manager on Windows, the login keychain on macOS. They are never written to the config file
-  and never sent back to the settings page. The keychain entry's service is `Lighthouse` and
-  its account is `<plugin id>.<field>`.
-  - On macOS, saving, reading and forgetting a secret worked without a keychain prompt when
-    tested. A rebuilt program could still be asked once for access, because macOS ties a
-    keychain entry to the program that created it.
-
-## Lifecycle
-
-**Plugin processes outlive config saves.** Saving a config doesn't restart plugins. The new
-bindings are sent to the running process, so connections such as OBS's stay up.
-
-| Event | What happens |
-|---|---|
-| Lighthouse starts | Each plugin starts and gets `initialize`, then a `binding.added` for each of its bindings |
-| A config is saved | The plugin gets `binding.added` for the new bindings and `binding.removed` for the ones that are gone. An id it already had may be added again, which is a replace |
-| It crashes or exits | It is restarted after 1 s, then 2, 4, up to 30 s between tries. The delay resets after it has run for a minute. Each restart replays every binding. Meanwhile the module shows as disconnected, with the reason, and its published values are cleared |
-| Its settings are saved | It gets `shutdown` and is started again at once with the new settings |
-| Lighthouse stops | It gets `shutdown`. Two seconds later its stdin is closed, and it is ended if it's still running |
-
-**Exit when stdin closes.** If Lighthouse is killed, no `shutdown` arrives, so treat end of
-input as the signal to exit.
-
-Logs go to **stderr**. Each line lands in Lighthouse's log, tagged with the plugin's id.
+**Plugins run with your permissions.** Only install ones you trust.
 
 ## plugin.json
 
@@ -80,41 +92,100 @@ Logs go to **stderr**. Each line lands in Lighthouse's log, tagged with the plug
       "settings": [{ "key": "scene", "label": "Scene", "type": "select", "options": "dynamic" }],
       "feedback": { "label": true, "text": true, "active": true }
     }
+  ],
+  "data": [
+    { "key": "stream.duration", "label": "Stream time", "type": "duration" }
   ]
+}
+```
+
+| Field | Required | |
+|---|---|---|
+| `id` | yes | Letters, digits, `-` and `_`. Actions are referred to as `<id>.<action>`. `lighthouse`, `local` and `system` are taken; avoid `mackie` and `media` too, which Lighthouse uses internally |
+| `name` | yes | Shown in the settings window |
+| `version` | no | Shown in the Plugins panel |
+| `protocol` | yes | `1`. A plugin with any other number isn't loaded |
+| `run` | yes | The program and its arguments, run in the plugin's folder (see below) |
+| `settings` | no | The plugin's own settings form ([form fields](#form-fields)). The values arrive in `initialize` |
+| `actions` | yes | What can be bound ([actions](#actions)). Can be empty for a plugin that only publishes values |
+| `data` | no | Values the plugin publishes for cards ([published values](#published-values)) |
+
+**`run`:** a path (`./run.sh`, `bin/tool`) is relative to the plugin's folder. A bare name
+(`lighthouse-obs`) is looked for in the plugin's folder, then next to the Lighthouse
+executable (where plugins built and shipped with Lighthouse are), then on the `PATH`.
+Interpreters work too: `["python", "main.py"]`, `["node", "index.js"]`. On Windows the
+program runs without a console window.
+
+### Actions
+
+```json
+{
+  "id": "volume",
+  "name": "Audio source volume",
+  "controls": ["knob", "knob_turn"],
+  "settings": [
+    { "key": "input", "label": "Audio source", "type": "select", "options": "dynamic" },
+    { "key": "step", "label": "Step per tick", "type": "number", "default": 2, "min": 1, "max": 20 }
+  ],
+  "feedback": {
+    "value": { "min": 0, "max": 100, "optimistic": true, "per_tick": 2, "per_tick_setting": "step" },
+    "label": true, "text": true, "active": true
+  }
 }
 ```
 
 | Field | |
 |---|---|
-| `id` | Letters, digits, `-` and `_`. Actions are bound as `<id>.<action>`. `lighthouse`, `local` and `system` are taken |
-| `protocol` | Must be `1` |
-| `run` | The program and its arguments, started in the plugin's folder. A path (`./run.sh`, `bin/tool`) is relative to the folder. A bare name is looked for in the folder, then next to the Lighthouse executable (where plugins built with Lighthouse end up), then on the PATH. `["python", "main.py"]` works too |
-| `settings` | The plugin's own settings form; its values arrive in `initialize` |
-| `actions` | What can be bound, in the same format as built-in modules' manifests ([`actions-design.md`](actions-design.md), "What a module declares") |
-| `data` | Optional: values the plugin publishes for cards to show, not tied to any knob or button (see below) |
-
-**Form fields** (`settings` of the plugin and of each action):
-- **Types:** `text`, `number`, `select`, `checkbox`, `colour`, `secret`.
-- **Optional keys:** `label`, `default`, `placeholder`, `min`/`max`/`step`, `when` (show
-  only when another field has one of the listed values) and `suggestions` (a text field's
-  hints).
-- **Select options:** a select lists its choices in `options` (`[{ "value", "label" }]`).
-  `"options": "dynamic"` asks the plugin instead (the `options` request), so it can list
-  things such as OBS's scenes.
+| `id`, `name` | The action's id within the plugin, and its name in the settings window |
+| `controls` | Where it can be bound (below) |
+| `settings` | The form shown for each binding ([form fields](#form-fields)). The values arrive in `binding.added` |
+| `feedback` | Which feedback fields the action reports (below) |
 
 **Controls:**
-- `button`: the mute, Mix and page buttons;
-- `knob_turn`, `knob_press`: half a knob;
-- `knob`: the whole knob, where one binding gets turns and presses and drives the knob's
-  display.
 
-**Feedback.** `feedback` says which fields an action reports. `value` gives a range:
-`{ "min", "max", "optimistic", "per_tick", "per_tick_setting" }`. With `optimistic`, the
-screen moves the value as soon as the knob turns, before the plugin answers.
+| Control | Gets |
+|---|---|
+| `button` | Presses and releases of a button: the four mute buttons, Mix, page left and right |
+| `knob_turn` | Turns of a knob, while something else can be bound to its press |
+| `knob_press` | Presses and releases of a knob, while something else can be bound to its turn |
+| `knob` | The whole knob: turns and presses go to one binding, and its value drives the knob's card |
 
-**Published values.** `data` lists values the plugin knows about on its own, such as OBS's
-current scene or how long it's been streaming. Screen cards (Value, Meter and Status) can show
-any of them; the settings UI lists them under the plugin's name.
+**Feedback** lists what the action reports, so the settings window and cards know what to
+expect: `label`, `text`, `active` and `colour` are `true` or `false` (the default), and
+`value` describes the action's value:
+
+| `value` field | |
+|---|---|
+| `min`, `max` | The range of the values the plugin reports. The screen shows it as 0-100% |
+| `optimistic` | Move the value on screen as soon as the knob turns, before the plugin answers. Keeps knobs responsive over slow connections; the plugin's next report corrects it |
+| `per_tick` | How far one knob step moves an optimistic value (default 1) |
+| `per_tick_setting` | A binding setting that overrides `per_tick`, such as a "step" field |
+
+### Form fields
+
+The plugin's `settings` and each action's `settings` are lists of fields:
+
+```json
+{ "key": "scene", "label": "Scene", "type": "select", "options": "dynamic" }
+```
+
+| Key | |
+|---|---|
+| `key` | The value's name in the settings object the plugin receives |
+| `label` | The field's label |
+| `type` | `text`, `number`, `select`, `checkbox`, `colour` (`"#rrggbb"`) or `secret` (plugin settings only; see [settings and secrets](#settings-and-secrets)) |
+| `default` | The value until the user changes it |
+| `placeholder` | Hint text in an empty text field |
+| `min`, `max`, `step` | Limits for a number |
+| `options` | A select's choices, `[{ "value": "...", "label": "..." }]`, or `"dynamic"` to ask the plugin (the `options` request); the form has a button to ask again |
+| `suggestions` | A list of values a text field offers while typing |
+| `when` | Show the field only when other fields have certain values: `{ "mode": ["app", "device"] }` |
+
+### Published values
+
+`data` lists values the plugin knows on its own, not tied to a knob or button, such as OBS's
+current scene or how long it's been streaming. Value, Meter and Status cards can show any of
+them; the settings window lists them under the plugin's name.
 
 ```json
 "data": [
@@ -125,47 +196,74 @@ any of them; the settings UI lists them under the plugin's name.
 ]
 ```
 
-- **`key`:** letters, digits, `.`, `_` and `-`. A card refers to it as `<plugin id>.<key>`,
-  e.g. `obs.stream.duration`.
-- **`type`:** `text` (the default), `number`, `bool` or `duration` (seconds, shown as
-  `1:02:05` or `4:05`).
-- **Numbers:** `unit` is shown after the value, `decimals` sets the decimal places (default
-  0), and `min`/`max` give the range a Meter card fills (default 0-100).
+| Field | |
+|---|---|
+| `key` | Letters, digits, `.`, `_` and `-`. Cards and themes refer to it as `<plugin id>.<key>`, e.g. `obs.stream.duration` |
+| `label` | Its name in the settings window, and a card's default label |
+| `type` | `text` (the default), `number`, `bool` (shown as On / Off) or `duration` (seconds, shown as `4:05` or `1:02:05`) |
+| `unit` | Shown after a number, such as `%` or `fps` |
+| `decimals` | Decimal places for a number (default 0) |
+| `min`, `max` | The range a Meter card fills (default 0-100) |
 
-Send values with the `data` notification below, whenever they change. Send `null` for a value
-that no longer means anything, such as when the plugin loses its service: cards then show a
-dash. Lighthouse keeps the latest of each, so a value sent once stays shown.
+Send values with the `data` notification whenever they change.
 
 ## Protocol
 
-JSON-RPC 2.0, one JSON object per line, UTF-8. Requests carry an `id` and need a response;
-notifications don't. Binding ids are opaque strings, such as `c3.dial.knob`; keep them only to
-report feedback.
+[JSON-RPC 2.0](https://www.jsonrpc.org/specification), one JSON object per line in UTF-8, on
+the plugin's stdin (from Lighthouse) and stdout (to Lighthouse). Flush after every line.
+Requests carry an `id` and need a response; notifications don't. Anything the plugin writes to
+**stderr** goes into Lighthouse's log, tagged with its id, so log there, never to stdout.
 
-**Lighthouse to the plugin:**
+**Binding ids** are opaque strings that name one place an action is bound, such as
+`c3.dial.knob` or `g.mix.press`. Keep them only to send feedback; don't parse them.
 
-| Method | Kind | Params | Reply |
+### Lighthouse to the plugin
+
+| Method | Kind | Params | What to do |
 |---|---|---|---|
-| `initialize` | request | `{ lighthouse, protocol, settings }` | `{}`, or an error to give up (prefer reporting a `status` and carrying on) |
-| `binding.added` | notification | `{ binding, action, control, settings }` | Report the binding's current state with `feedback` |
-| `binding.removed` | notification | `{ binding }` | |
-| `binding.visible` / `binding.hidden` | notification | `{ binding }` | Its column scrolled onto or off the screen. Optional to use |
-| `press` / `release` | notification | `{ binding }` | |
-| `turn` | request | `{ binding, delta }` | `{}` once handled. Turns that happen meanwhile are added together and sent as one, so a slow network call never builds a backlog. Positive is clockwise |
-| `options` | request | `{ action, field, settings }` | `[{ "value", "label" }]` for a dynamic select. `settings` holds the binding's fields as entered so far |
-| `shutdown` | request | `{}` | `{}`, then exit |
+| `initialize` | request | `{ lighthouse, protocol, settings }` | Reply `{}`. `settings` holds the plugin's settings form values, secrets included. Reply with an error only to give up entirely: prefer reporting a `status` and carrying on |
+| `binding.added` | notification | `{ binding, action, control, settings }` | One of your actions was bound: `action` is its id, `control` one of the controls above, `settings` its form values. Report its current state with `feedback`. An id you already have may be added again, which replaces it |
+| `binding.removed` | notification | `{ binding }` | Forget it |
+| `binding.visible`, `binding.hidden` | notification | `{ binding }` | Its column scrolled onto or off the screen. Optional: useful to stop polling for something nobody can see |
+| `press`, `release` | notification | `{ binding }` | A button or knob was pressed or let go |
+| `turn` | request | `{ binding, delta }` | A knob turned `delta` steps (positive is clockwise; fast turns give bigger steps). Reply `{}` once handled. Turns that arrive meanwhile are added together and sent as one, so a slow network call never builds a backlog |
+| `options` | request | `{ action, field, settings }` | Reply with `[{ "value", "label" }]` for a `"dynamic"` select. `settings` holds the binding's form as filled in so far, for choices that depend on another field |
+| `shutdown` | request | `{}` | Reply `{}`, then exit |
 
-**The plugin to Lighthouse** (all notifications):
+### The plugin to Lighthouse
+
+All notifications:
 
 | Method | Params | |
 |---|---|---|
-| `feedback` | `{ binding, value?, label?, text?, active?, colour?, data? }` | Only the fields given change. `colour` is `"#rrggbb"`, for the light of the button the binding is on. `data` holds anything else for themes, e.g. `{ "muted": true }` |
-| `status` | `{ connected, message? }` | The plugin's own connection (to OBS, a server, ...), shown in the settings UI and to themes as `module.<id>.connected` / `.message` |
+| `feedback` | `{ binding, value?, label?, text?, active?, colour?, data? }` | The binding's state. Only the fields given change; the rest keep their last values |
+| `status` | `{ connected, message? }` | The plugin's own connection (to OBS, a server, ...). Shown in the Plugins panel, and to themes |
+| `data` | `{ values: { key: value } }` | New values for keys declared in `data`; only the changed ones are needed. `null` clears one: cards then show a dash |
 | `wake` | `{}` | Wake the device from dimming or screen-off |
-| `keep_awake` | `{ reason, on }` | Hold or release a request that stops the device dimming or turning its screen off. Released automatically if the plugin stops |
-| `data` | `{ values: { key: value } }` | New values for keys declared in `data` (only the ones that changed are needed). `null` clears one. All of them are cleared if the plugin stops. The screen always shows the latest, so more than about 15 updates a second is wasted |
+| `keep_awake` | `{ reason, on }` | Ask the device not to dim or turn its screen off (`on: true`) until released (`on: false`). `reason` tells requests apart and shows in the log |
 
-A session, abridged:
+**Feedback fields:**
+
+| Field | | Where it shows |
+|---|---|---|
+| `value` | A number in the action's `value` range | Rings, knobs and meters, as 0-100% |
+| `label` | A short name, such as a scene or source name | The card's title. A label the user typed in the settings window wins |
+| `text` | A status line, such as `-8.1 dB` or `Recording` | Under the value; inside a ring |
+| `active` | On or off, such as recording or live | The card's highlight |
+| `colour` | `"#rrggbb"` | The light of the button the binding is on |
+| `data` | An object of anything else, such as `{ "muted": true }` | Themes, as `<control>.data.<key>`. `muted: true` marks the card as muted |
+
+### Errors and timeouts
+
+- Reply to a request you can't do with a JSON-RPC error, such as
+  `{"code": -32000, "message": "OBS isn't running"}`. For `options`, the message shows in
+  the settings window.
+- Unknown methods should get `-32601` (method not found); Lighthouse ignores notifications it
+  doesn't know, so newer plugins degrade gracefully.
+- `initialize` must be answered within 10 seconds, other requests within 10. A `turn` that
+  isn't answered within 5 seconds is treated as done, and the next one is sent.
+
+### An example session
 
 ```jsonc
 // Lighthouse -> plugin
@@ -186,18 +284,112 @@ A session, abridged:
 {"jsonrpc":"2.0","id":3,"result":{}}
 ```
 
-## Writing one
+## Lifecycle
 
-- **Rust:** use the [`lighthouse-plugin`](../crates/lighthouse-plugin) crate. Implement its
-  `Plugin` trait and call `lighthouse_plugin::run` from `main`. The OBS plugin
-  ([`plugins/obs`](../plugins/obs)) is a complete example. Workspace plugins build with
-  `cargo build --release` and land next to `lighthoused`, where `run` finds them by name.
-- **Any other language:** read lines from stdin, write lines to stdout, and flush after each
-  one. [`examples/plugins/counter`](../examples/plugins/counter) is a whole plugin in about
-  sixty lines of standard-library Python. Try it with
-  `cargo run --release -p lighthoused -- --plugins examples/plugins`, then bind
-  "Counter (example) > Count" to a knob.
+**Plugins keep running across config changes.** Saving a layout in the settings window
+doesn't restart them: the new bindings are sent to the running process, so connections stay
+up.
 
-The protocol is tested end to end in `crates/lighthouse-plugin/tests/host.rs`: turns and
-feedback through a real host, a new host taking over without a restart, crash recovery and
-settings changes.
+| When | What happens |
+|---|---|
+| Lighthouse starts | Each plugin is started and gets `initialize`, then a `binding.added` for each of its bindings |
+| The user saves a layout | `binding.added` for new and changed bindings, `binding.removed` for ones that are gone |
+| The user saves the plugin's settings | It gets `shutdown` and is started again at once with the new settings. Nothing else restarts |
+| It crashes or exits | It's restarted after 1 second, then 2, 4, and so on up to 30 seconds between tries; the delay resets once it has run for a minute. Each restart replays every binding. Meanwhile it shows as disconnected, with the reason, its published values are cleared and its `keep_awake` requests are released |
+| Lighthouse stops | It gets `shutdown`. Two seconds later its stdin is closed, and it's ended if it's still running |
+
+**Exit when stdin closes.** If Lighthouse is killed, no `shutdown` arrives; end of input is
+the signal to exit.
+
+**Send values when they change, not on a timer.** The screen always shows the latest, so
+updates faster than about 15 a second are wasted.
+
+## Settings and secrets
+
+The plugin's `settings` form appears in the settings window's **Plugins** panel. Saving it
+restarts the plugin with the new values, which arrive in `initialize`.
+
+- Ordinary values are saved in Lighthouse's config file, under `modules.<plugin id>`.
+- **`secret` fields** (passwords, tokens) are kept in the system keychain: Credential Manager
+  on Windows, the login keychain on macOS. They're never written to the config file and never
+  sent back to the settings window, which only shows whether one is set. The keychain entry's
+  service is `Lighthouse` and its account `<plugin id>.<field key>`. The plugin receives the
+  value in `initialize` like any other setting.
+
+## What themes see
+
+Everything a plugin reports is available to the screen's theme:
+
+| | Theme state |
+|---|---|
+| A binding's feedback | `<control>.value`, `.label`, `.text`, `.active`, `.data.<key>` for the control it's bound to, and the same on any card showing that control |
+| Published values | `data.<plugin id>.<key>`, and `card.display` on a card showing it |
+| Connection | `module.<plugin id>.connected` and `.message` |
+
+See [`themes.md`](themes.md) for the full list.
+
+## Writing a plugin in Rust
+
+The [`lighthouse-plugin`](../crates/lighthouse-plugin) crate handles the protocol. Implement
+its `Plugin` trait (every method has a default, so implement only what you need) and call
+`lighthouse_plugin::run` from `main`:
+
+```rust
+use lighthouse_plugin::{Binding, Feedback, Host, Plugin, async_trait};
+
+#[derive(Default)]
+struct Counter { count: i64 }
+
+#[async_trait]
+impl Plugin for Counter {
+    async fn binding_added(&mut self, b: Binding, host: &Host) {
+        host.feedback(&b.id, Feedback { value: Some(self.count as f64), ..Default::default() });
+    }
+    async fn turn(&mut self, binding: &str, delta: i32, host: &Host) {
+        self.count += delta as i64;
+        host.feedback(binding, Feedback { value: Some(self.count as f64), ..Default::default() });
+    }
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    lighthouse_plugin::run(Counter::default()).await
+}
+```
+
+- **`Plugin` methods:** `initialize`, `binding_added`, `binding_removed`, `visible`,
+  `hidden`, `press`, `release`, `turn`, `options` and `shutdown`, one per message above.
+  They run one at a time; knob turns that arrive during a slow one are added together.
+- **`Host`:** `feedback`, `status`, `data`, `wake` and `keep_awake`. It can be cloned into a
+  task for things that happen on their own, such as events from a server.
+- Log with `eprintln!` or any logger writing to stderr.
+
+The OBS plugin ([`plugins/obs`](../plugins/obs)) is a complete example: a WebSocket
+connection, dynamic options, optimistic volume knobs and published values. Plugins in the
+workspace build with `cargo build --release`, which puts them next to Lighthouse where `run`
+finds them by name.
+
+## Writing a plugin in another language
+
+Anything that can read and write lines works:
+
+1. Read stdin line by line and parse each line as JSON.
+2. For a message with both `method` and `id`, reply with
+   `{"jsonrpc":"2.0","id":<the same id>,"result":{...}}` (or `"error"`).
+3. For one with `method` only, act on it; there's no reply.
+4. Write each message as one line, and **flush stdout after every line**. Many languages
+   buffer stdout when it isn't a terminal, which would hold messages back.
+5. Exit on `shutdown`, or when stdin ends.
+
+[`examples/plugins/counter/counter.py`](../examples/plugins/counter/counter.py) does all of
+this in under seventy lines.
+
+## Testing
+
+- Run Lighthouse from a terminal (`cargo run --release -p lighthoused -- --plugins FOLDER`)
+  to watch its log, which includes your plugin's stderr. `RUST_LOG=lighthouse_actions=debug`
+  adds detail, such as notifications Lighthouse ignored and feedback for unknown bindings.
+- The installed app logs to `%LOCALAPPDATA%\Lighthouse\logs` on Windows and
+  `~/Library/Application Support/Lighthouse/logs` on macOS (tray menu → Open Log Folder).
+- The Plugins panel shows each plugin's state, its `status` message, and why one couldn't be
+  loaded.
