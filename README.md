@@ -10,11 +10,27 @@ own. It controls your system's volume, and each app's volume on Windows, rather 
 audio mixes. What it adds is everything around that: many more things the device can control,
 and a screen laid out the way you want.
 
+## Requirements
+
+- A **BEACN Mix Create**
+- **Windows 10 or 11** (64-bit), with the BEACN App installed: Lighthouse uses the USB driver
+  that comes with it. The settings window needs Microsoft's WebView2 Runtime, which Windows 11
+  and up-to-date Windows 10 already have.
+- **macOS 11 Big Sur or later**, on Apple Silicon or Intel.
+
+Some features need extra software: ffmpeg (and yt-dlp for YouTube) for video cards, OBS Studio
+with its WebSocket server on for the OBS plugin, and
+[loopMIDI](https://www.tobias-erichsen.de/software/loopmidi.html) for DAW Control mode on
+Windows.
+
 ## Install
 
 Download the latest build for Windows or macOS from the
-[Releases page](https://github.com/mcumbers/Lighthouse/releases). Lighthouse runs in the tray
-(the menu bar on macOS); open its settings window from there.
+[Releases page](https://github.com/mcumbers/Lighthouse/releases): the `.exe` for Windows, and
+for macOS the `.dmg` for your Mac (`aarch64` for Apple Silicon, `x64` for Intel). Lighthouse
+runs in the tray (the menu bar on macOS); open its settings window from there.
+
+To build it yourself, see [`docs/building.md`](docs/building.md).
 
 Lighthouse and the BEACN App can't use the Mix Create at the same time, so close the BEACN App
 first.
