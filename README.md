@@ -30,10 +30,34 @@ Download the latest build for Windows or macOS from the
 for macOS the `.dmg` for your Mac (`aarch64` for Apple Silicon, `x64` for Intel). Lighthouse
 runs in the tray (the menu bar on macOS); open its settings window from there.
 
-To build it yourself, see [`docs/building.md`](docs/building.md).
-
 Lighthouse and the BEACN App can't use the Mix Create at the same time, so close the BEACN App
 first.
+
+Lighthouse isn't code-signed yet, so Windows and macOS warn about it the first time:
+
+**Windows**
+1. Run the installer. If SmartScreen says "Windows protected your PC", click **More info**,
+   then **Run anyway**.
+2. If your browser warns that the file isn't commonly downloaded, choose to keep it.
+3. Start Lighthouse from the Start menu (if the installer hasn't already). From then on it
+   starts when you sign in.
+
+**macOS**
+1. Open the `.dmg` and drag Lighthouse into Applications.
+2. Open Lighthouse from Applications. macOS says it can't check it for malicious software:
+   click **Done** (or **OK**).
+3. Open **System Settings → Privacy & Security**, scroll down to the message about
+   Lighthouse, and click **Open Anyway**. Confirm with your password, then click **Open
+   Anyway** once more.
+
+   On macOS 14 Sonoma and earlier you can instead right-click (Control-click) Lighthouse in
+   Applications, choose **Open**, then **Open** again.
+4. Lighthouse appears in the menu bar, and starts when you log in from then on. If it asks to
+   use your keychain (for the OBS plugin's password), choose **Always Allow**.
+
+You only need to do this once per version.
+
+To build it yourself, see [`docs/building.md`](docs/building.md).
 
 ## Remap anything
 

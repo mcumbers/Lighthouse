@@ -134,9 +134,9 @@ The packages aren't code-signed, so the first time they're opened:
 
 - **Windows:** SmartScreen says "Windows protected your PC". Choose **More info → Run
   anyway**.
-- **macOS:** the app is ad-hoc signed. Right-click (Control-click) it in Applications, choose
-  **Open**, then **Open** again; or use **Open Anyway** in System Settings → Privacy &
-  Security.
+- **macOS:** the app is ad-hoc signed. After the first attempt to open it, use **Open
+  Anyway** in System Settings → Privacy & Security (on macOS 14 and earlier, right-click it and
+  choose **Open** instead). The README's Install section has the steps users see.
 
 To sign them: `[package.metadata.packager.macos]` takes a `signingIdentity` (a Developer ID)
 and notarization credentials, and `[package.metadata.packager.nsis]` a
