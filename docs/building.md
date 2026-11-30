@@ -117,7 +117,8 @@ CARGO_BUILD_TARGET=x86_64-apple-darwin cargo packager --release -p lighthouse-ap
 ```
 
 `--target` tells the packager where to find the binaries, and `CARGO_BUILD_TARGET` makes its
-build step compile them for Intel. An Apple Silicon Mac can run the Intel build through Rosetta
+build step compile them for Intel. `.cargo/config.toml` has the linker sign the Intel programs, which
+the packager's signing step needs (Apple Silicon programs are always signed that way). An Apple Silicon Mac can run the Intel build through Rosetta
 2 to try it. Both builds write `Lighthouse.app` to the same place, so build the one you're
 releasing last, or copy the `.dmg` files out; each has its own name.
 

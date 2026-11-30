@@ -1,0 +1,6 @@
+# Intel Mac builds: have the linker sign each program (ad hoc), as it always does for Apple
+# Silicon. cargo-packager signs the app's programs one at a time, and signing `lighthouse`
+# fails while `lighthouse-obs` beside it isn't signed yet ("code object is not signed at
+# all").
+[target.x86_64-apple-darwin]
+rustflags = ["-C", "link-arg=-Wl,-adhoc_codesign"]
