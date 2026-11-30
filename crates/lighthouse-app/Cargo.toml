@@ -27,6 +27,10 @@ auto-launch = "0.5"
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"
 
+[build-dependencies]
+# build.rs: the icon in lighthouse.exe
+winresource = "0.1"
+
 [dev-dependencies]
 # examples/make_icons.rs
 resvg = "0.45"

@@ -7,16 +7,35 @@
     "lights_off_with_screen": true,
     "jpeg_quality": 100
   },
-  "global": {},
+  "global": {
+    "mix": {
+      "press": {
+        "action": "lighthouse.alt",
+        "settings": {}
+      }
+    },
+    "page_left": {
+      "press": {
+        "action": "lighthouse.page_prev",
+        "settings": {}
+      }
+    },
+    "page_right": {
+      "press": {
+        "action": "lighthouse.page_next",
+        "settings": {}
+      }
+    }
+  },
   "columns": [
     {
-      "group": "Desk",
+      "group": "Volume",
       "dial": {
         "knob": {
           "action": "system.volume",
           "settings": {
-            "target": "output",
-            "step": 2
+            "step": 2,
+            "target": "output"
           }
         }
       },
@@ -24,20 +43,20 @@
         "press": {
           "action": "system.mute",
           "settings": {
-            "target": "output",
-            "off_colour": "#00c8ff"
+            "off_colour": "#00c8ff",
+            "target": "output"
           }
         }
       }
     },
     {
-      "group": "Desk",
+      "group": "Volume",
       "dial": {
         "knob": {
           "action": "system.volume",
           "settings": {
-            "target": "input",
-            "step": 2
+            "step": 2,
+            "target": "input"
           }
         }
       },
@@ -45,152 +64,110 @@
         "press": {
           "action": "system.mute",
           "settings": {
-            "target": "input",
-            "off_colour": "#78ff78"
+            "off_colour": "#78ff78",
+            "target": "input"
           }
         }
       }
     },
     {
-      "group": "Desk",
       "dial": {
         "knob": {
           "action": "system.scroll",
           "settings": {
+            "amount": 2,
             "direction": "horizontal",
-            "amount": 2
+            "invert": false
           }
         }
       },
       "button": {
+        "label": "Play/Pause",
         "press": {
           "action": "system.media",
           "settings": {
             "key": "play_pause"
           }
         }
-      }
-    },
-    {
-      "group": "Desk",
-      "dial": {
-        "knob": {
-          "action": "system.scroll",
-          "settings": {
-            "direction": "vertical",
-            "amount": 1
-          }
-        }
       },
-      "button": {
-        "press": {
-          "action": "system.media",
-          "settings": {
-            "key": "next"
+      "cards": [
+        {
+          "type": "status",
+          "x": 0,
+          "y": 0,
+          "w": 2,
+          "h": 1,
+          "shows": {
+            "data": "obs.stream.active"
           }
+        },
+        {
+          "type": "ring",
+          "x": 0,
+          "y": 1,
+          "w": 2,
+          "h": 2
+        },
+        {
+          "type": "button",
+          "x": 0,
+          "y": 3,
+          "w": 2,
+          "h": 1
         }
-      }
-    },
-    {
-      "group": "Demo",
-      "dial": {
-        "label": "Music",
-        "turn": {
-          "action": "local.value"
-        }
-      },
-      "button": {
-        "press": {
-          "action": "local.toggle",
-          "settings": {
-            "on_colour": "#dc141e",
-            "off_colour": "#00c8ff",
-            "mute": true
-          }
-        }
-      }
-    },
-    {
-      "group": "Demo",
-      "dial": {
-        "label": "Game",
-        "turn": {
-          "action": "local.value"
-        }
-      },
-      "button": {
-        "press": {
-          "action": "local.toggle",
-          "settings": {
-            "on_colour": "#dc141e",
-            "off_colour": "#78ff78",
-            "mute": true
-          }
-        }
-      }
-    },
-    {
-      "group": "Demo",
-      "dial": {
-        "label": "Chat",
-        "turn": {
-          "action": "local.value"
-        }
-      },
-      "button": {
-        "press": {
-          "action": "local.toggle",
-          "settings": {
-            "on_colour": "#dc141e",
-            "off_colour": "#ffc800",
-            "mute": true
-          }
-        }
-      }
-    },
-    {
-      "group": "Demo",
-      "dial": {
-        "label": "Voice",
-        "turn": {
-          "action": "local.value"
-        }
-      },
-      "button": {
-        "press": {
-          "action": "local.toggle",
-          "settings": {
-            "on_colour": "#dc141e",
-            "off_colour": "#ff50a0",
-            "mute": true
-          }
-        }
-      }
+      ]
     },
     {
       "dial": {
         "knob": {
           "action": "lighthouse.screen_brightness",
-          "settings": {
-            "step": 5
-          }
+          "settings": {}
         }
       },
       "button": {
+        "label": "Next",
         "press": {
-          "action": "lighthouse.screen"
-        }
-      }
-    },
-    {
-      "dial": {
-        "knob": {
-          "action": "system.display_brightness",
+          "action": "system.media",
           "settings": {
-            "step": 5
+            "key": "next"
+          }
+        },
+        "alt": {
+          "press": {
+            "action": "system.media",
+            "settings": {
+              "key": "previous"
+            }
           }
         }
-      }
-    }
+      },
+      "cards": [
+        {
+          "type": "clock",
+          "x": 0,
+          "y": 0,
+          "w": 2,
+          "h": 1
+        },
+        {
+          "type": "ring",
+          "x": 0,
+          "y": 1,
+          "w": 2,
+          "h": 2
+        },
+        {
+          "type": "button",
+          "x": 0,
+          "y": 3,
+          "w": 2,
+          "h": 1
+        }
+      ]
+    },
+    {},
+    {},
+    {},
+    {}
   ]
 }

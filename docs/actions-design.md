@@ -307,6 +307,7 @@ The host provides one action itself: **`lighthouse.alt`, "Alternate (hold)"**. I
 - Any control can have an `alt` section in the config (a column's knob or button, or a global button), with the same shape as the control (`knob` / `turn` / `press`, `label`), but no nested `alt`. While any button bound to `lighthouse.alt` is held, those bindings replace the normal ones.
 - Controls without an alternate do nothing while Alt is held, so the alternate layer is exactly what's shown. Unbound page buttons don't navigate.
 - A release always goes to the binding that received its press, so letting go of Alt first never leaves a key held down.
+- The button bound to `lighthouse.alt` can't have an `alt` section itself (holding it is what switches to the alternates): the host skips one with a problem, and the settings UI dims that button on the Alternate layer and drops its alternates when it's made the hold button.
 - **Themes** get `alt.held`, plus `<control>.alt.label`, `.alt.bound`, and `dialN.alt.press` (a knob's separate alternate press). The default theme shows these in a panel along the bottom of the screen, laid out in the hardware's columns. The label shown is the config label, else the action's reported label, else the action's name. System press actions report labels such as "Play / pause" and "Ctrl+Z".
 - **LEDs:** while Alt is held, the Alt button is lit, buttons with an alternate show its colour (or an "available" colour), and the rest go dark.
 

@@ -755,3 +755,22 @@ async fn cards_show_values_modules_publish() {
     assert_eq!((&s["card3.on"], &s["card3.available"]), (&Value::from(false), &Value::from(false)));
     host.shutdown().await;
 }
+
+#[tokio::test]
+async fn the_hold_button_has_no_alternate_actions() {
+    let cfg = config(
+        r#"{ "version": 2,
+            "global": { "mix": { "press": { "action": "lighthouse.alt" },
+                                 "alt": { "press": { "action": "local.toggle" } } } },
+            "pages": [{ "controls": {} }] }"#,
+    );
+    let (mut host, _rx) = Host::start(&cfg, vec![Box::new(LocalModule::new())]).unwrap();
+    let p = host.problems().join("\n");
+    assert!(p.contains("g.mix.alt: the Alternate (hold) button can't have alternate actions"), "{p}");
+    // Holding and letting go still works as Alternate.
+    host.input(InputEvent::ButtonDown(Button::Mix));
+    assert!(host.alt_held());
+    host.input(InputEvent::ButtonUp(Button::Mix));
+    assert!(!host.alt_held());
+    host.shutdown().await;
+}

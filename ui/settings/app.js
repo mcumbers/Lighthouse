@@ -282,6 +282,10 @@
 
   const isBound = (cfg, control) => bindings(cfg, control).length > 0;
   const isAltButton = (cfg) => cfg?.press?.action === "lighthouse.alt" || cfg?.knob?.action === "lighthouse.alt";
+  /** On the Alternate layer: the control is the Alternate (hold) button, which can't have
+   *  alternate actions (holding it switches to them, so its own release would go there). */
+  const isHoldOnAltLayer = (control) => state.layer === "alt" && isAltButton(effective(control, "normal").cfg);
+  const HOLD_NOTE = "This is the Alternate (hold) button, so it can't have alternate actions: holding it is what switches to them.";
 
   function altBoundAnywhere() {
     const controls = [...Object.values(state.config.global || {}), ...columns().flatMap((c) => [c.dial, c.button])];
@@ -515,10 +519,11 @@
       node.classList.toggle("mapped", isBound(cfg, id));
       node.classList.toggle("inherited", inherited && isBound(cfg, id));
       node.classList.toggle("selected", id === state.editing);
+      node.classList.toggle("alt-hold", isHoldOnAltLayer(id));
       const tag = node.querySelector(".tag");
       if (tag) tag.textContent = isAltButton(normal) ? "ALT" : "";
       const label = cfg?.label || bindings(cfg, id).map(([, b]) => summary(b)).join(", ") || "Not mapped";
-      node.title = `${controlById[id].name}: ${label}`;
+      node.title = isHoldOnAltLayer(id) ? `${controlById[id].name}: ${HOLD_NOTE}` : `${controlById[id].name}: ${label}`;
     });
   }
 
@@ -538,7 +543,8 @@
         row.append(document.createTextNode(summary(b)));
         detail.append(row);
       }
-      if (!rows.length) detail.append(el("div", { textContent: state.layer === "alt" ? "No alternate" : "Not mapped" }));
+      if (isHoldOnAltLayer(control.id)) detail.append(el("div", { class: "m-inherited", textContent: "Alternate (hold) button: no alternate actions" }));
+      else if (!rows.length) detail.append(el("div", { textContent: state.layer === "alt" ? "No alternate" : "Not mapped" }));
       if (inherited && rows.length) detail.append(el("div", { class: "m-inherited", textContent: "From All pages" }));
       const spoken = `${control.name}: ${rows.map(([s, b]) => `${s} ${summary(b)}`).join("; ") || "not mapped"}`;
       list.append(
@@ -817,7 +823,12 @@
       if (Object.keys(value).length) base.alt = value;
       else delete base.alt;
     } else {
-      const alt = base.alt;
+      let alt = base.alt;
+      // Made the Alternate (hold) button: its alternate actions could never run.
+      if (alt && isAltButton(value)) {
+        alt = undefined;
+        toast("Removed this control's alternate actions: the Alternate (hold) button can't have any.");
+      }
       for (const k of Object.keys(base)) delete base[k];
       Object.assign(base, value, alt ? { alt } : {});
     }
@@ -1448,6 +1459,10 @@
     if (!node || editor.open || node.closest("dialog")) return;
     if (isMackie()) {
       toast("In DAW Control mode the controls are fixed: knobs are volume (press to solo), buttons mute.");
+      return;
+    }
+    if (isHoldOnAltLayer(node.dataset.control)) {
+      toast(HOLD_NOTE);
       return;
     }
     openEditor(node.dataset.control);

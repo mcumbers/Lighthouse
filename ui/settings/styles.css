@@ -444,6 +444,9 @@ body.alt-layer .device { outline: 2px dashed rgba(255, 140, 26, 0.45); outline-o
 }
 
 /* Bindings inherited from All pages: hollow dot. */
+/* Alternate layer: the hold button itself can't have alternate actions. */
+.hw.alt-hold { opacity: 0.4; cursor: not-allowed; }
+.hw.alt-hold:hover { border-color: transparent; box-shadow: none; }
 .hw.mapped.inherited::after { background: var(--device-body); border-color: var(--accent); }
 
 /* "ALT" tag on the button bound to Alternate (hold). */

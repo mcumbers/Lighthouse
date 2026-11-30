@@ -92,7 +92,7 @@ Windows builds need the MSVC toolchain (Visual Studio Build Tools, C++ workload)
 | `plugins/obs` | OBS Studio plugin ([setup](plugins/obs/README.md)) |
 | `examples/plugins/counter` | A whole plugin in plain Python, for writing your own |
 | `config/examples/` | Example configs, e.g. `alternate.json` for the Alternate (hold) layer and `cards.json` for a screen layout |
-| `config/default.json` | Default bindings: a Desk group (system audio, scrolling, media keys), a Demo group of `local` knobs, and screen and display brightness columns |
+| `config/default.json` | Default bindings, copied to a new user's config on first run: a Volume group (output and input volume and mute), a column for scrolling and play/pause with an OBS streaming light, one for screen brightness and next track (previous on Alternate) with a clock, Mix as Alternate (hold), the page buttons paging, and four empty columns to page to |
 | `themes/default` | Default theme. Its header comment documents the state a theme can use |
 | `ui/settings` | Settings UI, served by the daemon |
 | `docs/plugins.md` | Installing and writing plugins: `plugin.json`, the protocol, lifecycle, secrets |

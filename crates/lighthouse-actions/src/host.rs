@@ -467,6 +467,15 @@ impl Host {
     /// Register one control's bindings, normal and alternate.
     fn register_control(&mut self, scope: &str, control: &str, cfg: &ControlConfig) -> ControlLayout {
         let mut layout = self.register_layer(scope, control, "", cfg);
+        // The Alternate (hold) button can't have alternate actions: holding it switches to
+        // them, so its own release (and anything else it does) would go to them instead.
+        let holds_alt = cfg.slots(control).iter().any(|(_, _, b)| b.action == format!("{HOST_MODULE}.alt"));
+        if holds_alt && cfg.alt.is_some() {
+            self.problems.push(format!(
+                "{scope}.{control}.alt: the Alternate (hold) button can't have alternate actions; they're ignored"
+            ));
+            return layout;
+        }
         if let Some(alt) = &cfg.alt {
             layout.alt = Some(Box::new(self.register_layer(scope, control, "alt.", alt)));
         }

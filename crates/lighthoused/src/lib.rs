@@ -511,12 +511,30 @@ mod tests {
     use lighthouse_actions::Host;
     use lighthouse_core::input::{Button, InputEvent};
 
-    /// The shipped config binds cleanly to the built-in modules, and the default theme uses
-    /// only state the host provides, at every window position.
+    /// Stands in for a shipped plugin: its manifest, without running it.
+    struct PluginStandIn(lighthouse_actions::manifest::ModuleManifest);
+
+    #[async_trait::async_trait]
+    impl lighthouse_actions::ActionModule for PluginStandIn {
+        fn manifest(&self) -> lighthouse_actions::manifest::ModuleManifest {
+            self.0.clone()
+        }
+        async fn handle(&mut self, _: lighthouse_actions::HostMsg, _: &lighthouse_actions::ModuleCtx) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// The shipped config binds cleanly to the built-in modules and the shipped plugins (OBS's
+    /// published values), and the default theme uses only state the host provides, at every
+    /// window position.
     #[tokio::test]
     async fn default_config_and_theme_fit_together() {
         let config = Config::load(&resource("config/default.json")).unwrap();
-        let (mut host, mut rx) = Host::start(&config, app::builtin_modules()).unwrap();
+        let mut modules = app::builtin_modules();
+        let (plugins, problems) = lighthouse_actions::plugin::discover(&[resource("plugins")]);
+        assert!(problems.is_empty(), "{problems:?}");
+        modules.extend(plugins.into_iter().map(|p| Box::new(PluginStandIn(p.manifest)) as Box<dyn lighthouse_actions::ActionModule>));
+        let (mut host, mut rx) = Host::start(&config, modules).unwrap();
         assert!(host.problems().is_empty(), "{:?}", host.problems());
         while let Ok(Some(ev)) = tokio::time::timeout(Duration::from_millis(50), rx.recv()).await {
             host.apply(ev);
