@@ -102,6 +102,9 @@ pub struct Shared {
     pub mackie: Mutex<Option<lighthouse_mackie::Link>>,
     /// The media cards' players, and their current frames for the renderer.
     pub media: Arc<crate::media::Media>,
+    /// Set by the Lighthouse app: brings up its settings window (`POST /api/show-window`,
+    /// which a second copy of the app sends instead of starting).
+    pub show_window: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
 }
 
 impl Default for Shared {
@@ -116,6 +119,7 @@ impl Default for Shared {
             plugins: Default::default(),
             mackie: Default::default(),
             media: Default::default(),
+            show_window: Default::default(),
         }
     }
 }

@@ -53,6 +53,7 @@ pub async fn serve(port: u16, ui_dir: PathBuf, shared: Arc<Shared>, commands: mp
         .route("/api/midi-ports", get(midi_ports))
         .route("/api/config", get(get_config).put(put_config))
         .route("/api/view", axum::routing::put(put_view))
+        .route("/api/show-window", axum::routing::post(show_window))
         .route("/api/plugins", get(plugins))
         .route("/api/plugins/{id}/settings", axum::routing::put(put_plugin_settings))
         .route("/api/options", axum::routing::post(options))
@@ -224,6 +225,17 @@ async fn put_view(State(api): State<Api>, Json(view): Json<View>) -> Response {
     match api.commands.send(Command::SetView { offset: view.offset }).await {
         Ok(()) => Json(json!({ "ok": true })).into_response(),
         Err(_) => (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "daemon is shutting down" }))).into_response(),
+    }
+}
+
+/// Bring up the Lighthouse app's settings window (when the daemon runs inside the app).
+async fn show_window(State(api): State<Api>) -> Response {
+    match &*api.shared.show_window.lock().unwrap() {
+        Some(show) => {
+            show();
+            Json(json!({ "ok": true })).into_response()
+        }
+        None => (StatusCode::NOT_FOUND, Json(json!({ "error": "no settings window here" }))).into_response(),
     }
 }
 

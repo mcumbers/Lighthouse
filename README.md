@@ -15,6 +15,13 @@ can span columns.
 Cards can show values plugins publish, such as OBS's stream time or current scene. See [`docs/BEACN_PROJECT_BRIEF.md`](docs/BEACN_PROJECT_BRIEF.md) for the
 plan and [`docs/actions-design.md`](docs/actions-design.md) for how actions work.
 
+## Install
+
+Installers for Windows and macOS are built with cargo-packager: see
+[`docs/packaging.md`](docs/packaging.md). The app lives in the tray (the menu bar on macOS):
+its menu opens the settings window, switches starting at login, and quits. It starts at login
+by default.
+
 ## Run the daemon
 
 Close the official BEACN App first (it holds the device exclusively), then:
@@ -79,7 +86,9 @@ Windows builds need the MSVC toolchain (Visual Studio Build Tools, C++ workload)
 | `crates/lighthouse-system` | The `system` module: volume, mute, keystrokes, scrolling, media keys, launch, open |
 | `crates/lighthouse-beacn` | Mix Create backend on [beacn-lib](https://github.com/beacn-on-linux/beacn-lib) |
 | `crates/lighthouse-render-blitz` | Renderer using [Blitz](https://github.com/DioxusLabs/blitz) |
-| `crates/lighthoused` | The daemon |
+| `crates/lighthoused` | The daemon (a library, and the `lighthoused` console command) |
+| `crates/lighthouse-app` | The app: the daemon behind a tray icon, with the settings in a window ([packaging](docs/packaging.md)) |
+| `assets/icon` | The icon's source SVG, and the tray and app icons made from it |
 | `plugins/obs` | OBS Studio plugin ([setup](plugins/obs/README.md)) |
 | `examples/plugins/counter` | A whole plugin in plain Python, for writing your own |
 | `config/examples/` | Example configs, e.g. `alternate.json` for the Alternate (hold) layer and `cards.json` for a screen layout |

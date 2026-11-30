@@ -1,0 +1,591 @@
+//! Lighthouse daemon, as a library: the `lighthoused` command runs it in a console, and the
+//! Lighthouse app (`lighthouse-app`) runs it behind a tray icon.
+//!
+//! Loads the bindings config and starts the action modules, serves the settings UI and its
+//! API on 127.0.0.1, then connects to a BEACN Mix Create (waiting if it's absent or the BEACN
+//! App holds it). Device input goes to the bound actions; their feedback drives the screen
+//! (through the theme) and the button LEDs. Configs saved from the settings UI apply
+//! immediately. Modules keep running across device reconnects. Ctrl+C shuts down cleanly: the
+//! in-flight image finishes, then the device is blanked and released, then modules stop.
+//!
+//! Usage: lighthoused [--config bindings.json] [--theme index.html] [--plugins FOLDER]...
+//!                    [--port 4747] [--no-api] [--no-device] [--exit-after SECONDS]
+//!
+//! Screen brightness, timeout and picture quality are device settings in the config.
+//!
+//! - Without `--config`, the config lives in the user's config directory and is created from
+//!   `config/default.json` on first run.
+//! - Plugins are found in the `plugins` folder shipped with Lighthouse (the repo's, when run
+//!   via cargo), then in `plugins` in the user's config directory, then in each `--plugins`
+//!   folder; a later folder's copy of a plugin replaces an earlier one.
+//! - `--no-device` runs everything except the device: frames are rendered for the settings
+//!   UI's preview and sent nowhere. For UI work without hardware.
+//!
+//! Logging: RUST_LOG=lighthoused=debug for per-frame details.
+
+mod api;
+pub mod app;
+mod display;
+mod media;
+mod power;
+mod secrets;
+
+use anyhow::Context;
+use app::{App, Command, DeviceInfo, Shared};
+use lighthouse_actions::config::Config;
+use lighthouse_beacn::{MixCreate, OpenError};
+use lighthouse_core::device::{Controller, DeviceEvent};
+use lighthouse_core::frame::{DiffSettings, Rect};
+use lighthouse_core::input::{Light, Rgb};
+use lighthouse_core::theme::Theme;
+use power::{Power, PowerState};
+use std::collections::HashMap;
+use std::time::Instant;
+use std::future::Future;
+use std::path::PathBuf;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::{mpsc, watch};
+use tracing::{error, info, warn};
+
+pub struct Options {
+    pub config: Option<PathBuf>,
+    pub theme: PathBuf,
+    pub port: Option<u16>,
+    pub no_device: bool,
+    /// Shut down cleanly after this long (for testing without killing the process).
+    pub exit_after: Option<Duration>,
+    /// Extra plugin folders.
+    pub plugins: Vec<PathBuf>,
+    /// What the daemon shares with the API (status, config, ...); the app reads the status
+    /// from it for its tray menu.
+    pub shared: Arc<Shared>,
+}
+
+/// The settings UI's default port.
+pub const DEFAULT_PORT: u16 = 4747;
+
+impl Default for Options {
+    fn default() -> Self {
+        Options {
+            config: None,
+            theme: resource("themes/default/index.html"),
+            port: Some(DEFAULT_PORT),
+            no_device: false,
+            exit_after: None,
+            plugins: Vec::new(),
+            shared: Arc::new(Shared::default()),
+        }
+    }
+}
+
+/// Options from the command line (see the usage above).
+pub fn parse_args() -> Options {
+    let mut a = Options::default();
+    let mut it = std::env::args().skip(1);
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--config" => a.config = it.next().map(PathBuf::from),
+            "--theme" => a.theme = it.next().map(PathBuf::from).unwrap_or(a.theme),
+            "--port" => a.port = it.next().and_then(|v| v.parse().ok()),
+            "--no-api" => a.port = None,
+            "--no-device" => a.no_device = true,
+            "--plugins" => a.plugins.extend(it.next().map(PathBuf::from)),
+            "--exit-after" => a.exit_after = it.next().and_then(|v| v.parse().ok()).map(Duration::from_secs_f64),
+            other => warn!("ignoring unknown argument {other}"),
+        }
+    }
+    a
+}
+
+/// One of the files Lighthouse ships with (`themes/...`, `ui/settings`, `config/...`,
+/// `plugins`): next to the executable (installed on Windows), in the app bundle's Resources
+/// (macOS), in the working directory, or in the repo when run via cargo.
+pub fn resource(rel: &str) -> PathBuf {
+    let exe_dir = std::env::current_exe().ok().and_then(|e| e.parent().map(PathBuf::from));
+    let candidates = exe_dir
+        .iter()
+        .flat_map(|d| [d.join(rel), d.join("../Resources").join(rel)])
+        .chain([PathBuf::from(rel), PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").join(rel)]);
+    for path in candidates {
+        if path.exists() {
+            return path;
+        }
+    }
+    // Not found anywhere: report it where the repo would have it.
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").join(rel)
+}
+
+type Shutdown = Pin<Box<dyn Future<Output = ()> + Send>>;
+
+/// Run the daemon until Ctrl+C, the console closing, `--exit-after`, or `quit` resolving.
+/// Logging is the caller's to set up.
+pub async fn daemon(args: Options, quit: impl Future<Output = ()> + Send + 'static) -> anyhow::Result<()> {
+    let theme = Theme::load(&args.theme).with_context(|| format!("loading theme {}", args.theme.display()))?;
+    info!("theme: {}", args.theme.display());
+
+    let config_path = match &args.config {
+        Some(p) => p.clone(),
+        None => app::user_config_path(&resource("config/default.json"))?,
+    };
+    let config = Config::load(&config_path).with_context(|| format!("loading config {}", config_path.display()))?;
+    let shared = args.shared.clone();
+    let mut plugin_folders = vec![resource("plugins")];
+    if let Some(dir) = dirs::config_dir() {
+        let user = dir.join("Lighthouse").join("plugins");
+        let _ = std::fs::create_dir_all(&user); // so it's there to drop plugins into
+        plugin_folders.push(user);
+    }
+    plugin_folders.extend(args.plugins.iter().cloned());
+    let mut app = App::start(config, config_path.clone(), plugin_folders, shared.clone())?;
+    info!(
+        "config: {} ({} modules: {})",
+        config_path.display(),
+        app.host.manifests().len(),
+        app.host.manifests().iter().map(|m| m.id.as_str()).collect::<Vec<_>>().join(", ")
+    );
+    if !app.host.problems().is_empty() {
+        warn!("{} binding(s) skipped; see the warnings above", app.host.problems().len());
+    }
+
+    let (cmd_tx, mut commands) = mpsc::channel::<Command>(8);
+    if let Some(port) = args.port {
+        let (ui, shared) = (resource("ui/settings"), shared.clone());
+        tokio::spawn(async move {
+            if let Err(e) = api::serve(port, ui, shared, cmd_tx).await {
+                error!("settings API stopped: {e:#}");
+            }
+        });
+    }
+
+    let exit_after = args.exit_after;
+    let mut shutdown: Shutdown = Box::pin(async move {
+        let timer = async {
+            match exit_after {
+                Some(d) => tokio::time::sleep(d).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => info!("Ctrl+C: shutting down"),
+            _ = console_closed() => info!("console closing: shutting down"),
+            _ = timer => info!("--exit-after elapsed: shutting down"),
+            _ = quit => info!("quitting"),
+        }
+    });
+
+    let session = || Session { theme: theme.clone() };
+    if args.no_device {
+        info!("--no-device: rendering for the preview only");
+        let (dev, events) = NullDevice::new();
+        app.set_device(Some(DeviceInfo {
+            name: "Preview only".into(),
+            serial: String::new(),
+            firmware: String::new(),
+            preview_only: true,
+        }));
+        run(dev, events, &mut app, &mut commands, session(), &mut shutdown).await;
+    } else {
+        loop {
+            let Some((dev, events)) = connect(&mut shutdown, &mut app, &mut commands).await else {
+                info!("stopped before a device connected");
+                break;
+            };
+            info!("connected: Mix Create serial {} firmware {}", dev.serial(), dev.firmware());
+            app.set_device(Some(DeviceInfo {
+                name: "BEACN Mix Create".into(),
+                serial: dev.serial().into(),
+                firmware: dev.firmware().into(),
+                preview_only: false,
+            }));
+            let ended = run(dev, events, &mut app, &mut commands, session(), &mut shutdown).await;
+            app.set_device(None);
+            match ended {
+                Ended::Shutdown => break,
+                Ended::DeviceLost => warn!("device disconnected; waiting for it to come back"),
+            }
+        }
+    }
+    let shared = app.shared.clone();
+    shared.media.stop();
+    shared.mackie.lock().unwrap().take();
+    app.host.shutdown().await;
+    App::stop_plugins(&shared).await;
+    info!("shut down cleanly");
+    Ok(())
+}
+
+/// On Windows, closing the console window gives the process a few seconds before it is killed;
+/// use them to release the device cleanly.
+async fn console_closed() {
+    #[cfg(windows)]
+    if let Ok(mut close) = tokio::signal::windows::ctrl_close() {
+        close.recv().await;
+        return;
+    }
+    std::future::pending::<()>().await
+}
+
+/// Try to open the device until it works or we're told to stop. Config changes from the
+/// settings UI are applied meanwhile.
+async fn connect(
+    shutdown: &mut Shutdown,
+    app: &mut App,
+    commands: &mut mpsc::Receiver<Command>,
+) -> Option<(MixCreate, mpsc::UnboundedReceiver<DeviceEvent>)> {
+    let mut last_reason: Option<String> = None;
+    loop {
+        match MixCreate::open().await {
+            Ok(pair) => return Some(pair),
+            Err(e) => {
+                let reason = e.to_string();
+                if last_reason.as_deref() != Some(&reason) {
+                    match e {
+                        OpenError::NotFound | OpenError::BusyWithBeacnApp => info!("{reason}; retrying"),
+                        OpenError::Other(_) => warn!("{reason}; retrying"),
+                    }
+                    last_reason = Some(reason);
+                }
+            }
+        }
+        let retry = tokio::time::sleep(Duration::from_secs(2));
+        tokio::pin!(retry);
+        loop {
+            tokio::select! {
+                _ = &mut retry => break,
+                _ = &mut *shutdown => return None,
+                Some(cmd) = commands.recv() => app.handle(cmd).await,
+                // Keep module events flowing so their state is current when a device arrives.
+                Some(ev) = app.events.recv() => { app.host.apply(ev); }
+            }
+        }
+    }
+}
+
+/// Stands in for the device with `--no-device`: accepts everything, shows nothing.
+struct NullDevice {
+    _events: mpsc::UnboundedSender<DeviceEvent>,
+}
+
+impl NullDevice {
+    fn new() -> (Self, mpsc::UnboundedReceiver<DeviceEvent>) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        (NullDevice { _events: tx }, rx)
+    }
+}
+
+impl Controller for NullDevice {
+    fn display_size(&self) -> (u32, u32) {
+        (800, 480)
+    }
+    async fn draw_jpeg(&self, _: Rect, _: Vec<u8>) -> anyhow::Result<()> {
+        Ok(())
+    }
+    async fn set_light(&self, _: Light, _: Rgb) -> anyhow::Result<()> {
+        Ok(())
+    }
+    async fn set_brightness(&self, _: u8) -> anyhow::Result<()> {
+        Ok(())
+    }
+    async fn set_dim_timeout(&self, _: Duration) -> anyhow::Result<()> {
+        Ok(())
+    }
+    async fn set_screen(&self, _: bool) -> anyhow::Result<()> {
+        Ok(())
+    }
+    async fn keep_alive(&self) -> anyhow::Result<()> {
+        Ok(())
+    }
+    async fn shutdown(self) -> anyhow::Result<()> {
+        Ok(())
+    }
+}
+
+enum Ended {
+    Shutdown,
+    DeviceLost,
+}
+
+struct Session {
+    theme: Theme,
+}
+
+async fn run<C: Controller>(
+    dev: C,
+    mut events: mpsc::UnboundedReceiver<DeviceEvent>,
+    app: &mut App,
+    commands: &mut mpsc::Receiver<Command>,
+    session: Session,
+    shutdown: &mut Shutdown,
+) -> Ended {
+    let dev = Arc::new(dev);
+    // Catch up on feedback that arrived while no device was connected.
+    while let Ok(ev) = app.events.try_recv() {
+        app.host.apply(ev);
+    }
+    let (state_tx, state_rx) = watch::channel(app.host.theme_state());
+    let display = display::spawn(
+        dev.clone(),
+        session.theme,
+        state_rx,
+        tokio::runtime::Handle::current(),
+        display::Settings { diff: DiffSettings::default(), shared: app.shared.clone() },
+    );
+
+    let mut lights: HashMap<Light, Rgb> = HashMap::new();
+    let mut power = new_power(app);
+    let mut screen = Screen::default();
+    neutralise_builtin_dimming(&*dev).await;
+    apply_screen(&*dev, app, &power, &mut screen, &state_tx).await;
+    sync_lights(&*dev, app, &power, &mut lights).await;
+
+    let mut tick = tokio::time::interval(Duration::from_secs(1));
+    let mut ticks: u64 = 0;
+    let ended = loop {
+        let changed = tokio::select! {
+            _ = &mut *shutdown => break Ended::Shutdown,
+            ev = events.recv() => match ev {
+                Some(DeviceEvent::Input(input)) => {
+                    let was = power.state();
+                    // Input that only woke a screen that was off does nothing else.
+                    if power.input(Instant::now()) { true } else { app.host.input(input) || was != PowerState::Awake }
+                }
+                Some(DeviceEvent::Disconnected) | None => break Ended::DeviceLost,
+            },
+            Some(ev) = app.events.recv() => {
+                let changed = app.host.apply(ev);
+                if app.host.take_wake_request() && power.state() != PowerState::Awake {
+                    power.wake(Instant::now());
+                    true
+                } else {
+                    changed
+                }
+            }
+            Some(cmd) = commands.recv() => {
+                app.handle(cmd).await;
+                // A saved config may change the timers and quality, and restarts the host
+                // (screen back on at the configured brightness). Redraw fully.
+                power = new_power(app);
+                screen = Screen::default();
+                state_tx.send_modify(|_| {});
+                true
+            }
+            _ = tick.tick() => {
+                ticks += 1;
+                if let Err(e) = dev.keep_alive().await {
+                    warn!("keep-alive failed: {e:#}");
+                }
+                if ticks % 60 == 0 {
+                    neutralise_builtin_dimming(&*dev).await;
+                }
+                // Clock cards change on the minute; this renders only when something did.
+                publish(&state_tx, app);
+                match power.tick(Instant::now(), app.host.keep_awake()) {
+                    Some(state) => {
+                        tracing::debug!("idle: {state:?}");
+                        true
+                    }
+                    None => false,
+                }
+            }
+        };
+        if changed {
+            app.host.take_device_commands(); // applied below from the host's state
+            apply_screen(&*dev, app, &power, &mut screen, &state_tx).await;
+            publish(&state_tx, app);
+            sync_lights(&*dev, app, &power, &mut lights).await;
+            app.sync_status();
+            app.shared.status.write().unwrap().power = Some(power.state());
+        }
+    };
+
+    // Stop the display loop: it finishes the frame it's sending, then exits.
+    drop(state_tx);
+    if tokio::task::spawn_blocking(move || display.join()).await.is_err() {
+        error!("display thread panicked");
+    }
+
+    match Arc::try_unwrap(dev) {
+        Ok(dev) if matches!(ended, Ended::Shutdown) => {
+            if let Err(e) = dev.shutdown().await {
+                warn!("device shutdown: {e:#}");
+            }
+        }
+        Ok(dev) => drop(dev),
+        Err(_) => error!("device still in use at shutdown; it may not be blanked"),
+    }
+    ended
+}
+
+/// Brightness while dimmed.
+const DIM_BRIGHTNESS: u8 = 1;
+
+fn new_power(app: &App) -> Power {
+    let d = app.device_settings();
+    let secs = |s: Option<u32>| s.map(|s| Duration::from_secs(s as u64));
+    Power::new(secs(d.dim_after_secs), secs(d.off_after_secs), Instant::now())
+}
+
+/// Lighthouse runs the idle timers itself, so keep the Mix Create's own dimming (30-300 s,
+/// can't be disabled) from ever firing: setting its timeout restarts its timer, so doing that
+/// every minute with the maximum keeps it from reaching it.
+async fn neutralise_builtin_dimming(dev: &impl Controller) {
+    if let Err(e) = dev.set_dim_timeout(Duration::from_secs(300)).await {
+        warn!("resetting the device's own dim timer: {e:#}");
+    }
+}
+
+/// What the screen was last set to, so only changes are sent.
+#[derive(Default)]
+struct Screen {
+    on: Option<bool>,
+    brightness: Option<u8>,
+}
+
+/// Bring the screen in line with the screen actions (on/off, brightness) and the idle state.
+async fn apply_screen(
+    dev: &impl Controller,
+    app: &App,
+    power: &Power,
+    applied: &mut Screen,
+    state_tx: &watch::Sender<lighthouse_core::theme::State>,
+) {
+    let on = app.host.screen_on() && power.state() != PowerState::Asleep;
+    let brightness = if power.state() == PowerState::Dimmed { DIM_BRIGHTNESS } else { app.host.screen_brightness() };
+
+    if applied.on != Some(on) {
+        // The display loop skips sending while the screen is off (drawing would turn it back on).
+        app.shared.screen_on.store(on, std::sync::atomic::Ordering::Relaxed);
+        match dev.set_screen(on).await {
+            Ok(()) => applied.on = Some(on),
+            Err(e) => warn!("turning the screen {}: {e:#}", if on { "on" } else { "off" }),
+        }
+        if on {
+            // Redraw fully: nothing was sent while it was off.
+            state_tx.send_modify(|_| {});
+        }
+    }
+    if on && applied.brightness != Some(brightness) {
+        match dev.set_brightness(brightness).await {
+            Ok(()) => applied.brightness = Some(brightness),
+            Err(e) => warn!("setting brightness: {e:#}"),
+        }
+    }
+}
+
+/// Hand the display loop new state only if it differs. A module confirming the value the
+/// host already showed optimistically would otherwise cost a render that changes nothing.
+fn publish(tx: &watch::Sender<lighthouse_core::theme::State>, app: &App) {
+    let next = app.host.theme_state();
+    tx.send_if_modified(|current| {
+        if *current == next {
+            return false;
+        }
+        *current = next;
+        true
+    });
+}
+
+/// Send only LEDs whose colour changed. While the screen is off from idling (and the config
+/// says so), every LED is off.
+async fn sync_lights(dev: &impl Controller, app: &App, power: &Power, current: &mut HashMap<Light, Rgb>) {
+    let dark = power.state() == PowerState::Asleep && app.device_settings().lights_off_with_screen;
+    for (light, colour) in app.host.lights() {
+        let colour = if dark { Rgb::OFF } else { colour };
+        if current.get(&light) == Some(&colour) {
+            continue;
+        }
+        match dev.set_light(light, colour).await {
+            Ok(()) => {
+                current.insert(light, colour);
+            }
+            Err(e) => warn!("setting {light:?}: {e:#}"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lighthouse_actions::Host;
+    use lighthouse_core::input::{Button, InputEvent};
+
+    /// The shipped config binds cleanly to the built-in modules, and the default theme uses
+    /// only state the host provides, at every window position.
+    #[tokio::test]
+    async fn default_config_and_theme_fit_together() {
+        let config = Config::load(&resource("config/default.json")).unwrap();
+        let (mut host, mut rx) = Host::start(&config, app::builtin_modules()).unwrap();
+        assert!(host.problems().is_empty(), "{:?}", host.problems());
+        while let Ok(Some(ev)) = tokio::time::timeout(Duration::from_millis(50), rx.recv()).await {
+            host.apply(ev);
+        }
+        let theme = Theme::load(&resource("themes/default/index.html")).unwrap();
+        for offset in 0..=Config::max_offset(config.columns.len()) {
+            host.scroll_to(offset);
+            let bound = theme.bind(&host.theme_state());
+            assert!(bound.missing.is_empty(), "offset {offset}: missing {:?}", bound.missing);
+        }
+        // Every card type has a template in the default theme.
+        let types: Vec<&str> = theme.card_types().collect();
+        for t in lighthouse_actions::cards::card_types() {
+            assert!(types.contains(&t.id), "no template for card type {}", t.id);
+        }
+        let _ = (Button::PageRight, InputEvent::ButtonDown(Button::PageRight));
+        host.shutdown().await;
+    }
+
+    /// Mackie Control mode with a simulated DAW: the theme has everything the channel cards
+    /// use. With LIGHTHOUSE_PREVIEW_PNG set, the rendered screen is saved there to look at.
+    #[tokio::test]
+    async fn mackie_mode_renders_with_the_default_theme() {
+        use lighthouse_core::render::Renderer;
+        let mut base = Config::load(&resource("config/default.json")).unwrap();
+        base.mode = lighthouse_actions::config::Mode::Mackie;
+        let (link, daw) = lighthouse_mackie::Link::simulated();
+        let (mut host, mut rx) = Host::start(&lighthouse_mackie::mackie_config(&base), vec![link.module()]).unwrap();
+        let lcd = |offset: u8, text: &str| {
+            let mut m = vec![0xF0, 0, 0, 0x66, 0x14, 0x12, offset];
+            m.extend_from_slice(text.as_bytes());
+            m.push(0xF7);
+            m
+        };
+        for msg in [
+            lcd(0, "Kick   LeadVoxGuitar "),
+            lcd(56, "-2.5dB -6.0dB  0.0dB"),
+            vec![0xE0, 0x00, 0x58],
+            vec![0xE1, 0x00, 0x70],
+            vec![0xE2, 0x00, 0x40],
+            vec![0xD0, 0x08],
+            vec![0xD0, 0x1C],
+            vec![0xD0, 0x1E],
+            vec![0xD0, 0x24],
+            vec![0x90, 0x01, 0x7F],
+            vec![0x90, 0x09, 0x7F],
+            vec![0x90, 0x12, 0x7F],
+            vec![0xF0, 0, 0, 0x66, 0x14, 0x72, 1, 4, 2, 0, 0, 0, 0, 0, 0xF7],
+        ] {
+            daw.send(&msg);
+        }
+        while let Ok(Some(ev)) = tokio::time::timeout(Duration::from_millis(50), rx.recv()).await {
+            host.apply(ev);
+        }
+        let theme = Theme::load(&resource("themes/default/index.html")).unwrap();
+        let bound = theme.bind(&host.theme_state());
+        assert!(bound.missing.is_empty(), "missing {:?}", bound.missing);
+        if let Ok(path) = std::env::var("LIGHTHOUSE_PREVIEW_PNG") {
+            let f = lighthouse_render_blitz::BlitzRenderer::new().render(&bound.html, 800, 480).unwrap();
+            image::RgbImage::from_raw(f.width, f.height, f.rgb.clone()).unwrap().save(path).unwrap();
+        }
+        host.shutdown().await;
+    }
+
+    #[test]
+    fn example_configs_are_valid() {
+        for entry in std::fs::read_dir(resource("config/examples")).unwrap() {
+            let path = entry.unwrap().path();
+            Config::load(&path).unwrap_or_else(|e| panic!("{}: {e:#}", path.display()));
+        }
+    }
+}

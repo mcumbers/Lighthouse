@@ -1,0 +1,76 @@
+[package]
+name = "lighthouse-app"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Lighthouse: the daemon behind a tray icon, with the settings UI in its own window."
+
+[[bin]]
+name = "lighthouse"
+path = "src/main.rs"
+
+[dependencies]
+lighthoused = { path = "../lighthoused" }
+anyhow.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+tracing-appender = "0.2"
+image = { workspace = true }
+dirs = "6"
+tao = "0.34"
+wry = "0.53"
+tray-icon = "0.21"
+auto-launch = "0.5"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"
+
+[dev-dependencies]
+# examples/make_icons.rs
+resvg = "0.45"
+image = { workspace = true, features = ["ico"] }
+
+[lints.cargo]
+# resvg is only for the make_icons example, which `cargo test` doesn't count as using it.
+unused_dependencies = "allow"
+
+# Installers: `cargo packager --release -p lighthouse-app` (see docs/packaging.md).
+# Paths are relative to this folder. On Windows the resources go next to lighthouse.exe; on
+# macOS into the app's Contents/Resources, with the binaries in Contents/MacOS. Lighthouse
+# looks in both (lighthoused::resource), and finds plugin programs next to its own.
+[package.metadata.packager]
+productName = "Lighthouse"
+identifier = "io.github.mcumbers.lighthouse"
+description = "Knobs, buttons and screen for the BEACN Mix Create"
+category = "Utility"
+outDir = "../../target/packages"
+binariesDir = "../../target/release"
+beforePackagingCommand = "cargo build --release -p lighthouse-app -p lighthouse-obs"
+binaries = [{ path = "lighthouse", main = true }, { path = "lighthouse-obs" }]
+icons = [
+    "../../assets/icon/app.ico",
+    "../../assets/icon/app-32.png",
+    "../../assets/icon/app-128.png",
+    "../../assets/icon/app-256.png",
+    "../../assets/icon/app-512.png",
+    "../../assets/icon/app-1024.png",
+]
+resources = [
+    { src = "../../themes", target = "themes" },
+    { src = "../../ui/settings", target = "ui/settings" },
+    { src = "../../config/default.json", target = "config/default.json" },
+    { src = "../../plugins/obs/plugin.json", target = "plugins/obs/plugin.json" },
+]
+
+[package.metadata.packager.nsis]
+# Per user, no admin rights needed; installs to %LOCALAPPDATA%\Lighthouse.
+installMode = "currentUser"
+
+[package.metadata.packager.macos]
+minimumSystemVersion = "11.0"
+# A menu bar app: no Dock icon (the settings window adds one while it's open).
+backgroundApp = true
+# Ad-hoc signature: unsigned for now (see docs/packaging.md).
+signingIdentity = "-"
