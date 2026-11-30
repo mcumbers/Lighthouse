@@ -27,7 +27,9 @@ fn main() {
     for size in [16u32, 24, 32, 48, 64, 128, 256, 512, 1024] {
         let icon = app_icon(&svg, size);
         if [32, 128, 256, 512, 1024].contains(&size) {
-            icon.save(dir.join(format!("app-{size}.png"))).unwrap();
+            // 1024 px is 512 px at Retina density to macOS, marked by "@2x".
+            let name = if size == 1024 { "app-512@2x.png".to_string() } else { format!("app-{size}.png") };
+            icon.save(dir.join(name)).unwrap();
         }
         if size <= 256 {
             ico.push(icon);

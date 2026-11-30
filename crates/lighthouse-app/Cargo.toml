@@ -55,7 +55,8 @@ icons = [
     "../../assets/icon/app-128.png",
     "../../assets/icon/app-256.png",
     "../../assets/icon/app-512.png",
-    "../../assets/icon/app-1024.png",
+    # 1024 px: macOS only accepts it as 512 at Retina density, which "@2x" marks.
+    "../../assets/icon/app-512@2x.png",
 ]
 resources = [
     { src = "../../themes", target = "themes" },
