@@ -1,10 +1,14 @@
 //! Lighthouse, the app: runs the daemon behind a tray (menu bar) icon, with the settings UI in
-//! its own window (the system webview: WebView2 on Windows, WKWebView on macOS).
+//! its own window (the system webview: WebView2 on Windows, WKWebView on macOS, WebKitGTK on
+//! Linux).
 //!
 //! - The tray menu opens the settings, shows whether the Mix Create is connected, checks for
 //!   and installs updates, switches starting at login, opens the log folder, and quits. On
 //!   Windows, clicking the icon opens the settings too.
 //! - Starting a second copy brings up the first one's settings window instead.
+//! - Linux: some desktops (GNOME without an extension) show no tray icons, so starting
+//!   Lighthouse by hand opens the settings window; started at login (`--background`), it
+//!   doesn't.
 //! - Logs go to the user's local data folder (`Lighthouse/logs`).
 //! - Takes the same options as `lighthoused` (`--no-device`, `--port`, ...).
 //!
@@ -199,6 +203,9 @@ fn main() {
                     Err(e) => error!("couldn't make the tray icon: {e}"),
                 }
                 tray_light = Some(light);
+                if cfg!(target_os = "linux") && !started_at_login() {
+                    show_settings(target, &mut settings, &mut web_context, &settings_url);
+                }
             }
             Event::NewEvents(StartCause::ResumeTimeReached { .. }) => {
                 if quit_tx.is_some() {
@@ -362,13 +369,25 @@ fn show_settings(
         use wry::WebViewBuilderExtWindows;
         builder.with_browser_accelerator_keys(false)
     };
+    // Linux: inside the window's GTK box, which works on Wayland as well as X11.
+    #[cfg(target_os = "linux")]
+    let webview = {
+        use tao::platform::unix::WindowExtUnix;
+        use wry::WebViewBuilderExtUnix;
+        match window.default_vbox() {
+            Some(vbox) => builder.build_gtk(vbox),
+            None => builder.build(&window),
+        }
+    };
+    #[cfg(not(target_os = "linux"))]
     let webview = builder.build(&window);
     match webview {
         Ok(webview) => {
             window.set_focus();
             *settings = Some((window, webview));
         }
-        Err(e) => error!("couldn't open the settings page (is WebView2 installed?): {e}"),
+        Err(e) if cfg!(windows) => error!("couldn't open the settings page (is WebView2 installed?): {e}"),
+        Err(e) => error!("couldn't open the settings page: {e}"),
     }
 }
 
@@ -378,7 +397,10 @@ fn status_text(shared: &lighthoused::app::Shared) -> String {
     match &status.device {
         Some(d) if d.preview_only => "Preview only (no device)".into(),
         Some(_) => "Mix Create connected".into(),
-        None => "Waiting for the Mix Create…".into(),
+        None => match &status.device_problem {
+            Some(p) => p.short.clone(),
+            None => "Waiting for the Mix Create…".into(),
+        },
     }
 }
 
@@ -448,6 +470,11 @@ fn extend_path_for_tools() {
             unsafe { std::env::set_var("PATH", joined) };
         }
     }
+}
+
+/// Started at login (the Linux autostart entry passes `--background`), not by hand.
+fn started_at_login() -> bool {
+    std::env::args().any(|a| a == autostart::BACKGROUND)
 }
 
 fn log_dir() -> PathBuf {

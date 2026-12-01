@@ -1,6 +1,6 @@
 # <img width="32" height="32" src="./assets/icon/app-512.png"> Lighthouse
 
-**A custom companion app for the BEACN Mix Create, on Windows and macOS.**
+**A custom companion app for the BEACN Mix Create, on Windows, macOS and Linux.**
 
 <p align="center">
   <img width="460" height="300" src="./assets/img/1.0-preview.png">
@@ -10,7 +10,7 @@ Use your hardware your way. Lighthouse lets you decide what every knob and butto
 Create does, and what its screen shows.
 
 Lighthouse isn't a replacement for the official BEACN App, and it has no audio pipeline of its
-own. It controls your system's volume, and each app's volume on Windows, rather than separate
+own. It controls your system's volume, and each app's volume on Windows and Linux, rather than separate
 audio mixes. What it adds is everything around that: many more things the device can control,
 and a screen laid out the way you wanaaaat.
 
@@ -21,6 +21,8 @@ and a screen laid out the way you wanaaaat.
   that comes with it. The settings window needs Microsoft's WebView2 Runtime, which Windows 11
   and up-to-date Windows 10 already have.
 - **macOS 11 Big Sur or later**, on Apple Silicon or Intel.
+- **Linux** (64-bit, preview): a current distribution with GNOME, KDE Plasma or similar, and
+  PipeWire or PulseAudio. See [Lighthouse on Linux](docs/linux.md) for what works so far.
 
 Some features need extra software: ffmpeg (and yt-dlp for YouTube) for video cards, OBS Studio
 with its WebSocket server on for the OBS plugin, and
@@ -29,10 +31,11 @@ Windows.
 
 ## Install
 
-Download the latest build for Windows or macOS from the
-[Releases page](https://github.com/mcumbers/Lighthouse/releases): the `.exe` for Windows, and
-for macOS the `.dmg` for your Mac (`aarch64` for Apple Silicon, `x64` for Intel). Lighthouse
-runs in the tray (the menu bar on macOS); open its settings window from there.
+Download the latest build from the
+[Releases page](https://github.com/mcumbers/Lighthouse/releases): the `.exe` for Windows,
+for macOS the `.dmg` for your Mac (`aarch64` for Apple Silicon, `x64` for Intel), and for
+Linux the `.deb` or the `.AppImage` ([Lighthouse on Linux](docs/linux.md) has the steps).
+Lighthouse runs in the tray (the menu bar on macOS); open its settings window from there.
 
 Lighthouse and the BEACN App can't use the Mix Create at the same time, so close the BEACN App
 first.
@@ -70,7 +73,8 @@ Lighthouse checks for new versions once a day. When there is one, the tray menu 
 macOS) offers it, and the settings window shows what's new; click the version number next to
 its logo for the details. Updating is one click: Lighthouse downloads the update, checks that
 it's genuine, and restarts with it, with no installer to run or app to replace. Updates are
-signed, and Lighthouse only installs ones signed by its developer.
+signed, and Lighthouse only installs ones signed by its developer. On Linux, the AppImage
+updates itself this way; for the `.deb`, install the new one.
 
 To stop the daily check, untick **Check for updates automatically** in that Updates dialog.
 
@@ -80,11 +84,11 @@ To build it yourself, see [`docs/building.md`](docs/building.md).
 
 Each knob can turn, press, or do both as one control. Bind them to:
 
-- system volume and mute, or a single app's volume (Windows);
-- keyboard shortcuts, scrolling and media keys;
+- system volume and mute, or a single app's volume (Windows and Linux);
+- keyboard shortcuts, scrolling and media keys (on Linux, X11 sessions for now);
 - launching programs and opening files or links;
 - MIDI notes;
-- the screen's brightness, or your monitor's.
+- the screen's brightness, or your monitor's (Windows and macOS).
 
 You have as many **columns** of knobs and buttons as you like, and the page buttons scroll
 through them. Groups give columns a shared heading. Bind a button as **Alternate (hold)** to
@@ -115,7 +119,7 @@ include:
 How the screen looks is an HTML and CSS theme. Dark and Light are included, and you pick one in
 the settings window's Device panel. To make your own, copy a theme's folder into `themes` in
 Lighthouse's config folder (`%APPDATA%\Lighthouse` on Windows, `~/Library/Application
-Support/Lighthouse` on macOS) and give it a new `<title>`. See
+Support/Lighthouse` on macOS, `~/.config/Lighthouse` on Linux) and give it a new `<title>`. See
 [`docs/themes.md`](docs/themes.md) for everything a theme can show.
 
 ## Lightweight
@@ -129,7 +133,7 @@ been tested with Reaper, Ableton Live and Logic Pro. Each column becomes a track
 meter, fader, mute, solo and record arm. Turn a knob for volume, press it to solo, and use the
 buttons to mute.
 
-- **macOS:** pick the "Lighthouse MCU" MIDI port as the Mackie Control surface's input and
+- **macOS and Linux:** pick the "Lighthouse MCU" MIDI port as the Mackie Control surface's input and
   output in your DAW.
 - **Windows:** create two MIDI ports in
   [loopMIDI](https://www.tobias-erichsen.de/software/loopmidi.html), for example "Lighthouse to

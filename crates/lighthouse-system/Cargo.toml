@@ -35,3 +35,7 @@ windows = { version = "0.62", features = [
     "Win32_System_Variant",
     "Win32_System_Threading",
 ] }
+
+# Linux: volume and mute through the PulseAudio API, which PipeWire also serves.
+[target.'cfg(target_os = "linux")'.dependencies]
+libpulse-binding = "2"

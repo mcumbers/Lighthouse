@@ -1,5 +1,6 @@
 # Builds a release when a version tag is pushed (git tag v1.1.0 && git push origin v1.1.0):
-# the Windows installer and both Mac disk images, the signed update files the app downloads,
+# the Windows installer, both Mac disk images, the Linux .deb and AppImage, the signed update
+# files the app downloads,
 # and latest.json, which tells installed copies about them. Everything goes into a draft
 # release: look it over, then publish it. Installed copies only see a release once it's
 # published. See docs/building.md ("Releasing").
@@ -41,6 +42,11 @@ jobs:
             target: x86_64-apple-darwin
             formats: app,dmg
             arch: x64
+          - name: Linux
+            # The oldest supported Ubuntu, so the packages run on it and anything newer.
+            os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            formats: deb,appimage
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -82,6 +88,14 @@ jobs:
         with:
           tool: cargo-packager
 
+      - name: Install the Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+            libxdo-dev libasound2-dev libpulse-dev libdbus-1-dev libudev-dev libssl-dev \
+            libgdk-pixbuf2.0-bin librsvg2-dev libgirepository1.0-dev xdg-utils file
+
       - name: Package
         shell: bash
         env:
@@ -90,7 +104,14 @@ jobs:
           CARGO_BUILD_TARGET: ${{ matrix.target }}
           CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.UPDATE_KEY }}
           CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ secrets.UPDATE_KEY_PASSWORD }}
-        run: cargo packager --release -p lighthouse-app --target ${{ matrix.target }} --formats ${{ matrix.formats }}
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            # The .deb and the AppImage, with the AppImage's fixes (see the script). A native
+            # build, into target/release, where the script's packager looks.
+            env -u CARGO_BUILD_TARGET bash scripts/package-linux.sh
+          else
+            cargo packager --release -p lighthouse-app --target ${{ matrix.target }} --formats ${{ matrix.formats }}
+          fi
 
       - name: Collect the files
         shell: bash
@@ -100,6 +121,9 @@ jobs:
           if [ "${{ matrix.formats }}" = nsis ]; then
             # The installer is also the update (run in passive mode).
             cp *-setup.exe *-setup.exe.sig ../../dist/
+          elif [ "$RUNNER_OS" = Linux ]; then
+            # The AppImage is also the update; a .deb is updated by hand.
+            cp lighthouse_*.deb lighthouse_*.AppImage lighthouse_*.AppImage.sig ../../dist/
           else
             # Both Mac builds make Lighthouse.app.tar.gz: give each its own name.
             cp Lighthouse_*.dmg ../../dist/
@@ -141,6 +165,8 @@ jobs:
           if [ -f "$notes_file" ]; then cp "$notes_file" notes.md; else : > notes.md; fi
 
           win=$(ls *-setup.exe)
+          appimage=$(ls *.AppImage)
+          deb=$(ls *.deb)
           jq -n \
             --arg version "$version" \
             --rawfile notes notes.md \
@@ -148,6 +174,7 @@ jobs:
             --arg win_url "$base/$win" --rawfile win_sig "$win.sig" \
             --arg arm_url "$base/Lighthouse_${version}_aarch64.app.tar.gz" --rawfile arm_sig "Lighthouse_${version}_aarch64.app.tar.gz.sig" \
             --arg x64_url "$base/Lighthouse_${version}_x64.app.tar.gz" --rawfile x64_sig "Lighthouse_${version}_x64.app.tar.gz.sig" \
+            --arg linux_url "$base/$appimage" --rawfile linux_sig "$appimage.sig" \
             '{
               version: $version,
               notes: $notes,
@@ -155,7 +182,8 @@ jobs:
               platforms: {
                 "windows-x86_64": { url: $win_url, signature: ($win_sig | rtrimstr("\n")), format: "nsis" },
                 "macos-aarch64": { url: $arm_url, signature: ($arm_sig | rtrimstr("\n")), format: "app" },
-                "macos-x86_64": { url: $x64_url, signature: ($x64_sig | rtrimstr("\n")), format: "app" }
+                "macos-x86_64": { url: $x64_url, signature: ($x64_sig | rtrimstr("\n")), format: "app" },
+                "linux-x86_64": { url: $linux_url, signature: ($linux_sig | rtrimstr("\n")), format: "appimage" }
               }
             }' > latest.json
           cat latest.json
@@ -175,15 +203,18 @@ jobs:
             echo "| Windows 10 / 11 (64-bit) | [$win]($base/$win) | \`$(sum "$win")\` |"
             echo "| macOS 11+, Apple Silicon (M1 and later) | [$arm_dmg]($base/$arm_dmg) | \`$(sum "$arm_dmg")\` |"
             echo "| macOS 11+, Intel | [$x64_dmg]($base/$x64_dmg) | \`$(sum "$x64_dmg")\` |"
+            echo "| Linux (64-bit): Debian, Ubuntu and relatives | [$deb]($base/$deb) | \`$(sum "$deb")\` |"
+            echo "| Linux (64-bit): any distribution | [$appimage]($base/$appimage) | \`$(sum "$appimage")\` |"
             echo
             echo "Not sure which Mac you have? Apple menu → **About This Mac**: \"Chip: Apple M…\" means Apple Silicon, \"Processor: Intel…\" means Intel."
             echo
-            echo "Already have Lighthouse 1.1 or later? It updates itself: look for the update in its tray menu or settings window."
+            echo "Already have Lighthouse 1.1 or later? It updates itself: look for the update in its tray menu or settings window. On Linux, the AppImage updates itself; for the .deb, install the new one."
             echo
             echo "## Before you install"
             echo
             echo "- You need a **BEACN Mix Create**. On Windows, the BEACN App must be installed (Lighthouse uses its USB driver), but it can't be running at the same time as Lighthouse."
             echo "- **These builds aren't code-signed**, so Windows and macOS will warn you the first time you open them. The [README's Install section](https://github.com/${GITHUB_REPOSITORY}#install) has step-by-step instructions to get past the warnings."
+            echo "- **Linux:** [Lighthouse on Linux](https://github.com/${GITHUB_REPOSITORY}/blob/main/docs/linux.md) says what works, and the one-time step the AppImage can need before it can use the Mix Create."
             echo "- Optional: ffmpeg (and yt-dlp for YouTube) for video cards, and loopMIDI for DAW Control on Windows."
           } > body.md
           rm notes.md
@@ -201,4 +232,5 @@ jobs:
           fi
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
             --title "Lighthouse ${GITHUB_REF_NAME#v}" --notes-file body.md \
-            *-setup.exe *-setup.exe.sig *.dmg *.app.tar.gz *.app.tar.gz.sig latest.json
+            *-setup.exe *-setup.exe.sig *.dmg *.app.tar.gz *.app.tar.gz.sig \
+            *.deb *.AppImage *.AppImage.sig latest.json

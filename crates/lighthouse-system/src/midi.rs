@@ -12,9 +12,9 @@
 //! setting links controls anywhere instead. Pressing a whole-knob pitch or velocity binding
 //! plays the note itself.
 //!
-//! **Ports.** Output goes through `midir`: CoreMIDI on macOS, and Windows' MIDI API
+//! **Ports.** Output goes through `midir`: CoreMIDI on macOS, ALSA on Linux, and Windows' MIDI API
 //! (including ports from Windows MIDI Services loopbacks, loopMIDI, or hardware). An empty
-//! port setting means: on macOS, a virtual "Lighthouse" port any DAW can see; on Windows,
+//! port setting means: on macOS and Linux, a virtual "Lighthouse" port any DAW can see; on Windows,
 //! the first output with "loopback" in its name, else the first output there is. A port
 //! setting otherwise matches the first output whose name contains it (case-insensitive).
 
@@ -52,7 +52,7 @@ impl MidirSink {
     fn connect(&mut self, port: &str) -> anyhow::Result<&mut midir::MidiOutputConnection> {
         if !self.connections.contains_key(port) {
             let out = midir::MidiOutput::new("Lighthouse")?;
-            #[cfg(target_os = "macos")]
+            #[cfg(unix)]
             if port.trim().is_empty() {
                 use midir::os::unix::VirtualOutput;
                 let conn = out.create_virtual("Lighthouse").map_err(|e| anyhow::anyhow!("creating the Lighthouse MIDI port: {e}"))?;
@@ -299,7 +299,7 @@ mod tests {
     }
 
     /// Sends one short, quiet note to a real output: `LIGHTHOUSE_MIDI_PORT`, else the GS
-    /// Wavetable Synth (Windows) or the virtual port (macOS). Manual only, since it makes a sound:
+    /// Wavetable Synth (Windows) or the virtual port (macOS, Linux). Manual only, since it makes a sound:
     /// `cargo test -p lighthouse-system plays_a_real_note -- --ignored`
     #[test]
     #[ignore]

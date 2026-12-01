@@ -33,7 +33,22 @@ pub fn taskbar_is_dark() -> bool {
     key.and_then(|k| k.get_value::<u32, _>("SystemUsesLightTheme")).map(|v| v == 0).unwrap_or(true)
 }
 
-#[cfg(not(windows))]
+/// Linux: GNOME's top bar is always dark; KDE's panel follows the colour scheme; most other
+/// panels are dark by default.
+#[cfg(target_os = "linux")]
+pub fn taskbar_is_dark() -> bool {
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+    if desktop.split(':').any(|d| d.eq_ignore_ascii_case("KDE")) {
+        let scheme = dirs::config_dir()
+            .and_then(|d| std::fs::read_to_string(d.join("kdeglobals")).ok())
+            .and_then(|s| s.lines().find_map(|l| l.strip_prefix("ColorScheme=").map(str::to_owned)));
+        // No setting: Plasma's default, Breeze (light).
+        return scheme.is_some_and(|s| s.to_lowercase().contains("dark"));
+    }
+    true
+}
+
+#[cfg(target_os = "macos")]
 pub fn taskbar_is_dark() -> bool {
     false
 }

@@ -11,7 +11,8 @@
 //! 2. stop the daemon cleanly, which releases the Mix Create (main.rs);
 //! 3. install it: on Windows, run the installer in passive mode (a progress bar, no
 //!    questions), which starts the new version when it's done; on macOS, replace the app
-//!    bundle in place and open it again.
+//!    bundle in place and open it again; on Linux, replace the AppImage file and start it
+//!    again (a copy installed from a .deb leaves updating to the package manager).
 //!
 //! The download is the app's own, so it has no "downloaded from the internet" mark, and
 //! neither SmartScreen nor Gatekeeper stops it.
@@ -250,6 +251,13 @@ fn cant_install() -> Option<String> {
             return Some("Only the Lighthouse app can update itself.".into());
         }
     }
+    // Linux: the AppImage replaces itself; a package (.deb) is updated like any other.
+    if cfg!(target_os = "linux") && std::env::var_os("APPIMAGE").is_none() {
+        return Some(
+            "This copy was installed from a package: download the new .deb from the release, or use your package manager."
+                .into(),
+        );
+    }
     None
 }
 
@@ -274,23 +282,24 @@ pub fn install(downloaded: Box<Downloaded>) {
     }
 }
 
-/// Start Lighthouse again once this process has exited: `app` (the updated macOS bundle), or
-/// this program.
+/// Start Lighthouse again once this process has exited: `app` (the updated macOS bundle or
+/// AppImage), or this program.
 fn relaunch(app: Option<&std::path::Path>) {
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     {
-        // `open` would bring a still-running copy forward rather than start the new one, so
-        // wait for this process to end.
+        // A second copy started now would only bring this one's window forward (main.rs), so
+        // wait for this process to end. macOS opens the bundle; Linux runs the AppImage.
         let target = match app {
             Some(app) => app.to_path_buf(),
-            None => match std::env::current_exe() {
+            None => match crate::autostart::this_program() {
                 Ok(exe) => exe,
                 Err(_) => return,
             },
         };
-        let script = r#"while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; open "$2""#;
+        let start = if cfg!(target_os = "macos") { r#"open "$2""# } else { r#"exec "$2""# };
+        let script = format!(r#"while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; {start}"#);
         let result = std::process::Command::new("/bin/sh")
-            .args(["-c", script, "sh"])
+            .args(["-c", &script, "sh"])
             .arg(std::process::id().to_string())
             .arg(target)
             .spawn();
@@ -298,7 +307,7 @@ fn relaunch(app: Option<&std::path::Path>) {
             error!("couldn't start Lighthouse again: {e}");
         }
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
     {
         // Windows reaches this only when installing failed: start this version again. (The
         // settings port is free: the daemon has stopped.)

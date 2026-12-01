@@ -15,7 +15,7 @@
 //! | `system.launch` | button, knob_press | Start a program with arguments |
 //! | `system.open` | button, knob_press | Open a URL or file with its default app |
 //!
-//! Volume and mute are offered only where [`audio::SUPPORTED`] (Windows for now). Their
+//! Volume and mute are offered only where [`audio::SUPPORTED`] (Windows, macOS and Linux). Their
 //! bindings get live feedback: a poller reads the level of every visible audio binding four
 //! times a second, so the screen follows changes made elsewhere (taskbar, keyboard keys).
 
@@ -101,13 +101,13 @@ fn target_fields() -> Vec<Json> {
         json!({ "value": "input", "label": "Default microphone" }),
     ];
     let mut fields = Vec::new();
-    // Per-app volume is Windows-only, so other platforms never offer it.
+    // Per-app volume isn't possible on macOS, so it's never offered there.
     if audio::PER_APP {
         options.push(json!({ "value": "app", "label": "Specific application" }));
     }
     fields.push(json!({ "key": "target", "label": "Control", "type": "select", "options": options }));
     if audio::PER_APP {
-        fields.push(json!({ "key": "app", "label": "Application", "type": "text", "placeholder": "spotify.exe", "when": { "target": ["app"] } }));
+        fields.push(json!({ "key": "app", "label": "Application", "type": "text", "placeholder": audio::APP_EXAMPLE, "when": { "target": ["app"] } }));
     }
     fields
 }
@@ -273,7 +273,7 @@ fn manifest() -> ModuleManifest {
 
 /// The MIDI output field, suggesting the ports present when Lighthouse started.
 fn midi_port_field() -> Json {
-    let placeholder = if cfg!(target_os = "macos") {
+    let placeholder = if cfg!(unix) {
         "Empty: a virtual \"Lighthouse\" port"
     } else {
         "Empty: the first loopback port"
@@ -689,9 +689,11 @@ mod tests {
         assert!(host.problems().is_empty(), "{:?}", host.problems());
 
         use lighthouse_core::theme::Value;
+        // A machine with no sound server (a Linux build container) has no level to report.
+        let has_output = audio::SUPPORTED && audio::level(&Target::Output).is_ok();
         let wanted = |host: &Host| {
             let s = host.theme_state();
-            let volume_ok = !audio::SUPPORTED || s["dial1.label"] == Value::from("Output");
+            let volume_ok = !has_output || s["dial1.label"] == Value::from("Output");
             volume_ok && s["dial3.text"] == Value::from("Horizontal") && s["dial4.text"] == Value::from("Vertical")
         };
         // Scroll bindings report their direction when added; the poller reports the real

@@ -8,6 +8,17 @@ How to build and run Lighthouse from source, test it, make the installers, and r
 - **Windows:** Visual Studio 2022 Build Tools with the **Desktop development with C++**
   workload (for the MSVC compiler and the Windows SDK).
 - **macOS:** the Xcode Command Line Tools (`xcode-select --install`).
+- **Linux** (Debian or Ubuntu names; the release builds on Ubuntu 22.04):
+
+  ```
+  sudo apt install build-essential pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev \
+    libayatana-appindicator3-dev libxdo-dev libasound2-dev libpulse-dev libdbus-1-dev \
+    libudev-dev libssl-dev
+  ```
+
+  For the AppImage, also `libgdk-pixbuf2.0-bin librsvg2-dev libgirepository1.0-dev
+  xdg-utils file`. To use the Mix Create without root, see "Letting Lighthouse use the Mix
+  Create" in [`linux.md`](linux.md).
 
 A Mix Create is optional: `--no-device` runs everything else (below).
 
@@ -66,6 +77,8 @@ first run), and starting a second copy just brings up the first one's settings w
 | Your plugins and themes | `plugins` and `themes` next to the config | the same |
 | App logs | `%LOCALAPPDATA%\Lighthouse\logs` | `~/Library/Application Support/Lighthouse/logs` |
 
+On Linux: `~/.config/Lighthouse/config.json` and `~/.local/share/Lighthouse/logs`.
+
 The config is created from `config/default.json` the first time Lighthouse runs. Secrets
 (plugin passwords) are in the system keychain, under the service `Lighthouse`.
 
@@ -104,10 +117,17 @@ Then, from the repo root (each command builds the release binaries first):
 | Windows | Windows | `cargo packager --release -p lighthouse-app --formats nsis` | `lighthouse_<version>_x64-setup.exe` |
 | Apple Silicon Macs | a Mac | `cargo packager --release -p lighthouse-app --formats app,dmg` | `Lighthouse.app`, `Lighthouse_<version>_aarch64.dmg` |
 | Intel Macs | a Mac | see below | `Lighthouse.app`, `Lighthouse_<version>_x64.dmg` |
+| Linux | Linux | `bash scripts/package-linux.sh` | `lighthouse_<version>_amd64.deb`, `lighthouse_<version>_x86_64.AppImage` |
 
-A Windows package has to be built on Windows, and a Mac package on a Mac. The version comes
-from the workspace's `Cargo.toml`. For a release, let GitHub build all three instead
-([Releasing](#releasing)).
+Each package has to be built on its own system. The version comes from the workspace's
+`Cargo.toml`. For a release, let GitHub build them all instead ([Releasing](#releasing)).
+
+**Linux** packages come from a script rather than `cargo packager` alone: it works around
+three things in cargo-packager's AppImage (explained at its top), and signs the result. Build
+on the oldest Ubuntu you want to support (the release uses 22.04): the packages need its
+libraries or newer. Docker works too, on any system: an `ubuntu:22.04` container with Rust,
+cargo-packager and the packages above. In a folder shared with Windows, point
+`LIGHTHOUSE_PACKAGES` somewhere inside the container, since the AppImage needs symlinks.
 
 **Intel Macs** can be built on an Apple Silicon Mac (and the other way round). Add the target
 once, then build for it:
@@ -132,6 +152,11 @@ releasing last, or copy the `.dmg` files out; each has its own name.
   then in the repo, which is why `cargo run` works without them being copied anywhere.
 - The Windows installer is per user (no admin rights needed) and installs to
   `%LOCALAPPDATA%\Lighthouse`.
+- On Linux the programs are in `/usr/bin` and the rest in `/usr/lib/lighthouse` (inside the
+  AppImage too). The `.deb` also installs `assets/linux/70-lighthouse.rules` as a udev rule,
+  which lets the logged-in user open the Mix Create; the AppImage carries it for users to
+  install ([`linux.md`](linux.md)). The `.deb` lists its libraries as dependencies; the
+  AppImage includes them, apart from what every desktop has.
 
 ffmpeg and yt-dlp, for media cards, aren't included. Apps started from Finder don't get the
 shell's `PATH`, so on macOS Lighthouse also looks in `/opt/homebrew/bin` and `/usr/local/bin`.
@@ -166,9 +191,10 @@ The app updates itself from GitHub releases (`crates/lighthouse-app/src/updates.
   signature against the public key built into it, stops cleanly (releasing the Mix Create),
   and installs: on Windows it runs the installer in passive mode (a progress bar, no
   questions), which then starts the new version; on macOS it replaces `Lighthouse.app` in
-  place and opens it again.
-- Development builds (run from `target`), and Macs running Lighthouse from the disk image or
-  from Downloads, check but don't install.
+  place and opens it again; on Linux it replaces the AppImage file and starts it again.
+- Development builds (run from `target`), Macs running Lighthouse from the disk image or
+  from Downloads, and Linux copies installed from the `.deb` check but don't install (the
+  `.deb` says to install the new one).
 - The updater's own download carries no "downloaded from the internet" mark, so neither
   SmartScreen nor Gatekeeper gets in the way. On macOS, the keychain may ask once more for
   the OBS plugin's password after an update, since an unsigned app's identity changes with
@@ -212,15 +238,17 @@ hand; leaving some time before that next release lets most people update first.
 
 With `CARGO_PACKAGER_SIGN_PRIVATE_KEY` (the key, or the path to it) and
 `CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD` set, `cargo packager` also signs what it makes:
-`lighthouse_<version>_x64-setup.exe.sig` on Windows, and on macOS `Lighthouse.app.tar.gz`
-(the update) with its `.sig`.
+`lighthouse_<version>_x64-setup.exe.sig` on Windows, on macOS `Lighthouse.app.tar.gz`
+(the update) with its `.sig`, and on Linux (through `scripts/package-linux.sh`) the
+AppImage's `.sig`.
 
 **Testing an update without publishing it.** `LIGHTHOUSE_UPDATE_URL` replaces the
 `latest.json` address, so a copy of the app can update from a local web server. The files
 must still be signed with the key the copy was built with: make a throwaway pair for this,
 and put its `.pub` in `assets/update-key.pub` only for the test build. Then:
 
-1. Build and install a copy (on Windows, an installed copy; on macOS, in Applications).
+1. Build and install a copy (on Windows, an installed copy; on macOS, in Applications; on
+   Linux, an AppImage).
 2. Raise the version in `Cargo.toml`, and make a signed package of it.
 3. In a folder with that package and its `.sig`, write a `latest.json` like the one the
    release workflow writes (in `.github/workflows/release.yml`), with `http://127.0.0.1:8000/`
@@ -243,7 +271,8 @@ gets `app.ico` built in by `crates/lighthouse-app/build.rs`.
 ## Releasing
 
 `.github/workflows/release.yml` builds a release on GitHub when a version tag is pushed: the
-Windows installer and both Mac disk images, the signed update files, and `latest.json`. It
+Windows installer, both Mac disk images, the Linux `.deb` and AppImage, the signed update
+files, and `latest.json`. It
 needs the update key's secrets and `assets/update-key.pub` (above).
 
 1. Raise `version` in the workspace's `Cargo.toml`, and run `cargo build` so `Cargo.lock`
@@ -259,7 +288,7 @@ needs the update key's secrets and `assets/update-key.pub` (above).
    git push origin main v1.2.0
    ```
 
-4. Watch it in the repo's **Actions** tab. It takes a while (three builds, in parallel), and
+4. Watch it in the repo's **Actions** tab. It takes a while (four builds, in parallel), and
    stops early if the tag doesn't match the version, or the key isn't set up.
 5. It leaves a **draft** release with the files and a description: the title and notes, a
    downloads table with SHA-256 checksums, "Before you install", and GitHub's list of changes
@@ -295,5 +324,8 @@ once by hand.
 | `config/default.json` | The config new users start with |
 | `assets/icon` | The icon and the files made from it |
 | `assets/update-key.pub` | The public key updates are checked against |
+| `assets/linux` | The udev rule that lets the logged-in user open the Mix Create |
+| `scripts/package-linux.sh` | Builds the Linux packages |
+| `docs/linux.md` | Lighthouse on Linux, for users |
 | `docs/releases` | Each version's release notes |
 | `.github/workflows/release.yml` | Builds and drafts a release when a version tag is pushed |

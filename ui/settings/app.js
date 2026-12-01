@@ -368,7 +368,7 @@
     box.classList.toggle("preview", state.online && !!d?.preview_only);
     if (!$("#locked").hidden) text.textContent = "Needs the link from Lighthouse";
     else if (!state.online) text.textContent = "Lighthouse isn't running";
-    else if (!d) text.textContent = "Waiting for the Mix Create…";
+    else if (!d) text.textContent = state.status?.device_problem?.message || "Waiting for the Mix Create…";
     else if (d.preview_only) text.textContent = "Preview only (no device)";
     else text.textContent = `${d.name} connected · firmware ${d.firmware}`;
     renderUpdate();

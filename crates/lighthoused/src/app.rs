@@ -47,6 +47,9 @@ pub struct DeviceInfo {
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Status {
     pub device: Option<DeviceInfo>,
+    /// While there's no device: why the Mix Create couldn't be opened, if it's plugged in
+    /// (another program has it, or Linux permissions are missing).
+    pub device_problem: Option<DeviceProblem>,
     /// Index of the leftmost visible column, and how many columns there are.
     pub offset: usize,
     pub column_count: usize,
@@ -64,6 +67,14 @@ pub struct Status {
     pub mackie: Option<MackieState>,
     /// Updates: kept by the Lighthouse app (`lighthoused` doesn't update itself).
     pub update: UpdateStatus,
+}
+
+/// Why the Mix Create couldn't be opened: a few words for the tray menu, and the whole
+/// message for the settings page.
+#[derive(Debug, Clone, Serialize)]
+pub struct DeviceProblem {
+    pub short: String,
+    pub message: String,
 }
 
 /// Where updating Lighthouse stands, for the settings page and the tray menu.

@@ -24,8 +24,31 @@ pub enum OpenError {
     NotFound,
     #[error("the BEACN App is using the Mix Create; close it so Lighthouse can connect")]
     BusyWithBeacnApp,
+    /// Linux: the Beacn Utility (beacn-on-linux) opened the Mix Create first.
+    #[error("the Beacn Utility is using the Mix Create; close it so Lighthouse can connect")]
+    BusyWithBeacnUtility,
+    /// Linux: another program has it.
+    #[error("another program is using the Mix Create; close it so Lighthouse can connect")]
+    Busy,
+    /// Linux: no permission to open it (no udev rule; see docs/linux.md).
+    #[error("Lighthouse isn't allowed to open the Mix Create: install its device permissions (see the Linux install steps), then plug it in again")]
+    PermissionDenied,
     #[error("could not open the Mix Create: {0}")]
     Other(String),
+}
+
+impl OpenError {
+    /// A few words, for a menu.
+    pub fn short(&self) -> &'static str {
+        match self {
+            OpenError::NotFound => "No Mix Create connected",
+            OpenError::BusyWithBeacnApp => "The BEACN App is using the Mix Create",
+            OpenError::BusyWithBeacnUtility => "The Beacn Utility is using the Mix Create",
+            OpenError::Busy => "Another program is using the Mix Create",
+            OpenError::PermissionDenied => "No permission to open the Mix Create",
+            OpenError::Other(_) => "Couldn't open the Mix Create",
+        }
+    }
 }
 
 pub struct MixCreate {
@@ -51,10 +74,13 @@ impl MixCreate {
             Ok(dev) => dev,
             Err(e) => {
                 debug!("open_control_device failed: {e:?}");
-                return Err(if beacn_app_running() {
-                    OpenError::BusyWithBeacnApp
-                } else {
-                    OpenError::Other(e.to_string())
+                use beacn_lib::{BeacnError, UsbError};
+                return Err(match e {
+                    BeacnError::Usb(UsbError::PermissionDenied) => OpenError::PermissionDenied,
+                    BeacnError::Usb(UsbError::Busy) if running("beacn-utility") => OpenError::BusyWithBeacnUtility,
+                    BeacnError::Usb(UsbError::Busy) => OpenError::Busy,
+                    _ if cfg!(windows) && running("BEACN.exe") => OpenError::BusyWithBeacnApp,
+                    e => OpenError::Other(e.to_string()),
                 });
             }
         };
@@ -200,15 +226,14 @@ fn map_interaction(i: Interactions) -> InputEvent {
     }
 }
 
-/// The official app holds the device exclusively on Windows (error 5 on open). beacn-lib
-/// reports that as a generic USB error, so check for the app's process instead.
-fn beacn_app_running() -> bool {
+/// Whether a program with this name is running, to say who has the device. On Windows the
+/// official app holds it exclusively (error 5 on open), which beacn-lib reports as a generic
+/// USB error; on Linux a busy device says so, and this only names the likely holder.
+fn running(name: &str) -> bool {
     use sysinfo::{ProcessesToUpdate, System};
     let mut sys = System::new();
     sys.refresh_processes(ProcessesToUpdate::All, false);
-    sys.processes()
-        .values()
-        .any(|p| p.name().to_string_lossy().eq_ignore_ascii_case("BEACN.exe"))
+    sys.processes().values().any(|p| p.name().to_string_lossy().eq_ignore_ascii_case(name))
 }
 
 #[cfg(test)]

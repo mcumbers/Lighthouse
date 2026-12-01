@@ -219,7 +219,7 @@ async fn options(State(api): State<Api>, Json(req): Json<OptionsRequest>) -> Res
 /// The MIDI ports there are now, for Mackie Control mode's settings.
 async fn midi_ports() -> Response {
     let (inputs, outputs) = tokio::task::spawn_blocking(lighthouse_mackie::port_names).await.unwrap_or_default();
-    Json(json!({ "inputs": inputs, "outputs": outputs, "virtual": cfg!(target_os = "macos").then_some(lighthouse_mackie::VIRTUAL_PORT) }))
+    Json(json!({ "inputs": inputs, "outputs": outputs, "virtual": cfg!(unix).then_some(lighthouse_mackie::VIRTUAL_PORT) }))
         .into_response()
 }
 

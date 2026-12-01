@@ -311,7 +311,8 @@ restarts the plugin with the new values, which arrive in `initialize`.
 
 - Ordinary values are saved in Lighthouse's config file, under `modules.<plugin id>`.
 - **`secret` fields** (passwords, tokens) are kept in the system keychain: Credential Manager
-  on Windows, the login keychain on macOS. They're never written to the config file and never
+  on Windows, the login keychain on macOS, GNOME Keyring or KWallet on Linux. They're never
+  written to the config file and never
   sent back to the settings window, which only shows whether one is set. The keychain entry's
   service is `Lighthouse` and its account `<plugin id>.<field key>`. The plugin receives the
   value in `initialize` like any other setting.

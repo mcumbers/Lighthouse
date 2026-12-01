@@ -24,7 +24,8 @@ tower-http = { version = "0.6", features = ["fs"] }
 dirs = "6"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-keyring = { version = "3", features = ["apple-native", "windows-native"] }
+# Linux: the Secret Service (GNOME Keyring, KWallet), over D-Bus.
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 # The settings API's per-session key.
 getrandom = "0.2"
 

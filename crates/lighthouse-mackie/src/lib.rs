@@ -18,7 +18,7 @@
 //! tracks by four (page left mirrors it). DAWs stop moving once the last track is on strip 8,
 //! and strips 5-8 then show the last four tracks, so every track can be reached.
 //!
-//! **Ports.** On macOS, leaving a port setting empty creates a virtual port called
+//! **Ports.** On macOS and Linux, leaving a port setting empty creates a virtual port called
 //! "Lighthouse MCU" the DAW can pick. Windows has no virtual ports for apps, so there each
 //! setting names an existing port (loopMIDI or Windows MIDI Services), matched by part of
 //! its name. The DAW's output goes to our input and our output to the DAW's input, so on
@@ -44,7 +44,7 @@ use tracing::{info, warn};
 pub const MODULE: &str = "mackie";
 /// Columns Mackie mode shows: the first four of the DAW's eight strips.
 pub const COLUMNS: usize = 4;
-/// The virtual ports' name on macOS.
+/// The virtual ports' name on macOS and Linux.
 pub const VIRTUAL_PORT: &str = "Lighthouse MCU";
 /// How far one knob tick moves a fader, in percent.
 const STEP: f64 = 1.5;
@@ -61,7 +61,7 @@ const UNLIT: Rgb = Rgb(60, 55, 80);
 const NAV: Rgb = Rgb(180, 170, 220);
 
 /// Which MIDI ports to use (the config's `mackie` section). Empty: the virtual
-/// "Lighthouse MCU" ports on macOS; on Windows, nothing (they must be chosen).
+/// "Lighthouse MCU" ports on macOS and Linux; on Windows, nothing (they must be chosen).
 pub use lighthouse_actions::config::MackieSettings as Ports;
 
 /// The fixed config for Mackie mode, keeping `base`'s device and module settings.
@@ -458,24 +458,24 @@ fn open_ports(ports: &Ports, inner: Weak<Inner>) -> Result<Opened, String> {
         }
     };
 
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     let (input_conn, in_name) = if ports.from_daw.trim().is_empty() {
         use midir::os::unix::VirtualInput;
         (input.create_virtual(VIRTUAL_PORT, callback, ()).map_err(|e| format!("Couldn't create the {VIRTUAL_PORT} input: {e}"))?, VIRTUAL_PORT.to_string())
     } else {
         connect_input(input, &ports.from_daw, callback)?
     };
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(unix))]
     let (input_conn, in_name) = connect_input(input, &ports.from_daw, callback)?;
 
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     let (output_conn, out_name) = if ports.to_daw.trim().is_empty() {
         use midir::os::unix::VirtualOutput;
         (output.create_virtual(VIRTUAL_PORT).map_err(|e| format!("Couldn't create the {VIRTUAL_PORT} output: {e}"))?, VIRTUAL_PORT.to_string())
     } else {
         connect_output(output, &ports.to_daw)?
     };
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(unix))]
     let (output_conn, out_name) = connect_output(output, &ports.to_daw)?;
 
     Ok((input_conn, output_conn, (in_name, out_name)))

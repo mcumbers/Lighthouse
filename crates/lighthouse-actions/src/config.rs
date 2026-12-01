@@ -98,7 +98,7 @@ impl Mode {
     }
 }
 
-/// MIDI ports for Mackie Control mode, each matched by part of its name. Empty on macOS: a
+/// MIDI ports for Mackie Control mode, each matched by part of its name. Empty on macOS and Linux: a
 /// virtual "Lighthouse MCU" port; on Windows they have to be chosen.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

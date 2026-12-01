@@ -1,0 +1,7 @@
+# Lets the person at the computer use the BEACN Mix Create without root, for Lighthouse.
+# Installed by Lighthouse's .deb; for the AppImage, see docs/linux.md. systemd 257.7 and later
+# already allow BEACN devices; there this file changes nothing.
+# The same rule as beacn-on-linux's beacn-permissions, under its own name so both can be
+# installed. It must run before 73-seat-late.rules, which applies "uaccess".
+
+SUBSYSTEM=="usb", ATTR{idVendor}=="33ae", ATTR{idProduct}=="0007", TAG+="uaccess"

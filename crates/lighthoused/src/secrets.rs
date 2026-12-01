@@ -1,5 +1,6 @@
 //! Module settings of type `secret` (passwords, tokens), kept in the OS keychain: Credential
-//! Manager on Windows, the login keychain on macOS. Never written to the config file. Each one
+//! Manager on Windows, the login keychain on macOS, the Secret Service on Linux (GNOME Keyring
+//! or KWallet; desktops without one can't keep secrets). Never written to the config file. Each one
 //! is stored under the service "Lighthouse" with the account `<module>.<field>`.
 
 use keyring::{Entry, Error};

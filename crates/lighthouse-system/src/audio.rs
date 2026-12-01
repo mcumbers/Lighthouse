@@ -4,7 +4,8 @@
 //! Windows uses Core Audio. Every call initialises COM (multithreaded) on whatever thread runs
 //! it and looks the device up again, so calls can run on any blocking-pool thread and always
 //! follow the current default device. macOS uses CoreAudio for the output and microphone;
-//! per-app volume is Windows-only ([`PER_APP`]).
+//! per-app volume is Windows and Linux only ([`PER_APP`]). Linux uses the PulseAudio API,
+//! which PipeWire serves too.
 
 /// What a volume or mute action controls.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -13,7 +14,8 @@ pub enum Target {
     Output,
     /// The default recording device (microphone).
     Input,
-    /// Every audio session of a process, matched by executable name (e.g. `spotify.exe`).
+    /// Every audio session of a process, matched by executable name (e.g. `spotify.exe`; on
+    /// Linux, `spotify`).
     App(String),
 }
 
@@ -26,7 +28,7 @@ impl Target {
             "app" => {
                 anyhow::ensure!(PER_APP, "per-app volume isn't available on this platform (macOS has no way to set one app's volume)");
                 let app = settings.get("app").and_then(|v| v.as_str()).unwrap_or("").trim();
-                anyhow::ensure!(!app.is_empty(), "target \"app\" needs an \"app\" setting, e.g. spotify.exe");
+                anyhow::ensure!(!app.is_empty(), "target \"app\" needs an \"app\" setting, e.g. {APP_EXAMPLE}");
                 Ok(Target::App(app.to_string()))
             }
             other => anyhow::bail!("unknown audio target {other:?}"),
@@ -59,10 +61,13 @@ impl Level {
     pub const UNAVAILABLE: Level = Level { volume: 0.0, muted: false, available: false };
 }
 
-pub const SUPPORTED: bool = cfg!(any(windows, target_os = "macos"));
+pub const SUPPORTED: bool = cfg!(any(windows, target_os = "macos", target_os = "linux"));
 
-/// Whether one application's volume can be controlled (Windows only: macOS has no public API).
-pub const PER_APP: bool = cfg!(windows);
+/// Whether one application's volume can be controlled (not on macOS: it has no public API).
+pub const PER_APP: bool = cfg!(any(windows, target_os = "linux"));
+
+/// An example app name for the settings page.
+pub const APP_EXAMPLE: &str = if cfg!(windows) { "spotify.exe" } else { "spotify" };
 
 pub fn level(target: &Target) -> anyhow::Result<Level> {
     imp::level(target)
@@ -400,7 +405,252 @@ mod imp {
     }
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(target_os = "linux")]
+mod imp {
+    //! The PulseAudio API, which PipeWire (pipewire-pulse) serves too, so this covers nearly
+    //! every desktop. Its objects can't leave the thread that made them, so one thread keeps
+    //! the connection and answers requests; it reconnects after the sound server restarts.
+    //! Output and microphone are the server's `@DEFAULT_SINK@` and `@DEFAULT_SOURCE@`, so they
+    //! follow the current defaults. An app is every playback stream whose process binary (or
+    //! application name) matches.
+
+    use super::{Level, Target};
+    use anyhow::{Context as _, bail};
+    use libpulse_binding as pa;
+    use pa::callbacks::ListResult;
+    use pa::context::{Context, FlagSet, State};
+    use pa::mainloop::standard::{IterateResult, Mainloop};
+    use pa::operation::{Operation, State as OpState};
+    use pa::volume::{ChannelVolumes, Volume};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::sync::mpsc::{self, Sender};
+    use std::sync::{Mutex, OnceLock};
+
+    enum Change {
+        Read,
+        Volume(f32),
+        Mute(bool),
+    }
+
+    type Request = (Target, Change, Sender<anyhow::Result<Level>>);
+
+    fn ask(target: &Target, change: Change) -> anyhow::Result<Level> {
+        static WORKER: OnceLock<Mutex<Sender<Request>>> = OnceLock::new();
+        let worker = WORKER.get_or_init(|| {
+            let (tx, rx) = mpsc::channel::<Request>();
+            let _ = std::thread::Builder::new().name("pulseaudio".into()).spawn(move || {
+                let mut conn: Option<Conn> = None;
+                for (target, change, reply) in rx {
+                    let result = Conn::ready(&mut conn).and_then(|c| c.handle(&target, change));
+                    if result.is_err() {
+                        // Start afresh next time (the server may have restarted).
+                        conn = None;
+                    }
+                    let _ = reply.send(result);
+                }
+            });
+            Mutex::new(tx)
+        });
+        let (tx, rx) = mpsc::channel();
+        worker.lock().unwrap().send((target.clone(), change, tx)).context("the audio thread stopped")?;
+        rx.recv().context("the audio thread stopped")?
+    }
+
+    pub fn level(target: &Target) -> anyhow::Result<Level> {
+        ask(target, Change::Read)
+    }
+    pub fn set_volume(target: &Target, volume: f32) -> anyhow::Result<Level> {
+        ask(target, Change::Volume(volume))
+    }
+    pub fn set_mute(target: &Target, muted: bool) -> anyhow::Result<Level> {
+        ask(target, Change::Mute(muted))
+    }
+
+    /// A device's or stream's state, as read.
+    #[derive(Clone)]
+    struct Found {
+        index: u32,
+        volume: ChannelVolumes,
+        muted: bool,
+    }
+
+    fn to_f32(v: Volume) -> f32 {
+        (v.0 as f32 / Volume::NORMAL.0 as f32).clamp(0.0, 1.0)
+    }
+
+    /// The new volumes: the loudest channel at `volume`, keeping the balance between them.
+    fn scaled(mut cv: ChannelVolumes, volume: f32) -> ChannelVolumes {
+        let v = Volume((volume.clamp(0.0, 1.0) * Volume::NORMAL.0 as f32).round() as u32);
+        if cv.max().is_muted() {
+            // All at zero: scaling can't bring them up.
+            let channels = cv.len();
+            cv.set(channels, v);
+        } else {
+            cv.scale(v);
+        }
+        cv
+    }
+
+    struct Conn {
+        mainloop: Mainloop,
+        context: Context,
+    }
+
+    impl Conn {
+        fn ready(conn: &mut Option<Conn>) -> anyhow::Result<&mut Conn> {
+            if conn.as_ref().is_some_and(|c| c.context.get_state() != State::Ready) {
+                *conn = None;
+            }
+            if conn.is_none() {
+                *conn = Some(Conn::connect()?);
+            }
+            Ok(conn.as_mut().unwrap())
+        }
+
+        fn connect() -> anyhow::Result<Conn> {
+            let mut mainloop = Mainloop::new().context("starting the PulseAudio client")?;
+            let mut context = Context::new(&mainloop, "Lighthouse").context("starting the PulseAudio client")?;
+            context
+                .connect(None, FlagSet::NOAUTOSPAWN, None)
+                .context("couldn't connect to the sound server (PipeWire or PulseAudio)")?;
+            loop {
+                iterate(&mut mainloop)?;
+                match context.get_state() {
+                    State::Ready => break,
+                    State::Failed | State::Terminated => bail!("couldn't connect to the sound server (PipeWire or PulseAudio)"),
+                    _ => {}
+                }
+            }
+            Ok(Conn { mainloop, context })
+        }
+
+        fn wait<T: ?Sized>(&mut self, op: Operation<T>) -> anyhow::Result<()> {
+            while op.get_state() == OpState::Running {
+                iterate(&mut self.mainloop)?;
+            }
+            anyhow::ensure!(op.get_state() == OpState::Done, "the sound server didn't answer");
+            Ok(())
+        }
+
+        fn handle(&mut self, target: &Target, change: Change) -> anyhow::Result<Level> {
+            match target {
+                Target::Output | Target::Input => {
+                    let output = *target == Target::Output;
+                    let name = if output { "@DEFAULT_SINK@" } else { "@DEFAULT_SOURCE@" };
+                    let mut found = self.device(output, name)?.with_context(|| {
+                        if output { "there's no sound output" } else { "there's no microphone" }
+                    })?;
+                    let mut introspect = self.context.introspect();
+                    match change {
+                        Change::Read => {}
+                        Change::Volume(v) => {
+                            found.volume = scaled(found.volume, v);
+                            let op = if output {
+                                introspect.set_sink_volume_by_index(found.index, &found.volume, None)
+                            } else {
+                                introspect.set_source_volume_by_index(found.index, &found.volume, None)
+                            };
+                            self.wait(op)?;
+                        }
+                        Change::Mute(m) => {
+                            found.muted = m;
+                            let op = if output {
+                                introspect.set_sink_mute_by_index(found.index, m, None)
+                            } else {
+                                introspect.set_source_mute_by_index(found.index, m, None)
+                            };
+                            self.wait(op)?;
+                        }
+                    }
+                    Ok(Level { volume: to_f32(found.volume.max()), muted: found.muted, available: true })
+                }
+                Target::App(app) => {
+                    let mut streams = self.app_streams(app)?;
+                    if streams.is_empty() {
+                        return Ok(Level::UNAVAILABLE);
+                    }
+                    let mut introspect = self.context.introspect();
+                    for s in &mut streams {
+                        match change {
+                            Change::Read => continue,
+                            Change::Volume(v) => {
+                                s.volume = scaled(s.volume, v);
+                                let op = introspect.set_sink_input_volume(s.index, &s.volume, None);
+                                self.wait(op)?;
+                            }
+                            Change::Mute(m) => {
+                                s.muted = m;
+                                let op = introspect.set_sink_input_mute(s.index, m, None);
+                                self.wait(op)?;
+                            }
+                        }
+                    }
+                    let volume = streams.iter().map(|s| to_f32(s.volume.max())).fold(0.0, f32::max);
+                    Ok(Level { volume, muted: streams.iter().all(|s| s.muted), available: true })
+                }
+            }
+        }
+
+        /// The default output (sink) or microphone (source), if there is one.
+        fn device(&mut self, output: bool, name: &str) -> anyhow::Result<Option<Found>> {
+            let found: Rc<RefCell<Option<Found>>> = Rc::default();
+            let introspect = self.context.introspect();
+            let keep = found.clone();
+            // A missing device ends the operation with an error, which means "none".
+            if output {
+                let op = introspect.get_sink_info_by_name(name, move |r| {
+                    if let ListResult::Item(i) = r {
+                        *keep.borrow_mut() = Some(Found { index: i.index, volume: i.volume, muted: i.mute });
+                    }
+                });
+                let _ = self.wait(op);
+            } else {
+                let op = introspect.get_source_info_by_name(name, move |r| {
+                    if let ListResult::Item(i) = r {
+                        *keep.borrow_mut() = Some(Found { index: i.index, volume: i.volume, muted: i.mute });
+                    }
+                });
+                let _ = self.wait(op);
+            }
+            Ok(found.borrow().clone())
+        }
+
+        /// Every playback stream of the app: matched by process binary (`spotify`, `firefox`)
+        /// or application name, ignoring case and a `.exe` from a config made on Windows.
+        fn app_streams(&mut self, app: &str) -> anyhow::Result<Vec<Found>> {
+            let wanted = app.trim();
+            let wanted = wanted.strip_suffix(".exe").unwrap_or(wanted).to_lowercase();
+            let found: Rc<RefCell<Vec<Found>>> = Rc::default();
+            let op = {
+                let found = found.clone();
+                self.context.introspect().get_sink_input_info_list(move |r| {
+                    if let ListResult::Item(i) = r {
+                        let matches = ["application.process.binary", "application.name"]
+                            .iter()
+                            .filter_map(|k| i.proplist.get_str(k))
+                            .any(|v| v.to_lowercase() == wanted);
+                        if matches {
+                            found.borrow_mut().push(Found { index: i.index, volume: i.volume, muted: i.mute });
+                        }
+                    }
+                })
+            };
+            self.wait(op)?;
+            Ok(found.take())
+        }
+    }
+
+    fn iterate(mainloop: &mut Mainloop) -> anyhow::Result<()> {
+        match mainloop.iterate(true) {
+            IterateResult::Success(_) => Ok(()),
+            IterateResult::Quit(_) => bail!("the PulseAudio client stopped"),
+            IterateResult::Err(e) => bail!("the PulseAudio client failed: {e}"),
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 mod imp {
     use super::{Level, Target};
 

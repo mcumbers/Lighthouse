@@ -94,6 +94,8 @@ pub fn parse_args() -> Options {
             "--no-device" => a.no_device = true,
             "--plugins" => a.plugins.extend(it.next().map(PathBuf::from)),
             "--exit-after" => a.exit_after = it.next().and_then(|v| v.parse().ok()).map(Duration::from_secs_f64),
+            // The app's: started at login (Linux), so no window opens.
+            "--background" => {}
             other => warn!("ignoring unknown argument {other}"),
         }
     }
@@ -102,7 +104,8 @@ pub fn parse_args() -> Options {
 
 /// One of the files Lighthouse ships with (`themes/...`, `ui/settings`, `config/...`,
 /// `plugins`): next to the executable (installed on Windows), in the app bundle's Resources
-/// (macOS), or in the repo when run via cargo. Never the working directory: started from a
+/// (macOS), in `/usr/lib/lighthouse` beside `/usr/bin` (Linux packages and the AppImage), or
+/// in the repo when run via cargo. Never the working directory: started from a
 /// folder someone else filled, Lighthouse would serve their settings page or run their
 /// plugins.
 pub fn resource(rel: &str) -> PathBuf {
@@ -114,7 +117,7 @@ pub fn resource(rel: &str) -> PathBuf {
     let from_cargo = exe.is_some_and(|e| e.components().any(|c| c.as_os_str() == "target"));
     let candidates = exe_dir
         .iter()
-        .flat_map(|d| [d.join(rel), d.join("../Resources").join(rel)])
+        .flat_map(|d| [d.join(rel), d.join("../Resources").join(rel), d.join("../lib/lighthouse").join(rel)])
         .chain(from_cargo.then(|| repo.clone()));
     for path in candidates {
         if path.exists() {
@@ -242,6 +245,11 @@ async fn console_closed() {
     std::future::pending::<()>().await
 }
 
+fn capitalize(s: &str) -> String {
+    let mut chars = s.chars();
+    chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
+}
+
 /// Try to open the device until it works or we're told to stop. Config changes from the
 /// settings UI are applied meanwhile.
 async fn connect(
@@ -252,13 +260,23 @@ async fn connect(
     let mut last_reason: Option<String> = None;
     loop {
         match MixCreate::open().await {
-            Ok(pair) => return Some(pair),
+            Ok(pair) => {
+                app.shared.status.write().unwrap().device_problem = None;
+                return Some(pair);
+            }
             Err(e) => {
                 let reason = e.to_string();
                 if last_reason.as_deref() != Some(&reason) {
+                    app.shared.status.write().unwrap().device_problem = match e {
+                        OpenError::NotFound => None,
+                        _ => Some(app::DeviceProblem { short: e.short().into(), message: capitalize(&reason) }),
+                    };
                     match e {
-                        OpenError::NotFound | OpenError::BusyWithBeacnApp => info!("{reason}; retrying"),
-                        OpenError::Other(_) => warn!("{reason}; retrying"),
+                        OpenError::NotFound
+                        | OpenError::BusyWithBeacnApp
+                        | OpenError::BusyWithBeacnUtility
+                        | OpenError::Busy => info!("{reason}; retrying"),
+                        OpenError::PermissionDenied | OpenError::Other(_) => warn!("{reason}; retrying"),
                     }
                     last_reason = Some(reason);
                 }
