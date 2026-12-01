@@ -1,4 +1,4 @@
-# Lighthouse
+# ![Lighthouse](./assets/icon/app-256.png) Lighthouse
 
 **A custom companion app for the BEACN Mix Create, on Windows and macOS.**
 
@@ -36,6 +36,7 @@ first.
 Lighthouse isn't code-signed yet, so Windows and macOS warn about it the first time:
 
 **Windows**
+
 1. Run the installer. If SmartScreen says "Windows protected your PC", click **More info**,
    then **Run anyway**.
 2. If your browser warns that the file isn't commonly downloaded, choose to keep it.
@@ -43,6 +44,7 @@ Lighthouse isn't code-signed yet, so Windows and macOS warn about it the first t
    starts when you sign in.
 
 **macOS**
+
 1. Open the `.dmg` and drag Lighthouse into Applications.
 2. Open Lighthouse from Applications. macOS says it can't check it for malicious software:
    click **Done** (or **OK**).
@@ -50,8 +52,9 @@ Lighthouse isn't code-signed yet, so Windows and macOS warn about it the first t
    Lighthouse, and click **Open Anyway**. Confirm with your password, then click **Open
    Anyway** once more.
 
-   On macOS 14 Sonoma and earlier you can instead right-click (Control-click) Lighthouse in
-   Applications, choose **Open**, then **Open** again.
+    On macOS 14 Sonoma and earlier you can instead right-click (Control-click) Lighthouse in
+    Applications, choose **Open**, then **Open** again.
+
 4. Lighthouse appears in the menu bar, and starts when you log in from then on. If it asks to
    use your keychain (for the OBS plugin's password), choose **Always Allow**.
 
