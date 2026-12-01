@@ -24,6 +24,8 @@ pub mod display;
 pub mod keys;
 pub mod midi;
 pub mod scroll;
+#[cfg(target_os = "linux")]
+mod uinput;
 
 use async_trait::async_trait;
 use audio::{Level, Target};

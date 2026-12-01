@@ -7,12 +7,15 @@
 //! - **macOS:** the built-in display, through the DisplayServices framework (private, but
 //!   long-standing and widely used). It's loaded at run time, so a Mac without it gets a clear
 //!   error rather than a crash. External monitors aren't covered.
+//! - **Linux:** laptop panels through `/sys/class/backlight` and systemd-logind, and external
+//!   monitors over DDC/CI through `/dev/i2c-*` (the `i2c-dev` driver, with permission from
+//!   `assets/linux/70-lighthouse.rules`). Every display that answers, as on Windows.
 //!
 //! DDC/CI is slow (tens of milliseconds per call), so callers should run these off the async
 //! runtime and avoid polling them often.
 
 /// Whether this platform has an implementation at all.
-pub const SUPPORTED: bool = cfg!(any(windows, target_os = "macos"));
+pub const SUPPORTED: bool = cfg!(any(windows, target_os = "macos", target_os = "linux"));
 
 /// Current brightness, 0.0-1.0 (the average across monitors on Windows).
 pub fn brightness() -> anyhow::Result<f32> {
@@ -203,7 +206,291 @@ mod imp {
     }
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(target_os = "linux")]
+mod imp {
+    pub fn brightness() -> anyhow::Result<f32> {
+        let mut levels = backlight::levels();
+        levels.extend(ddc::levels());
+        anyhow::ensure!(!levels.is_empty(), none_answered());
+        Ok(levels.iter().sum::<f32>() / levels.len() as f32)
+    }
+
+    pub fn set_brightness(level: f32) -> anyhow::Result<f32> {
+        let set = backlight::set(level) + ddc::set(level);
+        anyhow::ensure!(set > 0, none_answered());
+        Ok(level)
+    }
+
+    fn none_answered() -> anyhow::Error {
+        let mut why = String::from("no display answered a brightness request");
+        if let Some(hint) = ddc::hint() {
+            why.push_str(": ");
+            why.push_str(hint);
+        }
+        anyhow::anyhow!(why)
+    }
+
+    /// Laptop panels: read from `/sys/class/backlight`, set through systemd-logind, which lets
+    /// the person at the computer change it without root.
+    mod backlight {
+        use std::path::{Path, PathBuf};
+        use std::time::Duration;
+
+        /// One device per panel: a panel can have several interfaces (firmware, platform, raw),
+        /// and only the preferred kind is used, as desktops do.
+        fn panels() -> Vec<PathBuf> {
+            let Ok(entries) = std::fs::read_dir("/sys/class/backlight") else { return Vec::new() };
+            let all: Vec<(PathBuf, String)> = entries
+                .flatten()
+                .map(|e| e.path())
+                .map(|p| {
+                    let kind = std::fs::read_to_string(p.join("type")).unwrap_or_default().trim().to_string();
+                    (p, kind)
+                })
+                .collect();
+            for kind in ["firmware", "platform", "raw"] {
+                let chosen: Vec<PathBuf> = all.iter().filter(|(_, k)| k == kind).map(|(p, _)| p.clone()).collect();
+                if !chosen.is_empty() {
+                    return chosen;
+                }
+            }
+            Vec::new()
+        }
+
+        fn read(path: &Path, file: &str) -> Option<u32> {
+            std::fs::read_to_string(path.join(file)).ok()?.trim().parse().ok()
+        }
+
+        pub fn levels() -> Vec<f32> {
+            panels()
+                .iter()
+                .filter_map(|p| {
+                    let max = read(p, "max_brightness").filter(|m| *m > 0)?;
+                    let now = read(p, "actual_brightness").or_else(|| read(p, "brightness"))?;
+                    Some((now as f32 / max as f32).clamp(0.0, 1.0))
+                })
+                .collect()
+        }
+
+        /// Set every panel; returns how many accepted.
+        pub fn set(level: f32) -> usize {
+            panels()
+                .iter()
+                .filter(|p| {
+                    let Some(max) = read(p, "max_brightness").filter(|m| *m > 0) else { return false };
+                    // Never all the way off: at 0 some panels go black, which looks broken.
+                    let value = ((max as f32 * level).round() as u32).max(1);
+                    let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    match set_with_logind(&name, value) {
+                        Ok(()) => true,
+                        // Without logind (or an inactive session), writing works only where a
+                        // rule allows it.
+                        Err(e) => {
+                            let written = std::fs::write(p.join("brightness"), value.to_string()).is_ok();
+                            if !written {
+                                tracing::debug!("couldn't set {name}'s brightness through logind: {e}");
+                            }
+                            written
+                        }
+                    }
+                })
+                .count()
+        }
+
+        fn set_with_logind(name: &str, value: u32) -> Result<(), dbus::Error> {
+            let conn = dbus::blocking::Connection::new_system()?;
+            let session = conn.with_proxy("org.freedesktop.login1", "/org/freedesktop/login1/session/auto", Duration::from_secs(2));
+            session.method_call("org.freedesktop.login1.Session", "SetBrightness", ("backlight", name, value))
+        }
+    }
+
+    /// External monitors over DDC/CI: the Monitor Control Command Set's brightness (VCP 0x10),
+    /// through the `i2c-dev` driver's `/dev/i2c-*`. Only the graphics cards' buses are tried.
+    /// Finding the monitors means asking each bus, so the list is kept for a few minutes.
+    mod ddc {
+        use std::fs::File;
+        use std::io::{Read, Write};
+        use std::os::fd::AsRawFd;
+        use std::path::{Path, PathBuf};
+        use std::sync::Mutex;
+        use std::time::{Duration, Instant};
+
+        const I2C_SLAVE: libc::c_ulong = 0x0703;
+        const DDC_ADDRESS: libc::c_ulong = 0x37;
+        const BRIGHTNESS: u8 = 0x10;
+        const KEEP_LIST: Duration = Duration::from_secs(300);
+
+        #[derive(Default)]
+        struct Found {
+            at: Option<Instant>,
+            monitors: Vec<PathBuf>,
+            /// Display buses Lighthouse wasn't allowed to open.
+            denied: usize,
+            /// No `/sys/class/i2c-dev`: the driver isn't loaded.
+            no_driver: bool,
+        }
+
+        static FOUND: Mutex<Found> = Mutex::new(Found { at: None, monitors: Vec::new(), denied: 0, no_driver: false });
+
+        fn monitors() -> Vec<PathBuf> {
+            let mut found = FOUND.lock().unwrap();
+            if found.at.is_none_or(|t| t.elapsed() > KEEP_LIST) {
+                *found = search();
+            }
+            found.monitors.clone()
+        }
+
+        /// The next read asks every bus again (after a monitor stopped answering).
+        fn forget() {
+            FOUND.lock().unwrap().at = None;
+        }
+
+        /// Why no monitor was found, when there's a reason Lighthouse can see.
+        pub fn hint() -> Option<&'static str> {
+            let found = FOUND.lock().unwrap();
+            if found.no_driver {
+                Some("external monitors need the i2c-dev driver: install Lighthouse's device permissions (see Lighthouse on Linux), then restart the computer")
+            } else if found.denied > 0 {
+                Some("external monitors need permission for /dev/i2c-*: install Lighthouse's device permissions (see Lighthouse on Linux), then restart the computer")
+            } else {
+                None
+            }
+        }
+
+        fn search() -> Found {
+            let mut found = Found { at: Some(Instant::now()), ..Default::default() };
+            let Ok(entries) = std::fs::read_dir("/sys/class/i2c-dev") else {
+                found.no_driver = true;
+                return found;
+            };
+            for entry in entries.flatten() {
+                if !is_display_bus(&entry.path()) {
+                    continue;
+                }
+                let dev = Path::new("/dev").join(entry.file_name());
+                match File::options().read(true).write(true).open(&dev) {
+                    Ok(mut bus) => {
+                        if get_brightness(&mut bus).is_ok() {
+                            found.monitors.push(dev);
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => found.denied += 1,
+                    Err(_) => {}
+                }
+            }
+            tracing::debug!("DDC/CI monitors: {:?}", found.monitors);
+            found
+        }
+
+        /// A graphics card's bus: under a DRM connector, or (NVIDIA's driver) a display
+        /// controller's PCI device.
+        fn is_display_bus(class_entry: &Path) -> bool {
+            let Ok(device) = std::fs::canonicalize(class_entry.join("device")) else { return false };
+            if device.to_string_lossy().contains("/drm/") {
+                return true;
+            }
+            device
+                .parent()
+                .and_then(|p| std::fs::read_to_string(p.join("class")).ok())
+                .is_some_and(|c| c.trim().starts_with("0x03"))
+        }
+
+        fn open(path: &Path) -> std::io::Result<File> {
+            File::options().read(true).write(true).open(path)
+        }
+
+        fn address(bus: &File) -> std::io::Result<()> {
+            if unsafe { libc::ioctl(bus.as_raw_fd(), I2C_SLAVE, DDC_ADDRESS) } < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        }
+
+        /// The checksum of a message to the monitor: XOR with the monitor's write address.
+        fn with_checksum(body: &[u8]) -> Vec<u8> {
+            let check = body.iter().fold(0x6e, |a, b| a ^ b);
+            let mut out = body.to_vec();
+            out.push(check);
+            out
+        }
+
+        /// (current, maximum).
+        fn get_brightness(bus: &mut File) -> std::io::Result<(u16, u16)> {
+            address(bus)?;
+            bus.write_all(&with_checksum(&[0x51, 0x82, 0x01, BRIGHTNESS]))?;
+            std::thread::sleep(Duration::from_millis(40));
+            let mut reply = [0u8; 11];
+            bus.read_exact(&mut reply)?;
+            parse_reply(&reply).ok_or_else(|| std::io::Error::other("not a brightness reply"))
+        }
+
+        /// A "VCP feature reply": source, length, opcode 0x02, result, code, type, max (2
+        /// bytes), current (2 bytes), checksum.
+        fn parse_reply(r: &[u8; 11]) -> Option<(u16, u16)> {
+            let check = r[..10].iter().fold(0x50, |a, b| a ^ b);
+            let ok = r[1] == 0x88 && r[2] == 0x02 && r[3] == 0 && r[4] == BRIGHTNESS && check == r[10];
+            let max = u16::from_be_bytes([r[6], r[7]]);
+            let current = u16::from_be_bytes([r[8], r[9]]);
+            (ok && max > 0).then_some((current, max))
+        }
+
+        fn set_brightness(bus: &mut File, value: u16) -> std::io::Result<()> {
+            address(bus)?;
+            let [hi, lo] = value.to_be_bytes();
+            bus.write_all(&with_checksum(&[0x51, 0x84, 0x03, BRIGHTNESS, hi, lo]))?;
+            // Monitors need a moment before the next command.
+            std::thread::sleep(Duration::from_millis(50));
+            Ok(())
+        }
+
+        pub fn levels() -> Vec<f32> {
+            let mut out = Vec::new();
+            for path in monitors() {
+                match open(&path).and_then(|mut b| get_brightness(&mut b)) {
+                    Ok((current, max)) => out.push((current as f32 / max as f32).clamp(0.0, 1.0)),
+                    Err(_) => forget(),
+                }
+            }
+            out
+        }
+
+        /// Set every monitor; returns how many accepted.
+        pub fn set(level: f32) -> usize {
+            let mut count = 0;
+            for path in monitors() {
+                let result = open(&path).and_then(|mut bus| {
+                    let (_, max) = get_brightness(&mut bus)?;
+                    std::thread::sleep(Duration::from_millis(40));
+                    set_brightness(&mut bus, (max as f32 * level).round() as u16)
+                });
+                match result {
+                    Ok(()) => count += 1,
+                    Err(_) => forget(),
+                }
+            }
+            count
+        }
+
+        #[cfg(test)]
+        mod tests {
+            use super::*;
+
+            #[test]
+            fn builds_and_reads_messages() {
+                // A "get brightness" request, as ddcutil sends it.
+                assert_eq!(with_checksum(&[0x51, 0x82, 0x01, 0x10]), [0x51, 0x82, 0x01, 0x10, 0xac]);
+                // A reply: brightness 50 of 100.
+                let mut reply = [0x6e, 0x88, 0x02, 0x00, 0x10, 0x00, 0x00, 0x64, 0x00, 0x32, 0x00];
+                reply[10] = reply[..10].iter().fold(0x50, |a, b| a ^ b);
+                assert_eq!(parse_reply(&reply), Some((50, 100)));
+                reply[3] = 1; // "unsupported"
+                assert_eq!(parse_reply(&reply), None);
+            }
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 mod imp {
     pub fn brightness() -> anyhow::Result<f32> {
         anyhow::bail!("display brightness isn't implemented on this platform")

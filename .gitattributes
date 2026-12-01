@@ -1,3 +1,4 @@
 # Linux files keep Unix line endings, even in a Windows checkout (bash and udev need them).
 *.sh text eol=lf
 *.rules text eol=lf
+assets/linux/* text eol=lf

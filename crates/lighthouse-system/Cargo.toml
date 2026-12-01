@@ -39,3 +39,10 @@ windows = { version = "0.62", features = [
 # Linux: volume and mute through the PulseAudio API, which PipeWire also serves.
 [target.'cfg(target_os = "linux")'.dependencies]
 libpulse-binding = "2"
+# Wayland: keystrokes, scrolling and media keys from a virtual input device (/dev/uinput),
+# with letters looked up in the user's keyboard layout.
+evdev = "0.13"
+xkbcommon = { version = "0.9", default-features = false }
+# Display brightness: logind (D-Bus) for laptop panels, DDC/CI over i2c for monitors.
+dbus = "0.9"
+libc = "0.2"

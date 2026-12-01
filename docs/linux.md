@@ -1,9 +1,8 @@
 # Lighthouse on Linux
 
-Lighthouse runs on Linux as a preview: the Mix Create, its screen, the settings window, volume
-and mute, MIDI, DAW Control and plugins all work; a few actions are still to come (below).
-It's built and tested on Ubuntu, and should work on any current distribution with a
-freedesktop desktop (GNOME, KDE Plasma and the like) and PipeWire or PulseAudio.
+Lighthouse runs on Linux as a preview: everything it does on Windows and macOS works, on X11
+and Wayland. It's built and tested on Ubuntu, and should work on any current distribution
+with a freedesktop desktop (GNOME, KDE Plasma and the like) and PipeWire or PulseAudio.
 
 ## Install
 
@@ -16,8 +15,8 @@ Download one of these from the [latest release](https://github.com/mcumbers/Ligh
 
 **The .deb:** open it with your software installer, or run
 `sudo apt install ./lighthouse_<version>_amd64.deb`. It installs what Lighthouse needs, and the
-device permission below. Then unplug the Mix Create and plug it in again, and start
-Lighthouse from your applications menu.
+[device permissions](#device-permissions) below. **Restart the computer** so they apply, then
+start Lighthouse from your applications menu.
 
 **The AppImage:** put it where you keep programs (such as `~/Applications`), make it
 executable (in its Properties, or `chmod +x lighthouse_*.AppImage`), and open it. Leave it
@@ -29,29 +28,32 @@ Lighthouse opens its settings window when you start it, and keeps running in the
 GNOME, see below). It starts at login from then on, without the window; "Start at Login" in
 the tray menu switches that off.
 
-## Letting Lighthouse use the Mix Create
+## Device permissions
 
-Linux only lets programs open a USB device when a rule says the person at the computer may.
-**systemd 257.7 and later include that rule for BEACN devices**, so on a current distribution
-there's nothing to do. Otherwise:
+Linux only lets a program use a device when a rule says the person at the computer may.
+Lighthouse's rules (`70-lighthouse.rules`) cover three things:
 
-- the `.deb` installs the rule itself (unplug the Mix Create and plug it in again after
-  installing);
-- if you've installed [beacn-permissions](https://github.com/beacn-on-linux/beacn-permissions)
-  for the Beacn Utility, it covers Lighthouse too;
-- with the AppImage, install the rule once, from a terminal in the folder with the AppImage:
+| | Without it |
+|---|---|
+| **The Mix Create.** systemd 257.7 and later allow BEACN devices on their own, as does [beacn-permissions](https://github.com/beacn-on-linux/beacn-permissions) (from the Beacn Utility) | "No permission to open the Mix Create" |
+| **`/dev/uinput`**, for keyboard shortcuts, scrolling and media keys **on Wayland**: Lighthouse makes a virtual keyboard, as Steam does for controllers. On X11 it isn't needed | Those actions fail, saying so |
+| **The monitors' I2C buses**, for external monitors' brightness (DDC/CI), as ddcutil does; also loads the `i2c-dev` driver (`70-lighthouse.conf`) | Laptop screens still work; monitors don't change |
 
-  ```
-  ./lighthouse_*.AppImage --appimage-extract usr/lib/lighthouse/linux/70-lighthouse.rules
-  sudo cp squashfs-root/usr/lib/lighthouse/linux/70-lighthouse.rules /etc/udev/rules.d/
-  sudo udevadm control --reload-rules && sudo udevadm trigger
-  rm -r squashfs-root
-  ```
+The `.deb` installs them; restart the computer afterwards. With the AppImage, install them
+once, from a terminal in the folder with the AppImage:
 
-  then unplug the Mix Create and plug it in again.
+```
+./lighthouse_*.AppImage --appimage-extract 'usr/lib/lighthouse/linux/*'
+sudo cp squashfs-root/usr/lib/lighthouse/linux/70-lighthouse.rules /etc/udev/rules.d/
+sudo cp squashfs-root/usr/lib/lighthouse/linux/70-lighthouse.conf /etc/modules-load.d/
+rm -r squashfs-root
+```
 
-Without the rule, Lighthouse's tray menu and settings window say "No permission to open the
-Mix Create".
+then restart the computer.
+
+A virtual keyboard can type into any app, so the rule gives that to every program you run,
+not just Lighthouse; it's the same trade-off Steam's rule makes. If you only use X11, or
+don't bind keys, you can leave that line out of the rules file.
 
 ## The Beacn Utility
 
@@ -77,8 +79,8 @@ settings window.
 | Launch a program, open a file or link | ✅ |
 | MIDI notes, DAW Control | ✅ Lighthouse makes its own MIDI ports ("Lighthouse", "Lighthouse MCU"), as on macOS: pick them in your DAW |
 | Plugins, OBS | ✅ Plugin passwords go to GNOME Keyring or KWallet (desktops with neither can't keep them) |
-| Keyboard shortcuts, scrolling, media keys | ⚠️ X11 sessions only for now. On Wayland (the default on Ubuntu, Fedora and KDE) they only reach apps running through XWayland |
-| Screen brightness | ❌ Not yet |
+| Keyboard shortcuts, scrolling, media keys | ✅ On Wayland, through a virtual keyboard ([permissions](#device-permissions)). Letters follow your keyboard layout, read at start-up from GNOME's or KDE's settings; set `LIGHTHOUSE_KEYBOARD_LAYOUT` (such as `de` or `fr(azerty)`) if it guesses wrong |
+| Screen brightness | ✅ Laptop screens, and external monitors with DDC/CI ([permissions](#device-permissions)); some monitors have DDC/CI off in their own menu |
 
 ## Where things are
 
@@ -88,12 +90,14 @@ settings window.
 | Your plugins and themes | `plugins` and `themes` next to the config |
 | Logs | `~/.local/share/Lighthouse/logs` |
 | Start at login | `~/.config/autostart/Lighthouse.desktop` |
-| The .deb's files | `/usr/bin/lighthouse`, `/usr/lib/lighthouse`, `/usr/lib/udev/rules.d/70-lighthouse.rules` |
+| The .deb's files | `/usr/bin/lighthouse`, `/usr/lib/lighthouse`, `/usr/lib/udev/rules.d/70-lighthouse.rules`, `/usr/lib/modules-load.d/70-lighthouse.conf` |
 
 ## Problems
 
 - **A blank settings window**, usually in a virtual machine or with some graphics drivers:
   start Lighthouse with `WEBKIT_DISABLE_DMABUF_RENDERER=1` set.
-- **"No permission to open the Mix Create"**: see [Letting Lighthouse use the Mix
-  Create](#letting-lighthouse-use-the-mix-create), then plug it in again.
+- **"No permission to open the Mix Create"**, or keystrokes or brightness asking for
+  permissions: see [Device permissions](#device-permissions).
+- **Shortcuts type the wrong letters**: set `LIGHTHOUSE_KEYBOARD_LAYOUT` to your layout (the
+  log says which one Lighthouse used, under "keyboard layout for keystrokes").
 - **"Another program is using the Mix Create"**: see [The Beacn Utility](#the-beacn-utility).

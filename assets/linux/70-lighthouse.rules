@@ -1,7 +1,16 @@
-# Lets the person at the computer use the BEACN Mix Create without root, for Lighthouse.
-# Installed by Lighthouse's .deb; for the AppImage, see docs/linux.md. systemd 257.7 and later
-# already allow BEACN devices; there this file changes nothing.
-# The same rule as beacn-on-linux's beacn-permissions, under its own name so both can be
-# installed. It must run before 73-seat-late.rules, which applies "uaccess".
+# Lets the person at the computer use, without root, what Lighthouse needs. Installed by
+# Lighthouse's .deb; for the AppImage, see docs/linux.md. Each rule uses "uaccess", which
+# grants the logged-in user access (applied by 73-seat-late.rules, so this file comes first).
 
+# The BEACN Mix Create. systemd 257.7 and later already allow BEACN devices; there this rule
+# changes nothing. The same rule as beacn-on-linux's beacn-permissions, which can be
+# installed alongside.
 SUBSYSTEM=="usb", ATTR{idVendor}=="33ae", ATTR{idProduct}=="0007", TAG+="uaccess"
+
+# /dev/uinput, for keystrokes, scrolling and media keys on Wayland (Lighthouse makes a virtual
+# keyboard). The same rule as Steam's controller support.
+KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"
+
+# The graphics cards' I2C buses, for external monitors' brightness over DDC/CI (as ddcutil's
+# rule does). Needs the i2c-dev driver, which 70-lighthouse.conf in modules-load.d loads.
+SUBSYSTEM=="i2c-dev", KERNEL=="i2c-[0-9]*", ATTRS{class}=="0x03*", TAG+="uaccess"

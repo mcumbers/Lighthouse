@@ -2,7 +2,8 @@
 //! `MediaPlayPause` or `Plus`.
 //!
 //! Sent with `enigo`: `SendInput` on Windows (can't reach apps running as administrator unless
-//! Lighthouse is too), `CGEvent` on macOS (needs the Accessibility permission).
+//! Lighthouse is too), `CGEvent` on macOS (needs the Accessibility permission), X11 on Linux.
+//! On Wayland, a virtual keyboard instead ([`crate::uinput`]).
 
 use enigo::{Direction, Enigo, Key, Keyboard, Settings};
 
@@ -102,6 +103,10 @@ impl Shortcut {
     /// Press the modifiers, tap the key, release the modifiers. Blocking; call off the async
     /// runtime.
     pub fn send(&self) -> anyhow::Result<()> {
+        #[cfg(target_os = "linux")]
+        if crate::uinput::wayland() {
+            return crate::uinput::send_shortcut(&self.modifiers, self.key);
+        }
         let mut enigo = Enigo::new(&Settings::default())?;
         for m in &self.modifiers {
             enigo.key(*m, Direction::Press)?;

@@ -65,6 +65,10 @@ impl Scroll {
         if notches == 0 {
             return Ok(());
         }
+        #[cfg(target_os = "linux")]
+        if crate::uinput::wayland() {
+            return crate::uinput::scroll(self.direction == Direction::Vertical, notches);
+        }
         let axis = match self.direction {
             Direction::Vertical => Axis::Vertical,
             Direction::Horizontal => Axis::Horizontal,

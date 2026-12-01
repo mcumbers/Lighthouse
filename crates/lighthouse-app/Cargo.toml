@@ -89,8 +89,9 @@ depends = [
     "libpulse0",
     "libdbus-1-3",
 ]
-# Lets the logged-in user open the Mix Create (systemd before 257.7 doesn't on its own).
-files = { "../../assets/linux/70-lighthouse.rules" = "usr/lib/udev/rules.d/70-lighthouse.rules" }
+# Lets the logged-in user open the Mix Create (systemd before 257.7 doesn't on its own),
+# /dev/uinput (keystrokes on Wayland) and monitors' I2C buses (brightness), and loads i2c-dev.
+files = { "../../assets/linux/70-lighthouse.rules" = "usr/lib/udev/rules.d/70-lighthouse.rules", "../../assets/linux/70-lighthouse.conf" = "usr/lib/modules-load.d/70-lighthouse.conf" }
 
 [package.metadata.packager.appimage]
 # WebKitGTK's helper programs, and the GTK plugin, which also points WebKitGTK at them
@@ -110,8 +111,8 @@ linuxdeployPlugins = { gtk = "https://raw.githubusercontent.com/tauri-apps/linux
 # The system's own: Ubuntu 22.04's copies break WebKitGTK's graphics on newer systems ("Could
 # not create default EGL display"), and every desktop has them.
 excludedLibs = ["libwayland-*"]
-# The udev rule, for the install steps in docs/linux.md.
-files = { "../../assets/linux/70-lighthouse.rules" = "usr/lib/lighthouse/linux/70-lighthouse.rules" }
+# The permissions, for the install steps in docs/linux.md.
+files = { "../../assets/linux/70-lighthouse.rules" = "usr/lib/lighthouse/linux/70-lighthouse.rules", "../../assets/linux/70-lighthouse.conf" = "usr/lib/lighthouse/linux/70-lighthouse.conf" }
 
 [package.metadata.packager.macos]
 minimumSystemVersion = "11.0"

@@ -22,7 +22,7 @@ and a screen laid out the way you wanaaaat.
   and up-to-date Windows 10 already have.
 - **macOS 11 Big Sur or later**, on Apple Silicon or Intel.
 - **Linux** (64-bit, preview): a current distribution with GNOME, KDE Plasma or similar, and
-  PipeWire or PulseAudio. See [Lighthouse on Linux](docs/linux.md) for what works so far.
+  PipeWire or PulseAudio. See [Lighthouse on Linux](docs/linux.md).
 
 Some features need extra software: ffmpeg (and yt-dlp for YouTube) for video cards, OBS Studio
 with its WebSocket server on for the OBS plugin, and
@@ -85,10 +85,10 @@ To build it yourself, see [`docs/building.md`](docs/building.md).
 Each knob can turn, press, or do both as one control. Bind them to:
 
 - system volume and mute, or a single app's volume (Windows and Linux);
-- keyboard shortcuts, scrolling and media keys (on Linux, X11 sessions for now);
+- keyboard shortcuts, scrolling and media keys;
 - launching programs and opening files or links;
 - MIDI notes;
-- the screen's brightness, or your monitor's (Windows and macOS).
+- the screen's brightness, or your monitor's (Windows and Linux; on macOS, the built-in screen).
 
 You have as many **columns** of knobs and buttons as you like, and the page buttons scroll
 through them. Groups give columns a shared heading. Bind a button as **Alternate (hold)** to
