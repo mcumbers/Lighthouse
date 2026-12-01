@@ -1,4 +1,4 @@
-# ![Lighthouse](./assets/icon/app-256.png) Lighthouse
+# ![Lighthouse](./assets/icon/app-32.png) Lighthouse
 
 **A custom companion app for the BEACN Mix Create, on Windows and macOS.**
 
