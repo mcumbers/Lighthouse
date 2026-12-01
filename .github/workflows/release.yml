@@ -34,8 +34,10 @@ jobs:
             formats: app,dmg
             arch: aarch64
           - name: Intel Mac
-            # Built on an Apple Silicon runner, like a local Intel build (docs/building.md).
-            os: macos-latest
+            # On an Intel runner: the Apple Silicon ones can be too busy to pick up a third job.
+            # GitHub plans to retire Intel runners (around August 2027); then switch back to
+            # macos-latest, which cross-builds like a local Intel build (docs/building.md).
+            os: macos-15-intel
             target: x86_64-apple-darwin
             formats: app,dmg
             arch: x64
