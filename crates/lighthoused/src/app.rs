@@ -62,6 +62,51 @@ pub struct Status {
     pub modules: BTreeMap<String, PluginState>,
     /// Mackie Control mode's connection to the DAW, while that mode is on.
     pub mackie: Option<MackieState>,
+    /// Updates: kept by the Lighthouse app (`lighthoused` doesn't update itself).
+    pub update: UpdateStatus,
+}
+
+/// Where updating Lighthouse stands, for the settings page and the tray menu.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct UpdateStatus {
+    /// This copy has an updater: the app, not `lighthoused`.
+    pub supported: bool,
+    /// Why this copy can check but not install updates (a development build, or a Mac app
+    /// that isn't in Applications yet), if it can't.
+    pub cant_install: Option<String>,
+    /// The version running.
+    pub current: String,
+    pub state: UpdateState,
+    /// The newer version found, and its release notes.
+    pub available: Option<String>,
+    pub notes: Option<String>,
+    /// While downloading: how far, 0-100 (absent when the size isn't known).
+    pub progress: Option<u8>,
+    /// What went wrong with the last check or update.
+    pub error: Option<String>,
+    /// When it last checked successfully (Unix seconds).
+    pub checked_at: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateState {
+    #[default]
+    Idle,
+    Checking,
+    UpToDate,
+    Available,
+    Downloading,
+    /// Downloaded and verified: Lighthouse is stopping to install it.
+    Installing,
+    Failed,
+}
+
+/// What the settings page can ask the app's updater to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdateRequest {
+    Check,
+    Install,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -105,6 +150,8 @@ pub struct Shared {
     /// Set by the Lighthouse app: brings up its settings window (`POST /api/show-window`,
     /// which a second copy of the app sends instead of starting).
     pub show_window: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
+    /// Set by the Lighthouse app: passes `POST /api/update` requests to its updater.
+    pub updater: Mutex<Option<Box<dyn Fn(UpdateRequest) + Send + Sync>>>,
     /// The screen's theme, which the display loop draws with (switched by config saves).
     pub theme: RwLock<Arc<lighthouse_core::theme::Theme>>,
     /// Where themes are found, and which one is loaded.
@@ -128,6 +175,7 @@ impl Default for Shared {
             mackie: Default::default(),
             media: Default::default(),
             show_window: Default::default(),
+            updater: Default::default(),
             theme: RwLock::new(Arc::new(lighthouse_core::theme::Theme::from_html(""))),
             themes: Mutex::new(crate::themes::Picker::new(Vec::new(), None)),
             key: new_key(),

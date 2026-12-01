@@ -1,0 +1,191 @@
+# Builds a release when a version tag is pushed (git tag v1.1.0 && git push origin v1.1.0):
+# the Windows installer and both Mac disk images, the signed update files the app downloads,
+# and latest.json, which tells installed copies about them. Everything goes into a draft
+# release: look it over, then publish it. Installed copies only see a release once it's
+# published. See docs/building.md ("Releasing").
+#
+# Secrets (Settings → Secrets and variables → Actions):
+#   UPDATE_KEY           the update signing key's private half (the whole file's contents)
+#   UPDATE_KEY_PASSWORD  its password
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (${{ matrix.name }})
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - name: Windows
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            formats: nsis
+          - name: Apple Silicon
+            os: macos-latest
+            target: aarch64-apple-darwin
+            formats: app,dmg
+            arch: aarch64
+          - name: Intel Mac
+            # Built on an Apple Silicon runner, like a local Intel build (docs/building.md).
+            os: macos-latest
+            target: x86_64-apple-darwin
+            formats: app,dmg
+            arch: x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the tag matches the version
+        shell: bash
+        run: |
+          version=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME, but Cargo.toml's version is $version"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Check the update key is set up
+        shell: bash
+        env:
+          UPDATE_KEY: ${{ secrets.UPDATE_KEY }}
+        run: |
+          if [ ! -s assets/update-key.pub ]; then
+            echo "::error::assets/update-key.pub is missing: without it, this release couldn't update itself"
+            exit 1
+          fi
+          if [ -z "$UPDATE_KEY" ]; then
+            echo "::error::The UPDATE_KEY secret isn't set"
+            exit 1
+          fi
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Install cargo-packager
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-packager
+
+      - name: Package
+        shell: bash
+        env:
+          # The packager builds for this target, finds the binaries there, and signs every
+          # package with the update key (writing a .sig next to each).
+          CARGO_BUILD_TARGET: ${{ matrix.target }}
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.UPDATE_KEY }}
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ secrets.UPDATE_KEY_PASSWORD }}
+        run: cargo packager --release -p lighthouse-app --target ${{ matrix.target }} --formats ${{ matrix.formats }}
+
+      - name: Collect the files
+        shell: bash
+        run: |
+          mkdir dist
+          cd target/packages
+          if [ "${{ matrix.formats }}" = nsis ]; then
+            # The installer is also the update (run in passive mode).
+            cp *-setup.exe *-setup.exe.sig ../../dist/
+          else
+            # Both Mac builds make Lighthouse.app.tar.gz: give each its own name.
+            cp Lighthouse_*.dmg ../../dist/
+            cp Lighthouse.app.tar.gz "../../dist/Lighthouse_${VERSION}_${{ matrix.arch }}.app.tar.gz"
+            cp Lighthouse.app.tar.gz.sig "../../dist/Lighthouse_${VERSION}_${{ matrix.arch }}.app.tar.gz.sig"
+          fi
+          ls -l ../../dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: Draft the release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Write latest.json and the release notes
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}"
+          cd dist
+
+          # Release notes: docs/releases/<version>.md, if there is one. They're shown in the
+          # app's Updates dialog and at the top of the release.
+          notes_file="../docs/releases/${version}.md"
+          if [ -f "$notes_file" ]; then cp "$notes_file" notes.md; else : > notes.md; fi
+
+          win=$(ls *-setup.exe)
+          jq -n \
+            --arg version "$version" \
+            --rawfile notes notes.md \
+            --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg win_url "$base/$win" --rawfile win_sig "$win.sig" \
+            --arg arm_url "$base/Lighthouse_${version}_aarch64.app.tar.gz" --rawfile arm_sig "Lighthouse_${version}_aarch64.app.tar.gz.sig" \
+            --arg x64_url "$base/Lighthouse_${version}_x64.app.tar.gz" --rawfile x64_sig "Lighthouse_${version}_x64.app.tar.gz.sig" \
+            '{
+              version: $version,
+              notes: $notes,
+              pub_date: $date,
+              platforms: {
+                "windows-x86_64": { url: $win_url, signature: ($win_sig | rtrimstr("\n")), format: "nsis" },
+                "macos-aarch64": { url: $arm_url, signature: ($arm_sig | rtrimstr("\n")), format: "app" },
+                "macos-x86_64": { url: $x64_url, signature: ($x64_sig | rtrimstr("\n")), format: "app" }
+              }
+            }' > latest.json
+          cat latest.json
+
+          # The release's description: the notes, then a downloads table with checksums.
+          arm_dmg="Lighthouse_${version}_aarch64.dmg"
+          x64_dmg="Lighthouse_${version}_x64.dmg"
+          sum() { sha256sum "$1" | cut -d' ' -f1; }
+          {
+            cat notes.md
+            echo
+            echo "## Downloads"
+            echo
+            echo "| System | Download | SHA-256 |"
+            echo "|---|---|---|"
+            echo "| Windows 10 / 11 (64-bit) | [$win]($base/$win) | \`$(sum "$win")\` |"
+            echo "| macOS 11+, Apple Silicon (M1 and later) | [$arm_dmg]($base/$arm_dmg) | \`$(sum "$arm_dmg")\` |"
+            echo "| macOS 11+, Intel | [$x64_dmg]($base/$x64_dmg) | \`$(sum "$x64_dmg")\` |"
+            echo
+            echo "Already have Lighthouse 1.1 or later? It updates itself: look for the update in its tray menu or settings window."
+            echo
+            echo "Not sure which Mac you have? Apple menu → **About This Mac**: \"Chip: Apple M…\" means Apple Silicon, \"Processor: Intel…\" means Intel."
+            echo
+            echo "These builds aren't code-signed, so the first install needs a few extra clicks: see the [README's Install section](https://github.com/${GITHUB_REPOSITORY}#install)."
+          } > body.md
+          rm notes.md
+
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+            --title "Lighthouse ${GITHUB_REF_NAME#v}" --notes-file body.md \
+            *-setup.exe *-setup.exe.sig *.dmg *.app.tar.gz *.app.tar.gz.sig latest.json

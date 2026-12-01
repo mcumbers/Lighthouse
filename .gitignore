@@ -1,1 +1,4 @@
 target/
+
+# Signing keys (the update key's private half must never be committed: see docs/building.md)
+*.key

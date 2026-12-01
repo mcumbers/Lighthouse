@@ -15,6 +15,7 @@
 //   GET /api/plugins    plugins: settings forms, saved values, which secrets are set, state
 //   PUT /api/plugins/:id/settings   save a plugin's settings (restarts it)
 //   POST /api/options   a dynamic select's choices, from its plugin
+//   POST /api/update    the app's updater: { action: "check" | "install" } (its state is in the status)
 //
 // Edits happen on a working copy of the config, which is saved to the daemon half a second
 // after the last change; the daemon applies it immediately. The last five saved changes can be
@@ -370,6 +371,7 @@
     else if (!d) text.textContent = "Waiting for the Mix Create…";
     else if (d.preview_only) text.textContent = "Preview only (no device)";
     else text.textContent = `${d.name} connected · firmware ${d.firmware}`;
+    renderUpdate();
   }
 
   // ---------- columns: navigation and the column strip ----------
@@ -1687,6 +1689,98 @@
   $("#device-close").addEventListener("click", () => deviceDialog.close());
   deviceDialog.addEventListener("click", (e) => {
     if (e.target === deviceDialog) deviceDialog.close();
+  });
+
+  // ---------- updates ----------
+  // The Lighthouse app checks for and installs updates; their state comes with the status.
+
+  const updatesDialog = $("#updates-dialog");
+  /** The version "Later" was clicked for, so its banner stays away this session. */
+  const LATER_STORE = "lighthouse-update-later";
+
+  function renderUpdate() {
+    const u = state.online ? state.status?.update : null;
+    const button = $("#open-updates");
+    button.hidden = !u?.current;
+    if (u?.current) button.textContent = `v${u.current}`;
+    const available = u?.state === "available";
+    button.classList.toggle("has-update", available);
+    button.title = available ? `Lighthouse ${u.available} is available` : "Updates";
+    const banner = $("#update-banner");
+    banner.hidden = !available || sessionStorage.getItem(LATER_STORE) === u.available;
+    if (!banner.hidden) $("#update-banner-text").textContent = `Lighthouse ${u.available} is available. You have ${u.current}.`;
+    if (updatesDialog.open) drawUpdates();
+  }
+
+  function drawUpdates() {
+    const u = state.status?.update || {};
+    const busy = ["checking", "downloading", "installing"].includes(u.state);
+    const checked = u.checked_at ? ` Last checked ${new Date(u.checked_at * 1000).toLocaleString()}.` : "";
+    const text = {
+      checking: "Checking for updates…",
+      up_to_date: `Lighthouse ${u.current} is the latest version.${checked}`,
+      available: `Lighthouse ${u.available} is available. You have ${u.current}.`,
+      downloading: `Downloading Lighthouse ${u.available}…${u.progress != null ? ` ${u.progress}%` : ""}`,
+      installing: "Installing the update. Lighthouse will restart in a moment.",
+      failed: `You have Lighthouse ${u.current}.${checked}`,
+    }[u.state] || `You have Lighthouse ${u.current}.${checked}`;
+    $("#updates-current").textContent = u.current ? `Lighthouse ${u.current}` : "Lighthouse";
+    $("#updates-state").textContent = u.supported ? text : `You have Lighthouse ${u.current}. This build doesn't check for updates.`;
+
+    const progress = $("#updates-progress");
+    progress.hidden = u.state !== "downloading";
+    progress.firstElementChild.style.width = `${u.progress ?? 0}%`;
+
+    $("#updates-error").hidden = !u.error;
+    $("#updates-error").textContent = u.error || "";
+
+    const showNotes = !!u.available && !!u.notes;
+    $("#updates-notes-box").hidden = !showNotes;
+    $("#updates-notes-title").textContent = `What's new in ${u.available || ""}`;
+    $("#updates-notes").textContent = showNotes ? u.notes : "";
+
+    $("#updates-cant").hidden = !(u.available && u.cant_install);
+    $("#updates-cant").textContent = u.cant_install || "";
+
+    $("#updates-auto").checked = state.config?.check_for_updates !== false;
+    $("#updates-auto").disabled = !u.supported || !state.config;
+    $("#updates-check").disabled = !u.supported || busy;
+    const install = $("#updates-install");
+    install.hidden = !u.available;
+    install.disabled = !!u.cant_install || busy;
+  }
+
+  async function updateAction(action) {
+    try {
+      await api("/api/update", { method: "POST", body: JSON.stringify({ action }) });
+      state.status = await api("/api/status");
+      renderUpdate();
+    } catch (e) {
+      toast(`Couldn't ${action === "check" ? "check for updates" : "start the update"}: ${e.message}`, true);
+    }
+  }
+
+  function openUpdates() {
+    drawUpdates();
+    updatesDialog.showModal();
+  }
+
+  $("#open-updates").addEventListener("click", openUpdates);
+  $("#update-banner-open").addEventListener("click", openUpdates);
+  $("#update-banner-later").addEventListener("click", () => {
+    sessionStorage.setItem(LATER_STORE, state.status?.update?.available || "");
+    renderUpdate();
+  });
+  $("#updates-check").addEventListener("click", () => updateAction("check"));
+  $("#updates-install").addEventListener("click", () => updateAction("install"));
+  $("#updates-auto").addEventListener("change", (e) => {
+    if (!state.config) return;
+    if (e.target.checked) delete state.config.check_for_updates;
+    else state.config.check_for_updates = false;
+    renderAll();
+  });
+  updatesDialog.addEventListener("click", (e) => {
+    if (e.target === updatesDialog) updatesDialog.close();
   });
 
   // ---------- plugins ----------

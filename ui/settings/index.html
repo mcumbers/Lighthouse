@@ -11,6 +11,7 @@
     <div class="brand">
       <span class="brand-mark" aria-hidden="true"></span>
       <h1>Lighthouse</h1>
+      <button type="button" class="version-tag" id="open-updates" hidden title="Updates"></button>
     </div>
 
     <div class="mode-switch" role="radiogroup" aria-label="Controller mode">
@@ -40,6 +41,12 @@
   <div class="offline" id="offline" hidden>
     <strong>Lighthouse isn't running.</strong>
     Start it with <code>cargo run --release -p lighthoused</code>, then this page reconnects by itself.
+  </div>
+  <div class="update-banner" id="update-banner" role="status" hidden>
+    <span id="update-banner-text"></span>
+    <span class="spacer"></span>
+    <button type="button" class="primary small" id="update-banner-open">See what's new</button>
+    <button type="button" class="ghost small" id="update-banner-later">Later</button>
   </div>
 
   <main class="layout">
@@ -315,6 +322,41 @@
         <button type="submit" class="icon-btn" aria-label="Close">&times;</button>
       </header>
       <div class="dialog-body" id="plugins-body"><!-- filled by app.js --></div>
+    </form>
+  </dialog>
+
+  <!-- Updates -->
+  <dialog id="updates-dialog" aria-labelledby="updates-title">
+    <form method="dialog">
+      <header class="dialog-head">
+        <div>
+          <p class="eyebrow" id="updates-current">Lighthouse</p>
+          <h2 id="updates-title">Updates</h2>
+        </div>
+        <button type="submit" class="icon-btn" aria-label="Close">&times;</button>
+      </header>
+      <div class="dialog-body">
+        <p class="update-state" id="updates-state" role="status" aria-live="polite"></p>
+        <div class="progress" id="updates-progress" hidden><div></div></div>
+        <p class="module-note" id="updates-error" hidden></p>
+        <section class="update-notes-box" id="updates-notes-box" hidden>
+          <h3 id="updates-notes-title">What's new</h3>
+          <div class="update-notes" id="updates-notes"></div>
+        </section>
+        <p class="field-note" id="updates-cant" hidden></p>
+        <label class="field check">
+          <input type="checkbox" id="updates-auto">
+          <span>Check for updates automatically</span>
+        </label>
+        <p class="section-note">Lighthouse checks its GitHub releases once a day, and only
+          installs updates signed by its developer. Updating restarts Lighthouse, which lets go of
+          the Mix Create for a moment.</p>
+      </div>
+      <footer class="dialog-foot">
+        <button type="button" class="ghost" id="updates-check">Check Now</button>
+        <span class="spacer"></span>
+        <button type="button" class="primary" id="updates-install" hidden>Update and Restart</button>
+      </footer>
     </form>
   </dialog>
 

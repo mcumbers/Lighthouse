@@ -1,6 +1,6 @@
 # Building Lighthouse
 
-How to build and run Lighthouse from source, test it, and make the installers.
+How to build and run Lighthouse from source, test it, make the installers, and release it.
 
 ## What you need
 
@@ -106,7 +106,8 @@ Then, from the repo root (each command builds the release binaries first):
 | Intel Macs | a Mac | see below | `Lighthouse.app`, `Lighthouse_<version>_x64.dmg` |
 
 A Windows package has to be built on Windows, and a Mac package on a Mac. The version comes
-from `crates/lighthouse-app/Cargo.toml`.
+from the workspace's `Cargo.toml`. For a release, let GitHub build all three instead
+([Releasing](#releasing)).
 
 **Intel Macs** can be built on an Apple Silicon Mac (and the other way round). Add the target
 once, then build for it:
@@ -135,7 +136,7 @@ releasing last, or copy the `.dmg` files out; each has its own name.
 ffmpeg and yt-dlp, for media cards, aren't included. Apps started from Finder don't get the
 shell's `PATH`, so on macOS Lighthouse also looks in `/opt/homebrew/bin` and `/usr/local/bin`.
 
-### Signing
+### Code signing
 
 The packages aren't code-signed, so the first time they're opened:
 
@@ -149,6 +150,84 @@ To sign them: `[package.metadata.packager.macos]` takes a `signingIdentity` (a D
 and notarization credentials, and `[package.metadata.packager.nsis]` a
 `certificateThumbprint` or a `signCommand`.
 
+### Updates
+
+The app updates itself from GitHub releases (`crates/lighthouse-app/src/updates.rs`):
+
+- About 30 seconds after starting, and then once a day, it fetches
+  `https://github.com/mcumbers/Lighthouse/releases/latest/download/latest.json`: the newest
+  published release's version, notes, and an update file and signature for each platform.
+  The config's `check_for_updates: false` (a checkbox in the settings window's Updates dialog)
+  turns the automatic checks off; checking from the tray menu or the dialog still works.
+- A newer version shows in the tray menu ("Update to Lighthouse 1.2.0"), as a banner in the
+  settings window, and in its Updates dialog (from the version next to the logo), with the
+  release notes.
+- Installing only happens when the user asks. Lighthouse downloads the file and checks its
+  signature against the public key built into it, stops cleanly (releasing the Mix Create),
+  and installs: on Windows it runs the installer in passive mode (a progress bar, no
+  questions), which then starts the new version; on macOS it replaces `Lighthouse.app` in
+  place and opens it again.
+- Development builds (run from `target`), and Macs running Lighthouse from the disk image or
+  from Downloads, check but don't install.
+- The updater's own download carries no "downloaded from the internet" mark, so neither
+  SmartScreen nor Gatekeeper gets in the way. On macOS, the keychain may ask once more for
+  the OBS plugin's password after an update, since an unsigned app's identity changes with
+  every build.
+
+**The update key.** Updates are signed with a key pair separate from code signing. The public
+half is `assets/update-key.pub`, built into the app (by `crates/lighthouse-app/build.rs`); a
+build without that file doesn't check for updates. The private half signs each release, and
+must never be in the repo. Make the pair once:
+
+```
+cargo packager signer generate --path <somewhere outside the repo>/lighthouse-update.key
+```
+
+It asks for a password. Then:
+
+1. Copy `lighthouse-update.key.pub` to `assets/update-key.pub` and commit it.
+2. Add the private key to the GitHub repo: Settings → Secrets and variables → Actions → New
+   repository secret, named `UPDATE_KEY`, with the contents of `lighthouse-update.key`. Add
+   its password as `UPDATE_KEY_PASSWORD`.
+3. Back up `lighthouse-update.key` and its password, in a password manager for example. If
+   they're lost, installed copies can't take updates any more, and users have to download
+   and install a new version (with a new key) by hand.
+
+**If the private key leaks.** On its own it's not enough to reach anyone: installed copies
+only download from this repo's releases, so someone would also need the GitHub account. Keep
+that account well protected (two-factor sign-in, ideally a passkey or security key), and
+replace the key through an ordinary update, so nobody has to reinstall:
+
+1. Make a new pair (as above), copy its `.pub` to `assets/update-key.pub`, and commit it.
+2. Release that version **with the old key still in the secrets**. Installed copies only
+   accept updates signed with the key they have, so this one release must be signed with
+   the old key; once installed, it trusts only the new one.
+3. After it's published, replace `UPDATE_KEY` and `UPDATE_KEY_PASSWORD` with the new key's,
+   for every release from then on. Delete the old key.
+
+Do it in that order: a release signed with the new key is refused by every copy that hasn't
+installed step 2's version yet. Installed copies only ever look at the latest release, so
+anyone still on an older version when the next release comes out has to download it by
+hand; leaving some time before that next release lets most people update first.
+
+With `CARGO_PACKAGER_SIGN_PRIVATE_KEY` (the key, or the path to it) and
+`CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD` set, `cargo packager` also signs what it makes:
+`lighthouse_<version>_x64-setup.exe.sig` on Windows, and on macOS `Lighthouse.app.tar.gz`
+(the update) with its `.sig`.
+
+**Testing an update without publishing it.** `LIGHTHOUSE_UPDATE_URL` replaces the
+`latest.json` address, so a copy of the app can update from a local web server. The files
+must still be signed with the key the copy was built with: make a throwaway pair for this,
+and put its `.pub` in `assets/update-key.pub` only for the test build. Then:
+
+1. Build and install a copy (on Windows, an installed copy; on macOS, in Applications).
+2. Raise the version in `Cargo.toml`, and make a signed package of it.
+3. In a folder with that package and its `.sig`, write a `latest.json` like the one the
+   release workflow writes (in `.github/workflows/release.yml`), with `http://127.0.0.1:8000/`
+   addresses, and serve the folder: `python3 -m http.server 8000`.
+4. Quit the installed copy and start it with `LIGHTHOUSE_UPDATE_URL` set to
+   `http://127.0.0.1:8000/latest.json`.
+
 ### Icons
 
 `assets/icon/lighthouse.svg` is the source drawing. The tray icons (a filled silhouette, since
@@ -160,6 +239,37 @@ cargo run -p lighthouse-app --example make_icons
 
 which rewrites `assets/icon/tray-*.png`, `app-*.png` and `app.ico`. The Windows executable
 gets `app.ico` built in by `crates/lighthouse-app/build.rs`.
+
+## Releasing
+
+`.github/workflows/release.yml` builds a release on GitHub when a version tag is pushed: the
+Windows installer and both Mac disk images, the signed update files, and `latest.json`. It
+needs the update key's secrets and `assets/update-key.pub` (above).
+
+1. Raise `version` in the workspace's `Cargo.toml`, and run `cargo build` so `Cargo.lock`
+   follows.
+2. Write the release notes in `docs/releases/<version>.md` (such as `docs/releases/1.2.0.md`).
+   They head the release's description, and installed copies show them in the Updates
+   dialog, so keep them short and written for users.
+3. Commit, then tag and push:
+
+   ```
+   git tag v1.2.0
+   git push origin main v1.2.0
+   ```
+
+4. Watch it in the repo's **Actions** tab. It takes a while (three builds, in parallel), and
+   stops early if the tag doesn't match the version, or the key isn't set up.
+5. It leaves a **draft** release with the files, the notes, and a downloads table with
+   checksums. Look it over, try a download if you like, then **Publish release**. Installed
+   copies only find a release once it's published (and not marked as a pre-release), within a
+   day or when someone checks from the tray menu.
+
+If a build fails, delete the tag (`git push --delete origin v1.2.0` and `git tag -d v1.2.0`),
+fix the problem, and tag again.
+
+Versions before 1.1.0 have no updater, so people on them need to download a newer version
+once by hand.
 
 ## The code
 
@@ -180,3 +290,6 @@ gets `app.ico` built in by `crates/lighthouse-app/build.rs`.
 | `ui/settings` | The settings window's page, served by the daemon |
 | `config/default.json` | The config new users start with |
 | `assets/icon` | The icon and the files made from it |
+| `assets/update-key.pub` | The public key updates are checked against |
+| `docs/releases` | Each version's release notes |
+| `.github/workflows/release.yml` | Builds and drafts a release when a version tag is pushed |

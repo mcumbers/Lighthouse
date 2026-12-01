@@ -23,6 +23,8 @@ tao = "0.34"
 wry = "0.53"
 tray-icon = "0.21"
 auto-launch = "0.5"
+# Updates from GitHub releases (src/updates.rs).
+cargo-packager-updater = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"

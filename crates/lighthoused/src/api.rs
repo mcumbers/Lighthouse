@@ -11,6 +11,7 @@
 //! | `PUT /api/plugins/{id}/settings` | save a plugin's settings and restart it: `{ "values": {...} }` |
 //! | `POST /api/options` | a dynamic select's choices: `{ module, action, field, settings }` |
 //! | `GET /api/themes` | the screen themes (shipped and the user's), which is in use, and whether `--theme` fixed one |
+//! | `POST /api/update` | the app's updater: `{ "action": "check" }` or `{ "action": "install" }` (its state is in the status) |
 //! | `GET /api/frame.jpg` | the latest rendered screen, for the live preview |
 //! | everything else | the settings UI (`ui/settings`) |
 //!
@@ -67,6 +68,7 @@ pub async fn serve(port: u16, ui_dir: PathBuf, shared: Arc<Shared>, commands: mp
         .route("/api/plugins", get(plugins))
         .route("/api/plugins/{id}/settings", axum::routing::put(put_plugin_settings))
         .route("/api/options", axum::routing::post(options))
+        .route("/api/update", axum::routing::post(update))
         .route("/api/frame.jpg", get(frame))
         .fallback_service(ServeDir::new(ui_dir))
         .layer(middleware::from_fn_with_state(api.clone(), guard))
@@ -286,6 +288,27 @@ async fn show_window(State(api): State<Api>) -> Response {
             Json(json!({ "ok": true })).into_response()
         }
         None => (StatusCode::NOT_FOUND, Json(json!({ "error": "no settings window here" }))).into_response(),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct UpdateBody {
+    action: String,
+}
+
+/// Ask the Lighthouse app's updater to check for, or install, a new version.
+async fn update(State(api): State<Api>, Json(body): Json<UpdateBody>) -> Response {
+    let request = match body.action.as_str() {
+        "check" => crate::app::UpdateRequest::Check,
+        "install" => crate::app::UpdateRequest::Install,
+        _ => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "action must be check or install" }))).into_response(),
+    };
+    match &*api.shared.updater.lock().unwrap() {
+        Some(send) => {
+            send(request);
+            Json(json!({ "ok": true })).into_response()
+        }
+        None => (StatusCode::NOT_FOUND, Json(json!({ "error": "this copy of Lighthouse doesn't update itself" }))).into_response(),
     }
 }
 

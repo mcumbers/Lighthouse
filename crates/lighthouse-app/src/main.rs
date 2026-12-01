@@ -1,9 +1,9 @@
 //! Lighthouse, the app: runs the daemon behind a tray (menu bar) icon, with the settings UI in
 //! its own window (the system webview: WebView2 on Windows, WKWebView on macOS).
 //!
-//! - The tray menu opens the settings, shows whether the Mix Create is connected, switches
-//!   starting at login, opens the log folder, and quits. On Windows, clicking the icon opens
-//!   the settings too.
+//! - The tray menu opens the settings, shows whether the Mix Create is connected, checks for
+//!   and installs updates, switches starting at login, opens the log folder, and quits. On
+//!   Windows, clicking the icon opens the settings too.
 //! - Starting a second copy brings up the first one's settings window instead.
 //! - Logs go to the user's local data folder (`Lighthouse/logs`).
 //! - Takes the same options as `lighthoused` (`--no-device`, `--port`, ...).
@@ -17,6 +17,7 @@
 
 mod autostart;
 mod icons;
+mod updates;
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
@@ -39,13 +40,27 @@ enum UserEvent {
     ShowWindow,
     /// The daemon stopped: after quitting, or with an error.
     DaemonStopped(Option<String>),
+    /// An update is downloaded and verified: stop the daemon, then install it.
+    UpdateReady(Box<updates::Downloaded>),
 }
+
+/// The log file's writer, flushed before the app exits (the event loop exits the process
+/// without returning from `main`).
+static LOG_GUARD: Mutex<Option<tracing_appender::non_blocking::WorkerGuard>> = Mutex::new(None);
+
+/// Write out what's still queued for the log file. Nothing more is logged to it after this.
+fn flush_logs() {
+    drop(LOG_GUARD.lock().unwrap().take());
+}
+
+/// How long the tray menu says "Lighthouse Is Up to Date" after a check from the menu.
+const UP_TO_DATE_NOTE: Duration = Duration::from_secs(8);
 
 /// How often the tray menu's status line and (on Windows) the icon's colour are refreshed.
 const REFRESH: Duration = Duration::from_secs(2);
 
 fn main() {
-    let _log_guard = init_logging();
+    *LOG_GUARD.lock().unwrap() = init_logging();
     let options = lighthoused::parse_args();
     let port = options.port.unwrap_or(lighthoused::DEFAULT_PORT);
 
@@ -90,6 +105,20 @@ fn main() {
         }
     }));
 
+    // Updates: requests from the settings page and the tray menu go to the updater's thread.
+    let updater = updates::start(shared.clone(), {
+        let proxy = Mutex::new(proxy.clone());
+        move |downloaded| {
+            let _ = proxy.lock().unwrap().send_event(UserEvent::UpdateReady(downloaded));
+        }
+    });
+    if let Some(tx) = &updater {
+        let tx = Mutex::new(tx.clone());
+        *shared.updater.lock().unwrap() = Some(Box::new(move |request| {
+            let _ = tx.lock().unwrap().send(request);
+        }));
+    }
+
     // The daemon, on its own runtime. It stops when `quit` is sent (or on its own, on error).
     let (quit_tx, quit_rx) = tokio::sync::oneshot::channel::<()>();
     let daemon = std::thread::Builder::new()
@@ -118,6 +147,7 @@ fn main() {
     let menu = Menu::new();
     let open = MenuItem::new("Open Lighthouse Settings…", true, None);
     let status = MenuItem::new("Starting…", false, None);
+    let update = MenuItem::new("Check for Updates", updater.is_some(), None);
     let login = CheckMenuItem::new("Start at Login", true, autostart::is_enabled(), None);
     let logs = MenuItem::new("Open Log Folder", true, None);
     let quit = MenuItem::new("Quit Lighthouse", true, None);
@@ -125,6 +155,7 @@ fn main() {
         &open,
         &PredefinedMenuItem::separator(),
         &status,
+        &update,
         &PredefinedMenuItem::separator(),
         &login,
         &logs,
@@ -143,6 +174,10 @@ fn main() {
     let mut web_context = WebContext::new(dirs::data_local_dir().map(|d| d.join("Lighthouse").join("webview")));
     let mut quit_tx = Some(quit_tx);
     let mut daemon = Some(daemon);
+    // An update waiting for the daemon to stop, to be installed.
+    let mut pending_update: Option<Box<updates::Downloaded>> = None;
+    // When the tray menu last asked for a check, to say if it found nothing.
+    let mut checked_from_menu: Option<Instant> = None;
 
     event_loop.run(move |event, target, control_flow| {
         *control_flow = ControlFlow::WaitUntil(Instant::now() + REFRESH);
@@ -169,6 +204,11 @@ fn main() {
                 if quit_tx.is_some() {
                     status.set_text(status_text(&shared));
                 }
+                if updater.is_some() && pending_update.is_none() {
+                    let (text, enabled) = update_text(&shared, checked_from_menu);
+                    update.set_text(text);
+                    update.set_enabled(enabled);
+                }
                 // Follow the taskbar's light/dark setting (Windows).
                 let light = icons::taskbar_is_dark();
                 if tray_light != Some(light) {
@@ -186,6 +226,25 @@ fn main() {
                     if let Err(e) = autostart::set(on) {
                         warn!("couldn't change starting at login: {e:#}");
                         login.set_checked(!on);
+                    }
+                } else if e.id == update.id() {
+                    let (available, installable) = {
+                        let s = &shared.status.read().unwrap().update;
+                        (s.state == lighthoused::app::UpdateState::Available, s.cant_install.is_none())
+                    };
+                    if available && !installable {
+                        // The settings page says why it can't install here.
+                        show_settings(target, &mut settings, &mut web_context, &settings_url);
+                    } else if let Some(tx) = &updater {
+                        let request = if available {
+                            lighthoused::app::UpdateRequest::Install
+                        } else {
+                            checked_from_menu = Some(Instant::now());
+                            lighthoused::app::UpdateRequest::Check
+                        };
+                        let _ = tx.send(request);
+                        update.set_enabled(false);
+                        update.set_text(if available { "Downloading Update…" } else { "Checking for Updates…" });
                     }
                 } else if e.id == logs.id() {
                     open_folder(&log_dir());
@@ -205,9 +264,36 @@ fn main() {
             })) if cfg!(windows) => show_settings(target, &mut settings, &mut web_context, &settings_url),
             Event::UserEvent(UserEvent::Tray(_)) => {}
             Event::UserEvent(UserEvent::ShowWindow) => show_settings(target, &mut settings, &mut web_context, &settings_url),
+            Event::UserEvent(UserEvent::UpdateReady(downloaded)) => {
+                update.set_enabled(false);
+                update.set_text(format!("Installing Lighthouse {}…", downloaded.version()));
+                status.set_text("Updating…");
+                settings = None;
+                match quit_tx.take() {
+                    // Stop the daemon first (it releases the Mix Create); DaemonStopped installs.
+                    Some(tx) => {
+                        pending_update = Some(downloaded);
+                        let _ = tx.send(());
+                    }
+                    // It had already stopped (with an error).
+                    None => {
+                        tray = None;
+                        updates::install(downloaded);
+                        flush_logs();
+                        *control_flow = ControlFlow::Exit;
+                    }
+                }
+            }
             Event::UserEvent(UserEvent::DaemonStopped(error)) => {
                 if let Some(d) = daemon.take() {
                     let _ = d.join();
+                }
+                if let Some(downloaded) = pending_update.take() {
+                    tray = None;
+                    updates::install(downloaded);
+                    flush_logs();
+                    *control_flow = ControlFlow::Exit;
+                    return;
                 }
                 match error {
                     // It stopped by itself: keep the tray up so the reason can be seen.
@@ -219,6 +305,7 @@ fn main() {
                     }
                     _ => {
                         tray = None;
+                        flush_logs();
                         *control_flow = ControlFlow::Exit;
                     }
                 }
@@ -292,6 +379,30 @@ fn status_text(shared: &lighthoused::app::Shared) -> String {
         Some(d) if d.preview_only => "Preview only (no device)".into(),
         Some(_) => "Mix Create connected".into(),
         None => "Waiting for the Mix Create…".into(),
+    }
+}
+
+/// The tray menu's update item: its text, and whether it can be clicked.
+fn update_text(shared: &lighthoused::app::Shared, checked_from_menu: Option<Instant>) -> (String, bool) {
+    use lighthoused::app::UpdateState;
+    let s = &shared.status.read().unwrap().update;
+    let version = s.available.as_deref().unwrap_or("");
+    match s.state {
+        UpdateState::Checking => ("Checking for Updates…".into(), false),
+        UpdateState::Available if s.cant_install.is_some() => (format!("Lighthouse {version} Is Available…"), true),
+        UpdateState::Available => (format!("Update to Lighthouse {version}"), true),
+        UpdateState::Downloading => match s.progress {
+            Some(p) => (format!("Downloading Update… {p}%"), false),
+            None => ("Downloading Update…".into(), false),
+        },
+        UpdateState::Installing => ("Installing Update…".into(), false),
+        UpdateState::UpToDate if checked_from_menu.is_some_and(|t| t.elapsed() < UP_TO_DATE_NOTE) => {
+            ("Lighthouse Is Up to Date".into(), true)
+        }
+        UpdateState::Failed if checked_from_menu.is_some_and(|t| t.elapsed() < UP_TO_DATE_NOTE) => {
+            ("Couldn't Check for Updates".into(), true)
+        }
+        _ => ("Check for Updates".into(), true),
     }
 }
 

@@ -68,6 +68,9 @@ pub struct Config {
     /// (`default` when absent).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<String>,
+    /// Check for new versions of Lighthouse once a day (the app only; on unless turned off).
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub check_for_updates: bool,
     /// `mix`, `page_left`, `page_right`.
     #[serde(default)]
     pub global: BTreeMap<String, ControlConfig>,
@@ -458,10 +461,19 @@ fn upgrade_v2(v2: V2) -> Config {
         mackie: MackieSettings::default(),
         device: v2.device,
         theme: None,
+        check_for_updates: true,
         global,
         columns,
         modules: BTreeMap::new(),
     }
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn is_true(b: &bool) -> bool {
+    *b
 }
 
 #[cfg(test)]

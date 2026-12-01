@@ -1,6 +1,10 @@
-# ![Lighthouse](./assets/icon/app-32.png) Lighthouse
+# <img width="32" height="32" src="./assets/icon/app-512.png"> Lighthouse
 
 **A custom companion app for the BEACN Mix Create, on Windows and macOS.**
+
+<p align="center">
+  <img width="460" height="300" src="./assets/img/1.0-preview.png">
+</p>
 
 Use your hardware your way. Lighthouse lets you decide what every knob and button on your Mix
 Create does, and what its screen shows.
@@ -8,7 +12,7 @@ Create does, and what its screen shows.
 Lighthouse isn't a replacement for the official BEACN App, and it has no audio pipeline of its
 own. It controls your system's volume, and each app's volume on Windows, rather than separate
 audio mixes. What it adds is everything around that: many more things the device can control,
-and a screen laid out the way you want.
+and a screen laid out the way you wanaaaat.
 
 ## Requirements
 
@@ -58,7 +62,17 @@ Lighthouse isn't code-signed yet, so Windows and macOS warn about it the first t
 4. Lighthouse appears in the menu bar, and starts when you log in from then on. If it asks to
    use your keychain (for the OBS plugin's password), choose **Always Allow**.
 
-You only need to do this once per version.
+You only need to do this once: from version 1.1.0, Lighthouse updates itself (below).
+
+### Updates
+
+Lighthouse checks for new versions once a day. When there is one, the tray menu (menu bar on
+macOS) offers it, and the settings window shows what's new; click the version number next to
+its logo for the details. Updating is one click: Lighthouse downloads the update, checks that
+it's genuine, and restarts with it, with no installer to run or app to replace. Updates are
+signed, and Lighthouse only installs ones signed by its developer.
+
+To stop the daily check, untick **Check for updates automatically** in that Updates dialog.
 
 To build it yourself, see [`docs/building.md`](docs/building.md).
 

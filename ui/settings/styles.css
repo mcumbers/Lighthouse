@@ -51,6 +51,13 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 
 .brand { display: flex; align-items: center; gap: 10px; }
 .brand h1 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: 0.02em; }
+.version-tag {
+  border: 1px solid var(--border); background: transparent; color: var(--muted);
+  border-radius: 999px; padding: 1px 8px; font-size: 11px; font-family: var(--mono);
+}
+.version-tag:hover { background: var(--surface-2); color: var(--text); }
+/* A newer version is out. */
+.version-tag.has-update { color: var(--accent); border-color: var(--accent); }
 .brand-mark {
   width: 14px; height: 14px; border-radius: 50%;
   background: radial-gradient(circle, var(--accent) 35%, transparent 36%),
@@ -391,6 +398,24 @@ dialog form { display: flex; flex-direction: column; max-height: calc(100vh - 66
   border: 1px solid var(--danger); background: rgba(255, 93, 93, 0.08);
 }
 .offline code { font-family: var(--mono); font-size: 13px; }
+
+.update-banner {
+  display: flex; align-items: center; gap: 8px;
+  margin: 16px 24px 0; padding: 10px 16px; border-radius: var(--radius);
+  border: 1px solid var(--accent); background: var(--accent-soft);
+}
+.update-banner[hidden] { display: none; }
+.update-state { margin: 0; }
+.progress { height: 6px; border-radius: 3px; background: var(--bg); overflow: hidden; }
+.progress[hidden] { display: none; }
+.progress > div { height: 100%; width: 0; background: var(--accent); }
+.update-notes-box { display: flex; flex-direction: column; gap: 6px; }
+.update-notes-box[hidden] { display: none; }
+.update-notes-box h3 { margin: 0; font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.update-notes {
+  max-height: 260px; overflow: auto; padding: 10px 12px; border-radius: 8px; background: var(--bg);
+  font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere;
+}
 body.offline-mode .layout { opacity: 0.45; pointer-events: none; }
 
 .toolbar {

@@ -82,6 +82,7 @@ pub fn mackie_config(base: &Config) -> Config {
         mackie: base.mackie.clone(),
         device: base.device.clone(),
         theme: base.theme.clone(),
+        check_for_updates: base.check_for_updates,
         global: [
             ("mix".to_string(), global("lighthouse.alt")),
             ("page_left".to_string(), global(&format!("{MODULE}.bank_left"))),
