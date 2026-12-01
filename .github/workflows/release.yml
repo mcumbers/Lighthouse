@@ -163,8 +163,9 @@ jobs:
           x64_dmg="Lighthouse_${version}_x64.dmg"
           sum() { sha256sum "$1" | cut -d' ' -f1; }
           {
-            cat notes.md
+            echo "# Lighthouse $version"
             echo
+            if [ -s notes.md ]; then cat notes.md; echo; fi
             echo "## Downloads"
             echo
             echo "| System | Download | SHA-256 |"
@@ -173,11 +174,15 @@ jobs:
             echo "| macOS 11+, Apple Silicon (M1 and later) | [$arm_dmg]($base/$arm_dmg) | \`$(sum "$arm_dmg")\` |"
             echo "| macOS 11+, Intel | [$x64_dmg]($base/$x64_dmg) | \`$(sum "$x64_dmg")\` |"
             echo
-            echo "Already have Lighthouse 1.1 or later? It updates itself: look for the update in its tray menu or settings window."
-            echo
             echo "Not sure which Mac you have? Apple menu → **About This Mac**: \"Chip: Apple M…\" means Apple Silicon, \"Processor: Intel…\" means Intel."
             echo
-            echo "These builds aren't code-signed, so the first install needs a few extra clicks: see the [README's Install section](https://github.com/${GITHUB_REPOSITORY}#install)."
+            echo "Already have Lighthouse 1.1 or later? It updates itself: look for the update in its tray menu or settings window."
+            echo
+            echo "## Before you install"
+            echo
+            echo "- You need a **BEACN Mix Create**. On Windows, the BEACN App must be installed (Lighthouse uses its USB driver), but it can't be running at the same time as Lighthouse."
+            echo "- **These builds aren't code-signed**, so Windows and macOS will warn you the first time you open them. The [README's Install section](https://github.com/${GITHUB_REPOSITORY}#install) has step-by-step instructions to get past the warnings."
+            echo "- Optional: ffmpeg (and yt-dlp for YouTube) for video cards, and loopMIDI for DAW Control on Windows."
           } > body.md
           rm notes.md
 
@@ -186,6 +191,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd dist
+          # GitHub's generated notes go at the end: merged pull requests, if any, and a link
+          # comparing this release with the one before. (Optional: a failure here is ignored.)
+          if generated=$(gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
+              -f tag_name="$GITHUB_REF_NAME" --jq .body) && [ -n "$generated" ]; then
+            printf '\n## Changes\n\n%s\n' "$generated" | sed 's/^## What.s Changed$/### Pull requests/' >> body.md
+          fi
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
             --title "Lighthouse ${GITHUB_REF_NAME#v}" --notes-file body.md \
             *-setup.exe *-setup.exe.sig *.dmg *.app.tar.gz *.app.tar.gz.sig latest.json

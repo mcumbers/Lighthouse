@@ -249,8 +249,9 @@ needs the update key's secrets and `assets/update-key.pub` (above).
 1. Raise `version` in the workspace's `Cargo.toml`, and run `cargo build` so `Cargo.lock`
    follows.
 2. Write the release notes in `docs/releases/<version>.md` (such as `docs/releases/1.2.0.md`).
-   They head the release's description, and installed copies show them in the Updates
-   dialog, so keep them short and written for users.
+   They go under the release's "Lighthouse X" title, and installed copies show them as plain
+   text in the Updates dialog, so keep them short, written for users, and without a title of
+   their own.
 3. Commit, then tag and push:
 
    ```
@@ -260,8 +261,11 @@ needs the update key's secrets and `assets/update-key.pub` (above).
 
 4. Watch it in the repo's **Actions** tab. It takes a while (three builds, in parallel), and
    stops early if the tag doesn't match the version, or the key isn't set up.
-5. It leaves a **draft** release with the files, the notes, and a downloads table with
-   checksums. Look it over, try a download if you like, then **Publish release**. Installed
+5. It leaves a **draft** release with the files and a description: the title and notes, a
+   downloads table with SHA-256 checksums, "Before you install", and GitHub's list of changes
+   (merged pull requests, and a link comparing with the last release). The fixed parts are
+   in the workflow's "Write latest.json and the release notes" step. Look it over (you can
+   still edit the description), try a download if you like, then **Publish release**. Installed
    copies only find a release once it's published (and not marked as a pre-release), within a
    day or when someone checks from the tray menu.
 
