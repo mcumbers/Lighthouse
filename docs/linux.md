@@ -13,6 +13,10 @@ Download one of these from the [latest release](https://github.com/mcumbers/Ligh
 | `lighthouse_<version>_amd64.deb` | Debian, Ubuntu, Linux Mint, Pop!_OS and other Debian-based systems | Install the new `.deb` |
 | `lighthouse_<version>_x86_64.AppImage` | Any distribution | Lighthouse updates itself |
 
+Both come for x64 (most PCs) and Arm64 (`_arm64.deb` and `_aarch64.AppImage`: Raspberry Pi 4
+and 5 with a 64-bit system, Arm laptops, and Linux virtual machines on Apple Silicon Macs).
+`uname -m` in a terminal says which you have: `x86_64` or `aarch64`.
+
 **The .deb:** open it with your software installer, or run
 `sudo apt install ./lighthouse_<version>_amd64.deb`. It installs what Lighthouse needs, and the
 [device permissions](#device-permissions) below. **Restart the computer** so they apply, then

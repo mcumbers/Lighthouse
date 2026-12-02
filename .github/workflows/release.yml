@@ -1,5 +1,5 @@
 # Builds a release when a version tag is pushed (git tag v1.1.0 && git push origin v1.1.0):
-# the Windows installer, both Mac disk images, the Linux .deb and AppImage, the signed update
+# the Windows installer, both Mac disk images, the Linux .deb and AppImage (x64 and Arm64), the signed update
 # files the app downloads,
 # and latest.json, which tells installed copies about them. Everything goes into a draft
 # release: look it over, then publish it. Installed copies only see a release once it's
@@ -46,6 +46,11 @@ jobs:
             # The oldest supported Ubuntu, so the packages run on it and anything newer.
             os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
+            formats: deb,appimage
+          - name: Linux (Arm)
+            # GitHub's Arm runner, free for public repos: a native build, like the x64 one.
+            os: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
             formats: deb,appimage
     runs-on: ${{ matrix.os }}
     steps:
@@ -165,8 +170,10 @@ jobs:
           if [ -f "$notes_file" ]; then cp "$notes_file" notes.md; else : > notes.md; fi
 
           win=$(ls *-setup.exe)
-          appimage=$(ls *.AppImage)
-          deb=$(ls *.deb)
+          appimage="lighthouse_${version}_x86_64.AppImage"
+          deb="lighthouse_${version}_amd64.deb"
+          arm_appimage="lighthouse_${version}_aarch64.AppImage"
+          arm_deb="lighthouse_${version}_arm64.deb"
           jq -n \
             --arg version "$version" \
             --rawfile notes notes.md \
@@ -175,6 +182,7 @@ jobs:
             --arg arm_url "$base/Lighthouse_${version}_aarch64.app.tar.gz" --rawfile arm_sig "Lighthouse_${version}_aarch64.app.tar.gz.sig" \
             --arg x64_url "$base/Lighthouse_${version}_x64.app.tar.gz" --rawfile x64_sig "Lighthouse_${version}_x64.app.tar.gz.sig" \
             --arg linux_url "$base/$appimage" --rawfile linux_sig "$appimage.sig" \
+            --arg linux_arm_url "$base/$arm_appimage" --rawfile linux_arm_sig "$arm_appimage.sig" \
             '{
               version: $version,
               notes: $notes,
@@ -183,7 +191,8 @@ jobs:
                 "windows-x86_64": { url: $win_url, signature: ($win_sig | rtrimstr("\n")), format: "nsis" },
                 "macos-aarch64": { url: $arm_url, signature: ($arm_sig | rtrimstr("\n")), format: "app" },
                 "macos-x86_64": { url: $x64_url, signature: ($x64_sig | rtrimstr("\n")), format: "app" },
-                "linux-x86_64": { url: $linux_url, signature: ($linux_sig | rtrimstr("\n")), format: "appimage" }
+                "linux-x86_64": { url: $linux_url, signature: ($linux_sig | rtrimstr("\n")), format: "appimage" },
+                "linux-aarch64": { url: $linux_arm_url, signature: ($linux_arm_sig | rtrimstr("\n")), format: "appimage" }
               }
             }' > latest.json
           cat latest.json
@@ -203,8 +212,10 @@ jobs:
             echo "| Windows 10 / 11 (64-bit) | [$win]($base/$win) | \`$(sum "$win")\` |"
             echo "| macOS 11+, Apple Silicon (M1 and later) | [$arm_dmg]($base/$arm_dmg) | \`$(sum "$arm_dmg")\` |"
             echo "| macOS 11+, Intel | [$x64_dmg]($base/$x64_dmg) | \`$(sum "$x64_dmg")\` |"
-            echo "| Linux (64-bit): Debian, Ubuntu and relatives | [$deb]($base/$deb) | \`$(sum "$deb")\` |"
-            echo "| Linux (64-bit): any distribution | [$appimage]($base/$appimage) | \`$(sum "$appimage")\` |"
+            echo "| Linux (x64): Debian, Ubuntu and relatives | [$deb]($base/$deb) | \`$(sum "$deb")\` |"
+            echo "| Linux (x64): any distribution | [$appimage]($base/$appimage) | \`$(sum "$appimage")\` |"
+            echo "| Linux (Arm64): Debian, Ubuntu and relatives | [$arm_deb]($base/$arm_deb) | \`$(sum "$arm_deb")\` |"
+            echo "| Linux (Arm64): any distribution | [$arm_appimage]($base/$arm_appimage) | \`$(sum "$arm_appimage")\` |"
             echo
             echo "Not sure which Mac you have? Apple menu → **About This Mac**: \"Chip: Apple M…\" means Apple Silicon, \"Processor: Intel…\" means Intel."
             echo
