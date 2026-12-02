@@ -240,7 +240,7 @@ All notifications:
 | `status` | `{ connected, message? }` | The plugin's own connection (to OBS, a server, ...). Shown in the Plugins panel, and to themes |
 | `data` | `{ values: { key: value } }` | New values for keys declared in `data`; only the changed ones are needed. `null` clears one: cards then show a dash |
 | `wake` | `{}` | Wake the device from dimming or screen-off |
-| `keep_awake` | `{ reason, on }` | Ask the device not to dim or turn its screen off (`on: true`) until released (`on: false`). `reason` tells requests apart and shows in the log |
+| `keep_awake` | `{ reason, on }` | Ask the device not to turn its screen off (`on: true`) until released (`on: false`). It still dims after its dim timeout; `wake` brings it back. `reason` tells requests apart and shows in the log |
 
 **Feedback fields:**
 
