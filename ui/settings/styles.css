@@ -512,6 +512,15 @@ body.alt-layer .device { outline: 2px dashed rgba(255, 140, 26, 0.45); outline-o
 .plugin-state.connected .dot { background: var(--ok); }
 .plugin-state.down .dot { background: var(--danger); }
 .plugin-foot { display: flex; align-items: center; gap: 8px; }
+.plugin-head .spacer { flex: 1; }
+.plugin-card.off { opacity: 0.75; }
+.plugin-state.off .dot { background: transparent; border: 1px solid var(--muted); }
+.switch { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); cursor: pointer; }
+.dialog-section { margin: 4px 0 0; font-size: 13px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.catalog { display: flex; flex-direction: column; gap: 8px; }
+.catalog-entry { border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 14px; display: flex; flex-direction: column; gap: 4px; }
+.catalog-entry .section-note { margin: 0; }
+.catalog-note { font-size: 12px; color: var(--muted); }
 .plugin-foot .spacer { flex: 1; }
 .dynamic-row { display: flex; gap: 6px; }
 .dynamic-row select { flex: 1; min-width: 0; }

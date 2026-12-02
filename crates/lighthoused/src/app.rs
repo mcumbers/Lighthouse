@@ -14,7 +14,7 @@ use anyhow::Context;
 use lighthouse_actions::config::{Config, Mode};
 use lighthouse_actions::local::LocalModule;
 use lighthouse_actions::manifest::ModuleManifest;
-use lighthouse_actions::plugin::{self, PluginHandle, PluginState};
+use lighthouse_actions::plugin::{self, PluginHandle, PluginSpec, PluginState};
 use lighthouse_actions::{ActionModule, Host, ModuleEvent};
 use lighthouse_core::frame::Frame;
 use lighthouse_system::SystemModule;
@@ -130,7 +130,12 @@ pub struct MackieState {
 /// The plugins, for the API.
 #[derive(Default)]
 pub struct Plugins {
+    /// The running plugins.
     pub handles: Vec<PluginHandle>,
+    /// Installed but switched off (the config's `disabled_plugins`): listed, not started.
+    pub disabled: Vec<PluginSpec>,
+    /// Where plugins from the catalog are installed: the user's plugins folder.
+    pub install_dir: Option<PathBuf>,
     /// Plugin folders that couldn't be loaded, and why.
     pub problems: Vec<String>,
     /// Where plugins are looked for, in order (later ones override earlier ones).
@@ -227,6 +232,11 @@ pub enum Command {
     /// Save a module's settings and restart it with them. Secret fields: a string stores it,
     /// `null` forgets it, leaving it out keeps what's stored.
     SetModuleSettings { module: String, values: Map<String, Json>, reply: oneshot::Sender<Result<(), String>> },
+    /// Install a plugin from the catalog (already downloaded and checked), replacing the
+    /// installed copy, and start it.
+    InstallPlugin { id: String, archive: Vec<u8>, reply: oneshot::Sender<Result<(), String>> },
+    /// Remove a plugin installed from the catalog.
+    RemovePlugin { id: String, reply: oneshot::Sender<Result<(), String>> },
 }
 
 pub struct App {
@@ -237,9 +247,12 @@ pub struct App {
 }
 
 impl App {
-    /// Start the plugins found in `plugin_folders`, then the host.
+    /// Start the plugins found in `plugin_folders` (but the disabled ones), then the host.
     pub fn start(config: Config, config_path: PathBuf, plugin_folders: Vec<PathBuf>, shared: Arc<Shared>) -> anyhow::Result<Self> {
-        start_plugins(&config, plugin_folders, &shared);
+        shared.plugins.write().unwrap().folders = plugin_folders;
+        for spec in plan_plugins(&config, &shared).start {
+            launch_plugin(&config, &spec, &shared);
+        }
         let (running, modules) = running_config(&config, &shared);
         let (host, events) = Host::start(&running, modules)?;
         let app = App { host, events, config_path, shared };
@@ -272,6 +285,8 @@ impl App {
         config.check()?;
         // Module settings are saved on their own; keep the current ones.
         config.modules = self.shared.config.read().unwrap().as_ref().map(|c| c.modules.clone()).unwrap_or_default();
+        // Plugins switched on or off, or added to or removed from their folders.
+        sync_plugins(&config, &self.shared).await;
         let (running, modules) = running_config(&config, &self.shared);
         let (mut host, events) = Host::start(&running, modules)?;
         save_config(&self.config_path, &config)?;
@@ -286,6 +301,8 @@ impl App {
         self.shared.quality.store(config.device.jpeg_quality, Ordering::Relaxed);
         self.shared.apply_theme(&config);
         *self.shared.config.write().unwrap() = Some(config);
+        // Plugins may have come or gone, and their actions with them.
+        *self.shared.manifests.write().unwrap() = self.host.manifests();
         self.sync_status();
         Ok(problems)
     }
@@ -310,7 +327,61 @@ impl App {
                 }
                 let _ = reply.send(result);
             }
+            Command::InstallPlugin { id, archive, reply } => {
+                let result = self.install_plugin(&id, archive).await.map_err(|e| format!("{e:#}"));
+                if let Err(e) = &result {
+                    warn!("installing plugin {id}: {e}");
+                }
+                let _ = reply.send(result);
+            }
+            Command::RemovePlugin { id, reply } => {
+                let result = self.remove_plugin(&id).await.map_err(|e| format!("{e:#}"));
+                if let Err(e) = &result {
+                    warn!("removing plugin {id}: {e}");
+                }
+                let _ = reply.send(result);
+            }
         }
+    }
+
+    /// Stop the plugin if it's running (Windows can't replace a running program), unpack the
+    /// new copy over the installed one, and apply: the plugins and the host restart around it.
+    async fn install_plugin(&mut self, id: &str, archive: Vec<u8>) -> anyhow::Result<()> {
+        let dir = self.shared.plugins.read().unwrap().install_dir.clone().context("there's no folder to install plugins into")?;
+        self.stop_plugin(id).await;
+        let id_owned = id.to_string();
+        tokio::task::spawn_blocking(move || crate::catalog::unpack(&id_owned, &archive, &dir)).await??;
+        info!("plugin {id} installed");
+        self.reapply().await
+    }
+
+    /// Stop the plugin and delete its folder. Only plugins in the install folder can go: the
+    /// ones Lighthouse ships with stay (they can be switched off instead).
+    async fn remove_plugin(&mut self, id: &str) -> anyhow::Result<()> {
+        let dir = self.shared.plugins.read().unwrap().install_dir.clone().context("there's no plugins folder")?;
+        let folder = crate::catalog::installed_folder(&dir, id).with_context(|| format!("{id} isn't installed in {}", dir.display()))?;
+        self.stop_plugin(id).await;
+        tokio::task::spawn_blocking(move || std::fs::remove_dir_all(&folder)).await??;
+        info!("plugin {id} removed");
+        self.reapply().await
+    }
+
+    async fn stop_plugin(&self, id: &str) {
+        let handle = {
+            let mut p = self.shared.plugins.write().unwrap();
+            let i = p.handles.iter().position(|h| h.id() == id);
+            i.map(|i| p.handles.remove(i))
+        };
+        if let Some(h) = handle {
+            h.stop().await;
+        }
+    }
+
+    /// Apply the current config again: finds the plugins afresh and restarts the host.
+    async fn reapply(&mut self) -> anyhow::Result<()> {
+        let config = self.shared.config.read().unwrap().clone().context("no config loaded")?;
+        self.set_config(config).await?;
+        Ok(())
     }
 
     /// Save a plugin's module settings (secrets to the keychain) and restart it with them.
@@ -444,35 +515,79 @@ fn resolve_settings(config: &Config, manifest: &ModuleManifest) -> Json {
     Json::Object(out)
 }
 
-/// Find and start the plugins.
-fn start_plugins(config: &Config, folders: Vec<PathBuf>, shared: &Shared) {
-    let (specs, mut problems) = plugin::discover(&folders);
-    let mut handles = Vec::new();
-    let mut secrets_set = BTreeMap::new();
+/// What finding the plugins again means for the running ones.
+struct PluginPlan {
+    start: Vec<PluginSpec>,
+    stop: Vec<PluginHandle>,
+}
+
+/// Find the plugins in their folders and compare with what's running: new and re-enabled
+/// plugins start; removed and disabled ones stop; ones whose folder or version changed
+/// restart; the rest keep running. Updates the disabled list and the problems.
+fn plan_plugins(config: &Config, shared: &Shared) -> PluginPlan {
+    let mut p = shared.plugins.write().unwrap();
+    let (specs, mut problems) = plugin::discover(&p.folders);
+    let mut keep = Vec::new();
+    let mut start = Vec::new();
+    let mut disabled = Vec::new();
     for spec in specs {
         let id = spec.manifest.id.clone();
         if RESERVED_IDS.contains(&id.as_str()) {
             problems.push(format!("plugin {}: the id {id:?} belongs to a built-in module", spec.dir.display()));
             continue;
         }
-        let settings = resolve_settings(config, &spec.manifest);
-        let set: BTreeSet<String> = spec
-            .manifest
-            .settings
-            .iter()
-            .filter(|f| is_secret(f))
-            .filter_map(|f| f.get("key").and_then(|k| k.as_str()))
-            .filter(|k| settings.get(*k).is_some())
-            .map(String::from)
-            .collect();
-        secrets_set.insert(id.clone(), set);
-        info!("plugin {id}: {} ({})", spec.manifest.name, spec.dir.display());
-        handles.push(PluginHandle::start(&spec, settings));
+        if config.disabled_plugins.contains(&id) {
+            disabled.push(spec);
+            continue;
+        }
+        match p.handles.iter().find(|h| h.id() == id) {
+            Some(h) if h.dir() == Some(spec.dir.as_path()) && h.manifest().version == spec.manifest.version => keep.push(h.clone()),
+            _ => start.push(spec),
+        }
     }
-    for p in &problems {
-        warn!("{p}");
+    let stop: Vec<PluginHandle> = p.handles.iter().filter(|h| !keep.iter().any(|k| k.id() == h.id())).cloned().collect();
+    for h in &stop {
+        p.secrets_set.remove(h.id());
     }
-    *shared.plugins.write().unwrap() = Plugins { handles, problems, folders, secrets_set };
+    for problem in &problems {
+        warn!("{problem}");
+    }
+    p.handles = keep;
+    p.disabled = disabled;
+    p.problems = problems;
+    PluginPlan { start, stop }
+}
+
+/// Start one plugin with its settings.
+fn launch_plugin(config: &Config, spec: &PluginSpec, shared: &Shared) {
+    let id = spec.manifest.id.clone();
+    let settings = resolve_settings(config, &spec.manifest);
+    let set: BTreeSet<String> = spec
+        .manifest
+        .settings
+        .iter()
+        .filter(|f| is_secret(f))
+        .filter_map(|f| f.get("key").and_then(|k| k.as_str()))
+        .filter(|k| settings.get(*k).is_some())
+        .map(String::from)
+        .collect();
+    info!("plugin {id}: {} ({})", spec.manifest.name, spec.dir.display());
+    let handle = PluginHandle::start(spec, settings);
+    let mut p = shared.plugins.write().unwrap();
+    p.secrets_set.insert(id, set);
+    p.handles.push(handle);
+}
+
+/// Bring the running plugins in line with their folders and the config (see [`plan_plugins`]).
+async fn sync_plugins(config: &Config, shared: &Shared) {
+    let plan = plan_plugins(config, shared);
+    for h in &plan.stop {
+        info!("plugin {}: stopping", h.id());
+        h.stop().await;
+    }
+    for spec in &plan.start {
+        launch_plugin(config, spec, shared);
+    }
 }
 
 /// Write atomically: a crash mid-save never leaves a half-written config.

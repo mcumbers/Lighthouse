@@ -60,16 +60,48 @@ Then bind **Counter (example) → Count** to a knob in the settings window.
 Lighthouse looks for plugin folders, each holding a `plugin.json`, in:
 
 1. the `plugins` folder that ships with Lighthouse (`plugins/` in this repo);
-2. `plugins` in the config folder: `%APPDATA%\Lighthouse\plugins` on Windows,
-   `~/Library/Application Support/Lighthouse/plugins` on macOS;
+2. `plugins` next to the config: `%APPDATA%\Lighthouse\plugins` on Windows,
+   `~/Library/Application Support/Lighthouse/plugins` on macOS, `~/.config/Lighthouse/plugins`
+   on Linux. Plugins installed from [the catalog](#the-plugin-catalog) go here too;
 3. each folder given with `--plugins FOLDER` (it can be repeated).
 
 When two folders have a plugin with the same `id`, the later one wins, so your own copy
-replaces a shipped one. Plugins are found when Lighthouse starts: restart it after adding or
-removing one. Folders that can't be loaded are listed in the settings window's Plugins panel,
-with the reason.
+replaces a shipped one. Plugins are found when Lighthouse starts, and again whenever the
+config is saved, so a plugin dropped into a folder appears the next time anything changes
+(switching any plugin off and on is enough). Folders that can't be loaded are listed in the
+settings window's Plugins panel, with the reason.
+
+**Switching plugins off.** Each plugin in the Plugins panel has an **On** switch. A plugin
+that's off isn't started at all, so it uses no memory or CPU; its bindings stay in the config
+and do nothing until it's back on. The config keeps the list as `"disabled_plugins": ["obs"]`.
 
 **Plugins run with your permissions.** Only install ones you trust.
+
+## The plugin catalog
+
+The Plugins panel's **Get more plugins** lists the catalog: plugins published by Lighthouse's
+developer in the [Lighthouse-Plugins](https://github.com/mcumbers/Lighthouse-Plugins) repo.
+One click installs a plugin (or its update) and starts it; **Remove** takes it out again.
+The plugins Lighthouse ships with can't be removed, only switched off.
+
+Each release there carries `catalog.json` (every plugin: name, description, version, the
+oldest Lighthouse it works with, and a download per platform with its SHA-256) and
+`catalog.json.sig`, signed with the same key as Lighthouse's updates:
+
+- Lighthouse only uses a catalog whose signature matches the key built into it;
+- it only unpacks a download whose SHA-256 matches the signed catalog's;
+- a download is the plugin's folder as a `.tar.gz` (`plugin.json` at the top, with the
+  catalog's id). It's unpacked next to the installed copy and swapped in, so a failed
+  install leaves the old one as it was.
+
+Platforms are named as for updates: `windows-x86_64`, `macos-aarch64`, `macos-x86_64`,
+`linux-x86_64`, `linux-aarch64`, or `any` for scripts. The catalog repo's own README (a
+template is in this repo's `examples/plugin-catalog`) explains adding a plugin and releasing.
+
+To try a catalog without publishing it, a development build reads `LIGHTHOUSE_PLUGIN_CATALOG`
+(the catalog's address, such as `http://127.0.0.1:8000/catalog.json`) and
+`LIGHTHOUSE_CATALOG_KEY` (the public key to check it with: a throwaway pair from
+`cargo packager signer generate`, signed with `cargo packager signer sign`).
 
 ## plugin.json
 
@@ -295,6 +327,7 @@ up.
 | Lighthouse starts | Each plugin is started and gets `initialize`, then a `binding.added` for each of its bindings |
 | The user saves a layout | `binding.added` for new and changed bindings, `binding.removed` for ones that are gone |
 | The user saves the plugin's settings | It gets `shutdown` and is started again at once with the new settings. Nothing else restarts |
+| The user switches it off, removes it, or installs a new version | It gets `shutdown` (and the new version is started). Other plugins keep running |
 | It crashes or exits | It's restarted after 1 second, then 2, 4, and so on up to 30 seconds between tries; the delay resets once it has run for a minute. Each restart replays every binding. Meanwhile it shows as disconnected, with the reason, its published values are cleared and its `keep_awake` requests are released |
 | Lighthouse stops | It gets `shutdown`. Two seconds later its stdin is closed, and it's ended if it's still running |
 

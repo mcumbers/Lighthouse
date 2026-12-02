@@ -25,6 +25,7 @@
 
 mod api;
 pub mod app;
+mod catalog;
 mod display;
 mod media;
 mod power;
@@ -151,9 +152,13 @@ pub async fn daemon(args: Options, quit: impl Future<Output = ()> + Send + 'stat
     let theme = shared.themes.lock().unwrap().pick(&config)?.context("no theme")?;
     *shared.theme.write().unwrap() = theme;
     let mut plugin_folders = vec![resource("plugins")];
-    if let Some(dir) = dirs::config_dir() {
-        let user = dir.join("Lighthouse").join("plugins");
+    // The user's plugins: next to the config (with the default config, in the Lighthouse
+    // config folder).
+    if let Some(dir) = config_path.parent() {
+        let user = dir.join("plugins");
         let _ = std::fs::create_dir_all(&user); // so it's there to drop plugins into
+        // Plugins from the catalog go here too.
+        shared.plugins.write().unwrap().install_dir = Some(user.clone());
         plugin_folders.push(user);
     }
     plugin_folders.extend(args.plugins.iter().cloned());

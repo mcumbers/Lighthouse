@@ -1800,15 +1800,73 @@
     node.lastChild.textContent = text;
   }
 
+  /** Switch a plugin on or off: it's the config's `disabled_plugins`, saved right away
+   *  (the daemon starts or stops it). */
+  async function setPluginEnabled(p, on) {
+    const off = new Set(state.config.disabled_plugins || []);
+    if (on) off.delete(p.id);
+    else off.add(p.id);
+    if (off.size) state.config.disabled_plugins = [...off].sort();
+    else delete state.config.disabled_plugins;
+    renderAll();
+    await save();
+    toast(`${p.name} ${on ? "switched on" : "switched off"}.`);
+    await reloadActions();
+    await drawPlugins();
+  }
+
+  async function removePlugin(p) {
+    if (!confirm(`Remove ${p.name}? Its bindings stay in the config, but do nothing until it's installed again.`)) return;
+    try {
+      await api(`/api/plugins/${encodeURIComponent(p.id)}`, { method: "DELETE" });
+      toast(`${p.name} removed.`);
+    } catch (e) {
+      toast(`Couldn't remove ${p.name}: ${e.message}`, true);
+    }
+    await reloadActions();
+    await drawPlugins();
+  }
+
+  /** The action catalogue changes when plugins come and go. */
+  async function reloadActions() {
+    try {
+      state.manifests = await api("/api/actions");
+      renderAll();
+    } catch {
+      /* the next load will catch up */
+    }
+  }
+
   function pluginCard(p) {
     const stateNode = el("span", { class: "plugin-state" }, el("span", { class: "dot", "aria-hidden": "true" }), el("span"));
-    drawState(stateNode, p.state);
+    if (p.enabled) drawState(stateNode, p.state);
+    else {
+      stateNode.classList.add("off");
+      stateNode.lastChild.textContent = "Switched off: not running";
+    }
+    const toggle = el("input", { type: "checkbox", checked: p.enabled, "aria-label": `${p.name} on` });
+    toggle.addEventListener("change", () => {
+      toggle.disabled = true;
+      setPluginEnabled(p, toggle.checked);
+    });
     const card = el(
       "section",
-      { class: "plugin-card", dataset: { plugin: p.id } },
-      el("div", { class: "plugin-head" }, el("h3", { textContent: p.name }), el("span", { class: "version", textContent: p.version ? `v${p.version}` : "" })),
+      { class: `plugin-card${p.enabled ? "" : " off"}`, dataset: { plugin: p.id } },
+      el("div", { class: "plugin-head" },
+        el("h3", { textContent: p.name }),
+        el("span", { class: "version", textContent: p.version ? `v${p.version}` : "" }),
+        el("span", { class: "spacer" }),
+        el("label", { class: "switch", title: "Switch the plugin on or off. When off, it doesn't run at all." }, toggle, el("span", { textContent: "On" }))),
       stateNode,
     );
+    if (!p.enabled) {
+      if (p.folder) card.append(el("p", { class: "footnote", textContent: p.folder }));
+      if (p.removable) {
+        card.append(el("div", { class: "plugin-foot" }, el("span", { class: "spacer" }),
+          el("button", { type: "button", class: "ghost small", textContent: "Remove", onclick: () => removePlugin(p) })));
+      }
+      return card;
+    }
     const fields = el("div", { class: "field-row" });
     if (p.settings.length) {
       renderFields(fields, `${p.id}.`, p.values || {}, p.settings);
@@ -1849,8 +1907,56 @@
       }
     });
     if (p.folder) card.append(el("p", { class: "footnote", textContent: p.folder }));
-    card.append(el("div", { class: "plugin-foot" }, el("span", { class: "spacer" }), save));
+    const remove = p.removable ? el("button", { type: "button", class: "ghost small", textContent: "Remove", onclick: () => removePlugin(p) }) : "";
+    card.append(el("div", { class: "plugin-foot" }, remove, el("span", { class: "spacer" }), save));
     return card;
+  }
+
+  /** The catalog: plugins published for Lighthouse, to install or update. */
+  async function drawCatalog(host) {
+    host.replaceChildren(el("p", { class: "section-note", textContent: "Loading the catalog…" }));
+    let data;
+    try {
+      data = await api("/api/catalog");
+    } catch (e) {
+      host.replaceChildren(el("p", { class: "section-note", textContent: `Couldn't load the catalog: ${e.message}` }));
+      return;
+    }
+    host.replaceChildren();
+    if (!data.plugins.length) host.append(el("p", { class: "section-note", textContent: "The catalog is empty for now." }));
+    for (const e of data.plugins) {
+      let label = "Install";
+      let disabled = false;
+      let note = "";
+      if (!e.available) [label, disabled, note] = ["Install", true, "Not available for this system"];
+      else if (!e.compatible) [label, disabled, note] = ["Install", true, `Needs Lighthouse ${e.min_lighthouse} or later`];
+      else if (e.update) [label, note] = [`Update to v${e.version}`, `v${e.installed} installed`];
+      else if (e.installed) [label, disabled] = ["Installed", true];
+      const button = el("button", { type: "button", class: disabled ? "ghost small" : "primary small", textContent: label, disabled });
+      button.addEventListener("click", async () => {
+        button.disabled = true;
+        button.textContent = e.installed ? "Updating…" : "Installing…";
+        try {
+          await api(`/api/plugins/${encodeURIComponent(e.id)}/install`, { method: "POST", body: "{}" });
+          toast(`${e.name} v${e.version} installed.`);
+        } catch (err) {
+          toast(`Couldn't install ${e.name}: ${err.message}`, true);
+        }
+        await reloadActions();
+        await drawPlugins();
+      });
+      host.append(
+        el("section", { class: "catalog-entry" },
+          el("div", { class: "plugin-head" },
+            el("h3", { textContent: e.name }),
+            el("span", { class: "version", textContent: `v${e.version}${e.author ? ` · ${e.author}` : ""}` }),
+            el("span", { class: "spacer" }),
+            note ? el("span", { class: "catalog-note", textContent: note }) : "",
+            button),
+          e.description ? el("p", { class: "section-note", textContent: e.description }) : "",
+          e.homepage ? el("a", { href: e.homepage, target: "_blank", rel: "noopener", class: "footnote", textContent: e.homepage }) : ""),
+      );
+    }
   }
 
   async function drawPlugins() {
@@ -1862,7 +1968,7 @@
       body.replaceChildren(el("p", { class: "section-note", textContent: `Couldn't load the plugins: ${e.message}` }));
       return;
     }
-    body.replaceChildren();
+    body.replaceChildren(el("h3", { class: "dialog-section", textContent: "Installed" }));
     if (!data.plugins.length) body.append(el("p", { class: "section-note", textContent: "No plugins are installed." }));
     for (const p of data.plugins) body.append(pluginCard(p));
     if (data.problems.length) {
@@ -1871,9 +1977,16 @@
     body.append(
       el("p", {
         class: "footnote",
-        textContent: `A plugin is a folder with a plugin.json, found in: ${data.folders.join(" · ")}. Restart Lighthouse after adding one. Passwords are kept in your system's keychain, not in the config file.`,
+        textContent: `A plugin is a folder with a plugin.json, found in: ${data.folders.join(" · ")}. After adding one by hand, switch any plugin off and on (or restart Lighthouse). Passwords are kept in your system's keychain, not in the config file.`,
       }),
     );
+    const catalog = el("div", { class: "catalog" });
+    body.append(
+      el("h3", { class: "dialog-section", textContent: "Get more plugins" }),
+      el("p", { class: "section-note", textContent: "Plugins published for Lighthouse by its developer. Each download is checked against the signed catalog before it's installed." }),
+      catalog,
+    );
+    drawCatalog(catalog);
   }
 
   /** Keep the open dialog's state lines current (called from the status poll). */

@@ -1,0 +1,140 @@
+# Builds the plugin catalog when a tag starting with v is pushed: every plugin in plugins/,
+# for every platform Lighthouse runs on (compiled plugins) or once (scripts), then
+# catalog.json with each download's SHA-256, signed with Lighthouse's update key. Everything
+# goes into a draft release: look it over, then publish it. See README.md.
+#
+# Secrets (Settings → Secrets and variables → Actions), the same as the Lighthouse repo's:
+#   UPDATE_KEY           the update signing key's private half (the whole file's contents)
+#   UPDATE_KEY_PASSWORD  its password
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (${{ matrix.platform }})
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { os: windows-latest, platform: windows-x86_64 }
+          - { os: macos-latest, platform: macos-aarch64 }
+          - { os: macos-15-intel, platform: macos-x86_64 }
+          - { os: ubuntu-22.04, platform: linux-x86_64, scripts: true }
+          - { os: ubuntu-22.04-arm, platform: linux-aarch64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build and pack the plugins
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          exe=""
+          [ "$RUNNER_OS" = Windows ] && exe=".exe"
+          for dir in plugins/*/; do
+            [ -f "$dir/plugin.json" ] || continue
+            id=$(jq -r .id "$dir/plugin.json")
+            version=$(jq -r .version "$dir/plugin.json")
+            if [ "$id" != "$(basename "$dir")" ]; then
+              echo "::error::$dir: the folder must be named after the plugin's id ($id)"
+              exit 1
+            fi
+            if [ -f "$dir/Cargo.toml" ]; then
+              # Compiled: plugin.json, the program, and assets/ if there is one.
+              program=$(jq -r '.run[0]' "$dir/plugin.json")
+              cargo build --release --manifest-path "$dir/Cargo.toml"
+              target=$(cargo metadata --format-version 1 --no-deps --manifest-path "$dir/Cargo.toml" | jq -r .target_directory)
+              if [ "$RUNNER_OS" = Windows ]; then target=$(cygpath -u "$target"); fi
+              stage=$(mktemp -d)
+              cp "$dir/plugin.json" "$stage/"
+              cp "$target/release/$program$exe" "$stage/"
+              if [ -d "$dir/assets" ]; then cp -r "$dir/assets" "$stage/"; fi
+              tar -czf "dist/$id-$version-${{ matrix.platform }}.tar.gz" -C "$stage" .
+            elif [ "${{ matrix.scripts || false }}" = true ]; then
+              # Scripts: the whole folder, the same everywhere (packed once).
+              tar -czf "dist/$id-$version-any.tar.gz" -C "$dir" .
+            fi
+          done
+          ls -l dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.platform }}
+          path: dist/*
+          if-no-files-found: ignore
+
+  release:
+    name: Draft the release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Install cargo-packager (for signing)
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-packager
+
+      - name: Write and sign catalog.json
+        shell: bash
+        env:
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.UPDATE_KEY }}
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ secrets.UPDATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$CARGO_PACKAGER_SIGN_PRIVATE_KEY" ]; then
+            echo "::error::The UPDATE_KEY secret isn't set"
+            exit 1
+          fi
+          mkdir -p dist
+          base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}"
+          : > entries.jsonl
+          for dir in plugins/*/; do
+            [ -f "$dir/plugin.json" ] || continue
+            id=$(jq -r .id "$dir/plugin.json")
+            version=$(jq -r .version "$dir/plugin.json")
+            downloads='{}'
+            for f in dist/"$id-$version"-*.tar.gz; do
+              [ -e "$f" ] || continue
+              platform=$(basename "$f" .tar.gz)
+              platform=${platform#"$id-$version-"}
+              sum=$(sha256sum "$f" | cut -d' ' -f1)
+              downloads=$(jq -c --arg p "$platform" --arg u "$base/$(basename "$f")" --arg s "$sum" \
+                '. + {($p): {url: $u, sha256: $s}}' <<<"$downloads")
+            done
+            jq -c --argjson d "$downloads" \
+              '{id, name, version, description: (.description // ""), author, homepage, min_lighthouse, downloads: $d}
+               | with_entries(select(.value != null))' "$dir/plugin.json" >> entries.jsonl
+          done
+          jq -s '{plugins: .}' entries.jsonl > dist/catalog.json
+          cat dist/catalog.json
+          # An empty password is the same as none (cargo-packager refuses an empty one).
+          if [ -z "${CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD:-}" ]; then unset CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD; fi
+          cargo packager signer sign dist/catalog.json
+
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          notes=$(jq -r '.plugins[] | "- **\(.name)** \(.version)"' catalog.json)
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+            --title "Plugins ${GITHUB_REF_NAME}" --notes "${notes:-No plugins yet.}" \
+            catalog.json catalog.json.sig $(ls *.tar.gz 2>/dev/null)

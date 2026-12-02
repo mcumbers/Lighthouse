@@ -102,6 +102,11 @@ Lighthouse over its standard input and output. Plugins can publish live values (
 current scene) for the screen to show, and passwords they need are kept in your system's
 keychain. See [`docs/plugins.md`](docs/plugins.md) to write your own.
 
+More plugins can be installed from the settings window's **Plugins** panel, which lists the
+ones published in [Lighthouse-Plugins](https://github.com/mcumbers/Lighthouse-Plugins); each
+download is checked against a catalog signed by Lighthouse's developer. Any plugin can be
+switched off there, so it doesn't run at all.
+
 ## Lay out the screen
 
 Each column has a grid of slots on the screen, two across and four down. Place **cards** on

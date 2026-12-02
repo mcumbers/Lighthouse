@@ -319,6 +319,7 @@ once by hand.
 | `crates/lighthouse-plugin` | The Rust SDK for plugins ([`plugins.md`](plugins.md)) |
 | `plugins/obs` | The OBS Studio plugin |
 | `examples/plugins/counter` | A whole plugin in plain Python |
+| `examples/plugin-catalog` | A template for the plugin catalog repo (Lighthouse-Plugins): its README and release workflow |
 | `themes/` | The Dark (`default`) and Light themes ([`themes.md`](themes.md)) |
 | `ui/settings` | The settings window's page, served by the daemon |
 | `config/default.json` | The config new users start with |

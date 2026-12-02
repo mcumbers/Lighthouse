@@ -9,6 +9,9 @@
 //! | `PUT /api/view` | scroll the device: `{ "offset": 4 }` (leftmost visible column, 0-based) |
 //! | `GET /api/plugins` | each plugin: settings form, saved values, which secrets are set, state |
 //! | `PUT /api/plugins/{id}/settings` | save a plugin's settings and restart it: `{ "values": {...} }` |
+//! | `GET /api/catalog` | the plugin catalog (signature checked), with what's installed: [`crate::catalog`] |
+//! | `POST /api/plugins/{id}/install` | download a plugin from the catalog (or its update) and start it |
+//! | `DELETE /api/plugins/{id}` | remove a plugin installed from the catalog |
 //! | `POST /api/options` | a dynamic select's choices: `{ module, action, field, settings }` |
 //! | `GET /api/themes` | the screen themes (shipped and the user's), which is in use, and whether `--theme` fixed one |
 //! | `POST /api/update` | the app's updater: `{ "action": "check" }` or `{ "action": "install" }` (its state is in the status) |
@@ -67,6 +70,9 @@ pub async fn serve(port: u16, ui_dir: PathBuf, shared: Arc<Shared>, commands: mp
         .route("/api/show-window", axum::routing::post(show_window))
         .route("/api/plugins", get(plugins))
         .route("/api/plugins/{id}/settings", axum::routing::put(put_plugin_settings))
+        .route("/api/plugins/{id}/install", axum::routing::post(install_plugin))
+        .route("/api/plugins/{id}", axum::routing::delete(remove_plugin))
+        .route("/api/catalog", get(catalog))
         .route("/api/options", axum::routing::post(options))
         .route("/api/update", axum::routing::post(update))
         .route("/api/frame.jpg", get(frame))
@@ -150,7 +156,12 @@ fn unavailable() -> Response {
 async fn plugins(State(api): State<Api>) -> Response {
     let saved = api.shared.config.read().unwrap().as_ref().map(|c| c.modules.clone()).unwrap_or_default();
     let p = api.shared.plugins.read().unwrap();
-    let list: Vec<_> = p
+    // Plugins in the install folder can be removed; the shipped ones can only be switched off.
+    let removable = |dir: Option<&std::path::Path>| match (&p.install_dir, dir) {
+        (Some(install), Some(dir)) => dir.parent() == Some(install.as_path()),
+        _ => false,
+    };
+    let mut list: Vec<_> = p
         .handles
         .iter()
         .map(|h| {
@@ -171,9 +182,26 @@ async fn plugins(State(api): State<Api>) -> Response {
                 "values": saved.get(h.id()).cloned().unwrap_or_else(|| json!({})),
                 "secrets": secrets,
                 "state": h.state(),
+                "enabled": true,
+                "removable": removable(h.dir()),
             })
         })
         .collect();
+    list.extend(p.disabled.iter().map(|spec| {
+        json!({
+            "id": spec.manifest.id,
+            "name": spec.manifest.name,
+            "version": spec.manifest.version,
+            "folder": spec.dir.display().to_string(),
+            "settings": [],
+            "values": {},
+            "secrets": {},
+            "state": null,
+            "enabled": false,
+            "removable": removable(Some(&spec.dir)),
+        })
+    }));
+    list.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
     let folders: Vec<String> = p.folders.iter().map(|f| f.display().to_string()).collect();
     Json(json!({ "plugins": list, "problems": p.problems, "folders": folders })).into_response()
 }
@@ -186,6 +214,76 @@ struct PluginSettings {
 async fn put_plugin_settings(State(api): State<Api>, Path(id): Path<String>, Json(body): Json<PluginSettings>) -> Response {
     let (reply, rx) = oneshot::channel();
     if api.commands.send(Command::SetModuleSettings { module: id, values: body.values, reply }).await.is_err() {
+        return unavailable();
+    }
+    match rx.await {
+        Ok(Ok(())) => Json(json!({ "ok": true })).into_response(),
+        Ok(Err(e)) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
+        Err(_) => unavailable(),
+    }
+}
+
+/// The catalog, each entry with what's installed of it: `installed` (version, or null),
+/// `update` (a newer version is out), `compatible`, and `available` (there's a download for
+/// this platform).
+async fn catalog(State(api): State<Api>) -> Response {
+    let catalog = match crate::catalog::fetch().await {
+        Ok(c) => c,
+        Err(e) => return (StatusCode::BAD_GATEWAY, Json(json!({ "error": format!("{e:#}") }))).into_response(),
+    };
+    let installed: std::collections::BTreeMap<String, String> = {
+        let p = api.shared.plugins.read().unwrap();
+        p.handles
+            .iter()
+            .map(|h| (h.id().to_string(), h.manifest().version.clone()))
+            .chain(p.disabled.iter().map(|s| (s.manifest.id.clone(), s.manifest.version.clone())))
+            .collect()
+    };
+    let list: Vec<_> = catalog
+        .plugins
+        .iter()
+        .map(|e| {
+            let have = installed.get(&e.id);
+            let mut v = json!(e);
+            v["installed"] = json!(have);
+            v["update"] = json!(have.is_some_and(|h| crate::catalog::newer(&e.version, h)));
+            v["compatible"] = json!(e.compatible());
+            v["available"] = json!(e.download().is_some());
+            v
+        })
+        .collect();
+    Json(json!({ "plugins": list, "platform": crate::catalog::platform() })).into_response()
+}
+
+/// Download a plugin from the catalog (checked against it), then have the main loop install
+/// and start it.
+async fn install_plugin(State(api): State<Api>, Path(id): Path<String>) -> Response {
+    let bad = |e: String| (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response();
+    let archive = async {
+        let catalog = crate::catalog::fetch().await?;
+        let entry = catalog.plugins.iter().find(|e| e.id == id).ok_or_else(|| anyhow::anyhow!("{id} isn't in the catalog"))?;
+        anyhow::ensure!(entry.compatible(), "{} needs a newer Lighthouse", entry.name);
+        crate::catalog::download(entry).await
+    }
+    .await;
+    let archive = match archive {
+        Ok(a) => a,
+        Err(e) => return bad(format!("{e:#}")),
+    };
+    let (reply, rx) = oneshot::channel();
+    if api.commands.send(Command::InstallPlugin { id, archive, reply }).await.is_err() {
+        return unavailable();
+    }
+    match rx.await {
+        Ok(Ok(())) => Json(json!({ "ok": true })).into_response(),
+        Ok(Err(e)) => bad(e),
+        Err(_) => unavailable(),
+    }
+}
+
+async fn remove_plugin(State(api): State<Api>, Path(id): Path<String>) -> Response {
+    let (reply, rx) = oneshot::channel();
+    if api.commands.send(Command::RemovePlugin { id, reply }).await.is_err() {
         return unavailable();
     }
     match rx.await {
