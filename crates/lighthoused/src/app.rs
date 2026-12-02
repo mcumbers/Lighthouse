@@ -56,7 +56,7 @@ pub struct Status {
     pub alt_held: bool,
     /// Bindings that were skipped (unknown module or action, wrong control).
     pub problems: Vec<String>,
-    /// Awake, dimmed, or asleep (screen off from idling).
+    /// Awake, or asleep (screen off from idling). Dimming is beacn-lib's, and not tracked.
     pub power: Option<crate::power::PowerState>,
     /// Whether any module is keeping the device awake.
     pub kept_awake: bool,

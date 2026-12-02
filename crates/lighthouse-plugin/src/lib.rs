@@ -88,7 +88,7 @@ impl Host {
         self.notify(method::WAKE, json!({}));
     }
 
-    /// Keep the device from dimming or turning its screen off while `on`.
+    /// Keep the device's screen from turning off while `on` (it still dims after a while).
     pub fn keep_awake(&self, reason: &str, on: bool) {
         self.notify(method::KEEP_AWAKE, json!({ "reason": reason, "on": on }));
     }

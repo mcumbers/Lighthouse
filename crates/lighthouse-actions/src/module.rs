@@ -56,8 +56,8 @@ pub enum ModuleEvent {
     Status { module: String, connected: bool, message: Option<String> },
     /// Wake the device (undim, turn the screen back on) and restart its idle timers.
     Wake { module: String },
-    /// Hold (`on: true`) or release a request that keeps the device from dimming or turning
-    /// its screen off. Requests are keyed per module, so one module can hold several.
+    /// Hold (`on: true`) or release a request that keeps the device's screen from turning
+    /// off. Requests are keyed per module, so one module can hold several.
     KeepAwake { module: String, reason: String, on: bool },
     /// New values for some of the module's published data (keys without the module id).
     /// `null` means the value is gone, e.g. because the service disconnected.
@@ -86,10 +86,10 @@ impl ModuleCtx {
         let _ = self.tx.send(ModuleEvent::Wake { module: self.module.clone() });
     }
 
-    /// Keep the device from dimming or turning its screen off while `on` is true for any
-    /// `reason`, like an OS "keep the display awake" request. Doesn't wake a screen that is
-    /// already off; call [`ModuleCtx::wake`] for that. Released automatically when the
-    /// module stops.
+    /// Keep the device's screen from turning off while `on` is true for any `reason`, like an
+    /// OS "keep the display awake" request. It still dims after its dim timeout (beacn-lib
+    /// does that, on input alone). Doesn't wake a screen that is already off; call
+    /// [`ModuleCtx::wake`] for that. Released automatically when the module stops.
     pub fn keep_awake(&self, reason: &str, on: bool) {
         let _ = self.tx.send(ModuleEvent::KeepAwake { module: self.module.clone(), reason: reason.into(), on });
     }

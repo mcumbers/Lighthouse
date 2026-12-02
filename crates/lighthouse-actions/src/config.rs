@@ -197,8 +197,11 @@ fn is_empty_object(v: &serde_json::Value) -> bool {
 pub struct DeviceSettings {
     /// Screen brightness, 1-100.
     pub brightness: u8,
-    /// Seconds without input before the screen dims; `null` for never.
-    pub dim_after_secs: Option<u32>,
+    /// Seconds without input before the screen dims, [`DIM_SECS`]. beacn-lib does the
+    /// dimming, and accepts only that range; older configs' `null` (never) and other values
+    /// are brought into it when read.
+    #[serde(deserialize_with = "dim_secs")]
+    pub dim_after_secs: u32,
     /// Seconds without input before the screen turns off; `null` for never.
     pub off_after_secs: Option<u32>,
     /// Also turn the button lights off when the screen turns off.
@@ -212,7 +215,7 @@ impl Default for DeviceSettings {
     fn default() -> Self {
         Self {
             brightness: 40,
-            dim_after_secs: Some(180),
+            dim_after_secs: 180,
             off_after_secs: Some(900),
             lights_off_with_screen: true,
             jpeg_quality: 100,
@@ -222,6 +225,16 @@ impl Default for DeviceSettings {
 
 /// Longest idle timer: a day.
 pub const MAX_IDLE_SECS: u32 = 86_400;
+
+/// The dim timers beacn-lib supports, in seconds.
+pub const DIM_SECS: std::ops::RangeInclusive<u32> = 30..=300;
+
+/// `dim_after_secs` as written, brought into [`DIM_SECS`]: never (`null`) becomes the
+/// longest, and numbers are clamped.
+fn dim_secs<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    let secs = Option::<u32>::deserialize(d)?.unwrap_or(*DIM_SECS.end());
+    Ok(secs.clamp(*DIM_SECS.start(), *DIM_SECS.end()))
+}
 
 /// One physical control's bindings. Knobs use `knob`, or `turn` and/or `press`; buttons use
 /// `press`.
@@ -329,10 +342,15 @@ impl Config {
         anyhow::ensure!(self.version == VERSION, "config version {} is not supported (expected {VERSION})", self.version);
         let d = &self.device;
         anyhow::ensure!((1..=100).contains(&d.brightness), "device brightness must be 1-100, got {}", d.brightness);
-        for (what, secs) in [("dim", d.dim_after_secs), ("screen-off", d.off_after_secs)] {
-            if let Some(s) = secs {
-                anyhow::ensure!((10..=MAX_IDLE_SECS).contains(&s), "{what} timer must be 10-{MAX_IDLE_SECS} seconds or never, got {s}");
-            }
+        anyhow::ensure!(
+            DIM_SECS.contains(&d.dim_after_secs),
+            "dim timer must be {}-{} seconds, got {}",
+            DIM_SECS.start(),
+            DIM_SECS.end(),
+            d.dim_after_secs
+        );
+        if let Some(s) = d.off_after_secs {
+            anyhow::ensure!((10..=MAX_IDLE_SECS).contains(&s), "screen-off timer must be 10-{MAX_IDLE_SECS} seconds or never, got {s}");
         }
         anyhow::ensure!((1..=100).contains(&d.jpeg_quality), "picture quality must be 1-100, got {}", d.jpeg_quality);
 
@@ -516,10 +534,14 @@ mod tests {
         assert!(Config::parse(r#"{ "version": 3, "global": { "dial1": {} } }"#).is_err(), "knobs live in columns");
         let device = |d: &str| format!(r#"{{ "version": 3, "device": {d} }}"#);
         assert!(Config::parse(&device(r#"{ "brightness": 0 }"#)).is_err(), "brightness 0");
-        assert!(Config::parse(&device(r#"{ "dim_after_secs": 5 }"#)).is_err(), "timeout too short");
+        assert!(Config::parse(&device(r#"{ "off_after_secs": 5 }"#)).is_err(), "timeout too short");
         assert!(Config::parse(&device(r#"{ "off_after_secs": 100000 }"#)).is_err(), "timeout too long");
         let never = Config::parse(&device(r#"{ "dim_after_secs": null, "off_after_secs": null }"#)).unwrap();
-        assert_eq!((never.device.dim_after_secs, never.device.off_after_secs), (None, None), "null means never");
+        assert_eq!(never.device.off_after_secs, None, "null means never");
+        // beacn-lib only dims after 30-300 s: older configs are brought into that range.
+        assert_eq!(never.device.dim_after_secs, 300, "never dimming becomes the longest");
+        let dim = |s: &str| Config::parse(&device(&format!(r#"{{ "dim_after_secs": {s} }}"#))).unwrap().device.dim_after_secs;
+        assert_eq!((dim("5"), dim("120"), dim("600")), (30, 120, 300));
         assert!(Config::parse(&device(r#"{ "jpeg_quality": 101 }"#)).is_err(), "quality > 100");
         assert!(Config::parse(&cols(r#"{ "dial": { "knob": { "action": "a.b" }, "turn": { "action": "a.c" } } }"#)).is_err(), "knob + turn");
         assert!(Config::parse(&cols(r#"{ "button": { "turn": { "action": "a.b" } } }"#)).is_err(), "turn on a button");

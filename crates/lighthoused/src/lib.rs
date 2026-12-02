@@ -363,12 +363,11 @@ async fn run<C: Controller>(
     let mut lights: HashMap<Light, Rgb> = HashMap::new();
     let mut power = new_power(app);
     let mut screen = Screen::default();
-    neutralise_builtin_dimming(&*dev).await;
+    set_dim_timeout(&*dev, app).await;
     apply_screen(&*dev, app, &power, &mut screen, &state_tx).await;
     sync_lights(&*dev, app, &power, &mut lights).await;
 
     let mut tick = tokio::time::interval(Duration::from_secs(1));
-    let mut ticks: u64 = 0;
     let ended = loop {
         let changed = tokio::select! {
             _ = &mut *shutdown => break Ended::Shutdown,
@@ -382,8 +381,11 @@ async fn run<C: Controller>(
             },
             Some(ev) = app.events.recv() => {
                 let changed = app.host.apply(ev);
-                if app.host.take_wake_request() && power.state() != PowerState::Awake {
+                if app.host.take_wake_request() {
                     power.wake(Instant::now());
+                    // beacn-lib may have dimmed the screen: setting the brightness again
+                    // brings it back and restarts its dim timer.
+                    screen.brightness = None;
                     true
                 } else {
                     changed
@@ -395,16 +397,13 @@ async fn run<C: Controller>(
                 // (screen back on at the configured brightness). Redraw fully.
                 power = new_power(app);
                 screen = Screen::default();
+                set_dim_timeout(&*dev, app).await;
                 state_tx.send_modify(|_| {});
                 true
             }
             _ = tick.tick() => {
-                ticks += 1;
                 if let Err(e) = dev.keep_alive().await {
                     warn!("keep-alive failed: {e:#}");
-                }
-                if ticks % 60 == 0 {
-                    neutralise_builtin_dimming(&*dev).await;
                 }
                 // Clock cards change on the minute; this renders only when something did.
                 publish(&state_tx, app);
@@ -445,21 +444,17 @@ async fn run<C: Controller>(
     ended
 }
 
-/// Brightness while dimmed.
-const DIM_BRIGHTNESS: u8 = 1;
-
 fn new_power(app: &App) -> Power {
-    let d = app.device_settings();
-    let secs = |s: Option<u32>| s.map(|s| Duration::from_secs(s as u64));
-    Power::new(secs(d.dim_after_secs), secs(d.off_after_secs), Instant::now())
+    let off_after = app.device_settings().off_after_secs.map(|s| Duration::from_secs(s as u64));
+    Power::new(off_after, Instant::now())
 }
 
-/// Lighthouse runs the idle timers itself, so keep the Mix Create's own dimming (30-300 s,
-/// can't be disabled) from ever firing: setting its timeout restarts its timer, so doing that
-/// every minute with the maximum keeps it from reaching it.
-async fn neutralise_builtin_dimming(dev: &impl Controller) {
-    if let Err(e) = dev.set_dim_timeout(Duration::from_secs(300)).await {
-        warn!("resetting the device's own dim timer: {e:#}");
+/// beacn-lib dims the screen itself; tell it when, from the config (set when the device is
+/// opened and when the config changes).
+async fn set_dim_timeout(dev: &impl Controller, app: &App) {
+    let after = Duration::from_secs(app.device_settings().dim_after_secs as u64);
+    if let Err(e) = dev.set_dim_timeout(after).await {
+        warn!("setting the dim timer: {e:#}");
     }
 }
 
@@ -479,7 +474,7 @@ async fn apply_screen(
     state_tx: &watch::Sender<lighthouse_core::theme::State>,
 ) {
     let on = app.host.screen_on() && power.state() != PowerState::Asleep;
-    let brightness = if power.state() == PowerState::Dimmed { DIM_BRIGHTNESS } else { app.host.screen_brightness() };
+    let brightness = app.host.screen_brightness();
 
     if applied.on != Some(on) {
         // The display loop skips sending while the screen is off (drawing would turn it back on).
