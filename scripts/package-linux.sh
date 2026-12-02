@@ -16,6 +16,10 @@
 set -euo pipefail
 
 out="${LIGHTHOUSE_PACKAGES:-target/packages}"
+# As an absolute path: cargo-packager resolves a relative --out-dir that doesn't exist yet from
+# the app's crate folder, not from here.
+mkdir -p "$out"
+out="$(cd "$out" && pwd)"
 arch="$(uname -m)"
 tools="${XDG_CACHE_HOME:-$HOME/.cache}/.cargo-packager/AppImage"
 
