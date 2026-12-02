@@ -37,7 +37,6 @@ async fn the_daw_drives_the_screen_and_the_knobs_drive_the_daw() {
     assert_eq!(daw.received(), vec![protocol::connection_query()]);
     daw.send(&lcd(0, "Kick   Snare  Vox    "));
     daw.send(&[0xE2, 0x00, 0x60]);
-    daw.send(&[0xD0, 0x29]);
     daw.send(&[0x90, 0x02, 0x7F]);
     daw.send(&[0x90, 0x0A, 0x7F]);
     daw.send(&[0x90, 0x11, 0x7F]);
@@ -46,12 +45,23 @@ async fn the_daw_drives_the_screen_and_the_knobs_drive_the_daw() {
     assert_eq!(s["card1.label"], Value::from("Kick"));
     assert_eq!(s["card3.label"], Value::from("Vox"));
     assert_eq!(s["card3.value"], Value::from(75), "fader at 3/4");
-    assert_eq!(s["card3.data.meter"], Value::from(75), "meter level 9 of 12");
+    assert_eq!(s["card3.data.meter"], Value::from(0), "no meter yet");
     assert_eq!((&s["card3.data.rec"], &s["card3.data.solo"]), (&Value::from(true), &Value::from(true)));
     assert_eq!(s["card2.data.muted"], Value::from(true));
     assert_eq!(s["card2.muted"], Value::from(true), "the card shows muted too");
     assert_eq!(s["card4.data.present"], Value::from(false), "no track on strip 4");
     assert!(host.lights().contains(&(Light::Mute(Dial::new(2).unwrap()), Rgb(230, 30, 40))), "strip 2's mute is lit red");
+
+    // A meter (level 9 of 12, 75%) eases up on screen within a few frames. (Falling back
+    // when the DAW stops sending is the surface's tests' job.)
+    daw.send(&[0xD0, 0x29]);
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(250);
+    while let Ok(Ok(Some(ev))) = tokio::time::timeout_at(deadline, async { Ok::<_, ()>(rx.recv().await) }).await {
+        host.apply(ev);
+    }
+    let rising = host.theme_state()["card3.data.meter"].clone();
+    assert!(matches!(rising, Value::Number(n) if n > 40.0 && n <= 75.0), "meter on its way up: {rising:?}");
+    settle(&mut host, &mut rx).await;
 
     daw.send(&lcd(56, " 0.0dB -6.0dB"));
     settle(&mut host, &mut rx).await;

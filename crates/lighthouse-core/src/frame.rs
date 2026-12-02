@@ -3,11 +3,15 @@
 //! The Mix Create accepts JPEGs at any position, so after rendering a full frame we compare
 //! it with the last one sent and send only what changed.
 //!
-//! Measured on hardware (docs/core-findings.md): every image message costs about 12 ms
-//! regardless of its size, plus a size-dependent part that only shows up under sustained load
-//! (a full frame is ~28 ms when isolated, ~63-74 ms back to back). So the planner prefers
-//! **one** message: several changed regions are merged into their bounding box, and only a
-//! box covering most of the screen becomes a full frame.
+//! Measured on the Mix Create: every image message costs about 12 ms however small, plus a
+//! part that grows with its pixels (not its bytes: JPEG quality makes no difference). That
+//! part shows most under sustained load, such as meters or animations: back-to-back full
+//! frames take 63-74 ms each, while an isolated one takes ~28 ms. So the planner weighs the two
+//! with a simple cost model ([`DiffSettings`]): changed regions are merged while merging saves
+//! more message cost than it adds in pixels, and a full frame is sent only when it's cheapest.
+//! A knob turn's few strips in one column become one image; small changes far apart (a clock
+//! and a ring, or four meters' thin strips) stay separate, rather than becoming one box that
+//! covers most of the screen.
 
 use image::codecs::jpeg::JpegEncoder;
 use image::{ExtendedColorType, ImageEncoder};
@@ -110,18 +114,31 @@ pub enum Update {
 pub struct DiffSettings {
     /// Comparison grid size in pixels. A multiple of 16 keeps regions aligned to JPEG blocks.
     pub tile: u32,
-    /// If changed regions cover more than this fraction of the screen, send a full frame.
-    pub full_frame_ratio: f32,
-    /// If more regions than this changed, merge them all into their bounding box. Each
-    /// message costs ~12 ms however small, so the default of 1 always sends a single image.
-    pub max_regions: usize,
+    /// What one image message costs the device however small, in microseconds.
+    pub message_us: f32,
+    /// What each pixel of an image costs, in microseconds (decoding and drawing, under
+    /// sustained load).
+    pub pixel_us: f32,
 }
 
 impl Default for DiffSettings {
+    /// From hardware measurements: ~12 ms per message, and back-to-back full frames
+    /// (384,000 px) at ~70 ms, which leaves ~0.15 µs per pixel.
     fn default() -> Self {
-        Self { tile: 32, full_frame_ratio: 0.5, max_regions: 1 }
+        Self { tile: 32, message_us: 12_000.0, pixel_us: 0.15 }
     }
 }
+
+impl DiffSettings {
+    /// The estimated cost of sending one image of `area` pixels, in microseconds.
+    pub fn cost(&self, area: u32) -> f32 {
+        self.message_us + self.pixel_us * area as f32
+    }
+}
+
+/// More changed regions than this are merged into one box before planning (only reached by
+/// scattered changes all over the screen, where a full frame wins anyway).
+const MAX_PLANNED_REGIONS: usize = 48;
 
 /// Decide what to send. `prev` is what the device currently shows (if known).
 pub fn plan_update(prev: Option<&Frame>, next: &Frame, settings: DiffSettings) -> Update {
@@ -133,16 +150,39 @@ pub fn plan_update(prev: Option<&Frame>, next: &Frame, settings: DiffSettings) -
     if regions.is_empty() {
         return Update::Nothing;
     }
-    if regions.len() > settings.max_regions.max(1) {
+    if regions.len() > MAX_PLANNED_REGIONS {
         regions = vec![bounding_box(&regions)];
     }
-    let changed: u32 = regions.iter().map(Rect::area).sum();
-    let total = next.width * next.height;
-    if changed as f32 > total as f32 * settings.full_frame_ratio {
+    merge_while_cheaper(&mut regions, settings);
+    let planned: f32 = regions.iter().map(|r| settings.cost(r.area())).sum();
+    if settings.cost(next.width * next.height) <= planned {
         Update::Full
     } else {
         Update::Regions(regions)
     }
+}
+
+/// Repeatedly merge the two regions whose bounding box saves the most estimated time (one
+/// message fewer, against the pixels the box adds), until no merge saves any.
+fn merge_while_cheaper(regions: &mut Vec<Rect>, settings: DiffSettings) {
+    loop {
+        let mut best: Option<(usize, usize, f32)> = None;
+        for i in 0..regions.len() {
+            for j in i + 1..regions.len() {
+                let merged = bounding_box(&[regions[i], regions[j]]);
+                let saving =
+                    settings.cost(regions[i].area()) + settings.cost(regions[j].area()) - settings.cost(merged.area());
+                if saving > 0.0 && best.is_none_or(|(_, _, s)| saving > s) {
+                    best = Some((i, j, saving));
+                }
+            }
+        }
+        let Some((i, j, _)) = best else { break };
+        let merged = bounding_box(&[regions[i], regions[j]]);
+        regions.remove(j);
+        regions[i] = merged;
+    }
+    regions.sort_by_key(|r| (r.y, r.x));
 }
 
 /// The smallest rectangle containing all of `rects` (which must not be empty).
@@ -272,8 +312,18 @@ mod tests {
     fn mostly_changed_frame_goes_full() {
         let a = base();
         let mut b = a.clone();
-        paint(&mut b, Rect::new(0, 0, 800, 300), [1, 2, 3]);
+        // Two big blocks: one box nearly the whole screen, so a full frame is as cheap.
+        paint(&mut b, Rect::new(0, 0, 800, 200), [1, 2, 3]);
+        paint(&mut b, Rect::new(0, 260, 800, 220), [1, 2, 3]);
         assert_eq!(plan_update(Some(&a), &b, DiffSettings::default()), Update::Full);
+    }
+
+    #[test]
+    fn a_large_band_is_sent_without_the_rest_of_the_screen() {
+        let a = base();
+        let mut b = a.clone();
+        paint(&mut b, Rect::new(0, 0, 800, 300), [1, 2, 3]);
+        assert_eq!(plan_update(Some(&a), &b, DiffSettings::default()), Update::Regions(vec![Rect::new(0, 0, 800, 320)]));
     }
 
     #[test]
@@ -292,14 +342,30 @@ mod tests {
     }
 
     #[test]
-    fn spread_out_changes_become_full_frame_via_bounding_box() {
+    fn small_changes_far_apart_stay_separate() {
         let a = base();
         let mut b = a.clone();
+        // A clock in one corner and a ring in the other: two small images, not a full frame.
         paint(&mut b, Rect::new(0, 0, 10, 10), [255, 255, 255]);
         paint(&mut b, Rect::new(700, 400, 10, 10), [255, 255, 255]);
-        assert_eq!(plan_update(Some(&a), &b, DiffSettings::default()), Update::Full);
-        let keep_separate = DiffSettings { max_regions: 8, ..Default::default() };
-        assert!(matches!(plan_update(Some(&a), &b, keep_separate), Update::Regions(r) if r.len() == 2));
+        assert_eq!(
+            plan_update(Some(&a), &b, DiffSettings::default()),
+            Update::Regions(vec![Rect::new(0, 0, 32, 32), Rect::new(672, 384, 64, 32)])
+        );
+    }
+
+    #[test]
+    fn four_moving_meters_are_not_a_full_frame() {
+        let a = base();
+        let mut b = a.clone();
+        // DAW Control mode: each column's meter bar moves (thin and tall, 200 px apart).
+        for col in 0..4 {
+            paint(&mut b, Rect::new(col * 200 + 70, 120, 30, 280), [60, 210, 110]);
+        }
+        let s = DiffSettings::default();
+        let Update::Regions(regions) = plan_update(Some(&a), &b, s) else { panic!("expected regions") };
+        let planned: f32 = regions.iter().map(|r| s.cost(r.area())).sum();
+        assert!(planned < s.cost(800 * 480), "{regions:?} should cost less than a full frame");
     }
 
     #[test]

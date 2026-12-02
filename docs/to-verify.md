@@ -33,3 +33,17 @@ doesn't match, and refusing a catalog edited after signing.
 - [ ] A release build lists it, installs a plugin, and runs it, on Windows, the Mac and Linux.
 - [ ] The On switches in the Plugins panel (only checked through the API so far).
 - [ ] A Rust plugin's download runs on the Mac (unsigned programs from a download).
+
+## Screen updates and DAW Control meters
+
+Checked without the device: the frame planner's tests, and a benchmark of DAW Control mode
+with four meters moving at ~30 fps: no full frames, ~30 ms of estimated device time per frame
+(it was mostly full frames, ~70 ms each).
+- [ ] DAW Control mode with a playing session: the meters move smoothly (rising quickly,
+      falling gently) and keep up; compare with 1.2.0.
+- [ ] Turn on `RUST_LOG=lighthoused=debug` and note a few "frame: N region(s)" lines while
+      meters move: the send times should be well under the ~70 ms of a full frame. If
+      several small regions turn out slower than one box, `DiffSettings` (message_us,
+      pixel_us) in `lighthouse-core/src/frame.rs` needs tuning.
+- [ ] Generic mode: knob turns are as quick as before; a GIF or video card playing while
+      a knob turns elsewhere looks smoother.

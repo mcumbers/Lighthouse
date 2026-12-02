@@ -228,21 +228,33 @@ impl SimulatedDaw {
     }
 }
 
-/// Every 100 ms: open the ports if they aren't, let meters fall, let go of faders.
+/// How often meters are animated (and the rest below checked): about 30 times a second.
+const FRAME: Duration = Duration::from_millis(33);
+
+/// Every frame: open the ports if they aren't, let meters fall and ease the shown ones
+/// towards their levels, let go of faders.
 async fn run(inner: Weak<Inner>) {
-    let mut tick = tokio::time::interval(Duration::from_millis(100));
+    let mut tick = tokio::time::interval(FRAME);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut last_try: Option<Instant> = None;
+    let mut last = Instant::now();
     loop {
         tick.tick().await;
         let Some(inner) = inner.upgrade() else { return };
         let now = Instant::now();
+        // A late tick (a busy or sleeping machine) shouldn't make the meters lurch.
+        let dt = now.duration_since(last).as_secs_f32().min(0.1);
+        last = now;
         let open = inner.simulated || inner.out.lock().unwrap().is_some() && inner.input.lock().unwrap().is_some();
         if !open && last_try.is_none_or(|t| now.duration_since(t) >= RETRY) {
             last_try = Some(now);
             inner.open();
         }
-        let changed = inner.surface.lock().unwrap().decay(now);
+        let changed = {
+            let mut surface = inner.surface.lock().unwrap();
+            surface.decay(now);
+            surface.animate(dt)
+        };
         inner.release_touches(now);
         if changed != 0 {
             inner.report(changed);
@@ -409,7 +421,7 @@ fn feedback(role: Role, surface: &Surface, strip: usize) -> Feedback {
             };
             let hex = s.colour.map(|(r, g, b)| format!("#{r:02x}{g:02x}{b:02x}")).unwrap_or_default();
             for (k, v) in [
-                ("meter", json!(s.meter_percent().round())),
+                ("meter", json!(s.meter_shown())),
                 ("clip", json!(s.clip)),
                 ("rec", json!(s.rec)),
                 ("solo", json!(s.solo)),
@@ -657,6 +669,11 @@ mod tests {
         s.receive(&[0x90, 0x00, 0x7F], now);
         s.receive(&[0xE0, 0x00, 0x40], now);
         s.receive(&[0xD0, 0x06], now);
+        // The meter eases up to the DAW's level on screen.
+        assert_eq!(feedback(Role::Volume, &s, 0).data["meter"], json!(0.0));
+        for _ in 0..60 {
+            s.animate(1.0 / 30.0);
+        }
         let fb = feedback(Role::Volume, &s, 0);
         assert_eq!(fb.label.as_deref(), Some("Vox"));
         assert_eq!(fb.value.map(f64::round), Some(50.0));

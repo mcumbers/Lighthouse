@@ -6,6 +6,12 @@ use std::time::{Duration, Instant};
 /// Meters fall one level this often when the DAW stops sending (as on real hardware).
 pub const METER_DECAY: Duration = Duration::from_millis(300);
 
+/// How fast the meter shown on screen follows the DAW's level, per second: quickly as it
+/// rises, more slowly as it falls. The DAW sends 13 coarse levels every so often; easing
+/// between them makes the bars move smoothly (the Beacn Utility's approach and values).
+pub const METER_ATTACK: f32 = 10.0;
+pub const METER_RELEASE: f32 = 3.0;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Strip {
     /// The top display row's cell for this strip: the track name.
@@ -24,6 +30,9 @@ pub struct Strip {
     /// The DAW's colour for the strip, as RGB, if it sends colours.
     pub colour: Option<(u8, u8, u8)>,
     meter_at: Option<Instant>,
+    /// The meter on screen, 0-100: eased towards [`Strip::meter_percent`] by
+    /// [`Surface::animate`].
+    shown: f32,
 }
 
 impl Default for Strip {
@@ -40,6 +49,7 @@ impl Default for Strip {
             select: false,
             colour: None,
             meter_at: None,
+            shown: 0.0,
         }
     }
 }
@@ -52,6 +62,16 @@ impl Strip {
 
     pub fn meter_percent(&self) -> f64 {
         self.meter as f64 / protocol::METER_MAX as f64 * 100.0
+    }
+
+    /// The meter as the screen shows it (eased), a whole percentage.
+    pub fn meter_shown(&self) -> f64 {
+        self.shown.round() as f64
+    }
+
+    /// Whether the shown meter still has to move.
+    pub fn meter_moving(&self) -> bool {
+        self.shown != self.meter_percent() as f32
     }
 }
 
@@ -165,6 +185,29 @@ impl Surface {
         changed
     }
 
+    /// Ease each shown meter towards its level, `dt` seconds on. Returns the strips whose shown
+    /// meter changed by a whole percent (the screen only needs those).
+    pub fn animate(&mut self, dt: f32) -> u8 {
+        let mut changed = 0;
+        for (i, s) in self.strips.iter_mut().enumerate() {
+            let target = s.meter_percent() as f32;
+            if s.shown == target {
+                continue;
+            }
+            let rate = if target > s.shown { METER_ATTACK } else { METER_RELEASE };
+            let mut next = s.shown + (target - s.shown) * (1.0 - (-rate * dt).exp());
+            // An exponential never quite arrives: close the last sliver.
+            if (target - next).abs() < 0.5 {
+                next = target;
+            }
+            if next.round() != s.shown.round() {
+                changed |= 1 << i;
+            }
+            s.shown = next;
+        }
+        changed
+    }
+
     /// Copy the display into the strips' names and value texts, except what's held. Returns
     /// the strips that changed.
     fn take_cells(&mut self) -> u8 {
@@ -258,6 +301,29 @@ mod tests {
         assert_eq!(s.strips[0].meter, 10, "two steps after 600 ms");
         s.decay(t0 + Duration::from_secs(10));
         assert_eq!(s.strips[0].meter, 0);
+    }
+
+    #[test]
+    fn meters_ease_towards_the_level() {
+        let mut s = Surface::default();
+        let t0 = Instant::now();
+        s.receive(&[0xD0, 0x0C], t0);
+        assert_eq!(s.strips[0].meter_shown(), 0.0, "starts where it was");
+        assert_eq!(s.animate(1.0 / 30.0), 0b1);
+        let first = s.strips[0].meter_shown();
+        assert!(first > 20.0 && first < 40.0, "a quick rise: {first}");
+        for _ in 0..30 {
+            s.animate(1.0 / 30.0);
+        }
+        assert_eq!(s.strips[0].meter_shown(), 100.0, "arrives within a second");
+        assert!(!s.strips[0].meter_moving());
+        assert_eq!(s.animate(1.0 / 30.0), 0, "nothing to redraw once it's there");
+
+        // Falling is slower than rising.
+        s.receive(&[0xD0, 0x00], t0);
+        s.animate(1.0 / 30.0);
+        let fell = 100.0 - s.strips[0].meter_shown();
+        assert!(fell > 0.0 && fell < first, "fell {fell}, rose {first}");
     }
 
     #[test]
