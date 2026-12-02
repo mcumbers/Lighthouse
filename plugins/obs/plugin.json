@@ -1,7 +1,7 @@
 {
   "id": "obs",
   "name": "OBS Studio",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "protocol": 1,
   "run": ["lighthouse-obs"],
   "settings": [
