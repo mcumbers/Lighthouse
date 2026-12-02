@@ -47,6 +47,7 @@ changing a plugin.
 | Option | |
 |---|---|
 | `--no-device` | Run without the Mix Create: the screen is rendered for the settings window's preview only. Handy for UI and theme work |
+| `--model mix` | With `--no-device`: lay the settings window out for a BEACN Mix (knobs only) instead of the last device connected (`mix_create` for the Mix Create) |
 | `--config FILE` | Use, and save to, a different config file |
 | `--theme FILE` | Always render that theme file, whatever the config picks |
 | `--plugins FOLDER` | Also load plugins from that folder, e.g. `--plugins examples/plugins` |
@@ -117,7 +118,7 @@ Then, from the repo root (each command builds the release binaries first):
 | Windows | Windows | `cargo packager --release -p lighthouse-app --formats nsis` | `lighthouse_<version>_x64-setup.exe` |
 | Apple Silicon Macs | a Mac | `cargo packager --release -p lighthouse-app --formats app,dmg` | `Lighthouse.app`, `Lighthouse_<version>_aarch64.dmg` |
 | Intel Macs | a Mac | see below | `Lighthouse.app`, `Lighthouse_<version>_x64.dmg` |
-| Linux | Linux | `bash scripts/package-linux.sh` | `lighthouse_<version>_amd64.deb`, `lighthouse_<version>_x86_64.AppImage` |
+| Linux | Linux (x64 or Arm64) | `bash scripts/package-linux.sh` | `lighthouse_<version>_amd64.deb` and `lighthouse_<version>_x86_64.AppImage` (on Arm64: `_arm64.deb`, `_aarch64.AppImage`) |
 
 Each package has to be built on its own system. The version comes from the workspace's
 `Cargo.toml`. For a release, let GitHub build them all instead ([Releasing](#releasing)).
@@ -288,7 +289,7 @@ needs the update key's secrets and `assets/update-key.pub` (above).
    git push origin main v1.2.0
    ```
 
-4. Watch it in the repo's **Actions** tab. It takes a while (four builds, in parallel), and
+4. Watch it in the repo's **Actions** tab. It takes a while (five builds, in parallel), and
    stops early if the tag doesn't match the version, or the key isn't set up.
 5. It leaves a **draft** release with the files and a description: the title and notes, a
    downloads table with SHA-256 checksums, "Before you install", and GitHub's list of changes

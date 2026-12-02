@@ -2,14 +2,14 @@
 //! Lighthouse app (`lighthouse-app`) runs it behind a tray icon.
 //!
 //! Loads the bindings config and starts the action modules, serves the settings UI and its
-//! API on 127.0.0.1, then connects to a BEACN Mix Create (waiting if it's absent or the BEACN
+//! API on 127.0.0.1, then connects to a BEACN Mix Create or Mix (waiting if it's absent or the BEACN
 //! App holds it). Device input goes to the bound actions; their feedback drives the screen
 //! (through the theme) and the button LEDs. Configs saved from the settings UI apply
 //! immediately. Modules keep running across device reconnects. Ctrl+C shuts down cleanly: the
 //! in-flight image finishes, then the device is blanked and released, then modules stop.
 //!
 //! Usage: lighthoused [--config bindings.json] [--theme index.html] [--plugins FOLDER]...
-//!                    [--port 4747] [--no-api] [--no-device] [--exit-after SECONDS]
+//!                    [--port 4747] [--no-api] [--no-device [--model mix]] [--exit-after SECONDS]
 //!
 //! Screen brightness, timeout and picture quality are device settings in the config.
 //!
@@ -34,7 +34,7 @@ pub mod themes;
 use anyhow::Context;
 use app::{App, Command, DeviceInfo, Shared};
 use lighthouse_actions::config::Config;
-use lighthouse_beacn::{MixCreate, OpenError};
+use lighthouse_beacn::{Device, Model, OpenError};
 use lighthouse_core::device::{Controller, DeviceEvent};
 use lighthouse_core::frame::{DiffSettings, Rect};
 use lighthouse_core::input::{Light, Rgb};
@@ -59,6 +59,8 @@ pub struct Options {
     pub exit_after: Option<Duration>,
     /// Extra plugin folders.
     pub plugins: Vec<PathBuf>,
+    /// With `no_device`: which device the preview is laid out as (default: the last one).
+    pub model: Option<Model>,
     /// What the daemon shares with the API (status, config, ...); the app reads the status
     /// from it for its tray menu.
     pub shared: Arc<Shared>,
@@ -76,6 +78,7 @@ impl Default for Options {
             no_device: false,
             exit_after: None,
             plugins: Vec::new(),
+            model: None,
             shared: Arc::new(Shared::default()),
         }
     }
@@ -92,6 +95,7 @@ pub fn parse_args() -> Options {
             "--port" => a.port = it.next().and_then(|v| v.parse().ok()),
             "--no-api" => a.port = None,
             "--no-device" => a.no_device = true,
+            "--model" => a.model = it.next().as_deref().and_then(Model::from_id),
             "--plugins" => a.plugins.extend(it.next().map(PathBuf::from)),
             "--exit-after" => a.exit_after = it.next().and_then(|v| v.parse().ok()).map(Duration::from_secs_f64),
             // The app's: started at login (Linux), so no window opens.
@@ -197,8 +201,10 @@ pub async fn daemon(args: Options, quit: impl Future<Output = ()> + Send + 'stat
     if args.no_device {
         info!("--no-device: rendering for the preview only");
         let (dev, events) = NullDevice::new();
+        let model = args.model.map(|m| m.id().to_string()).unwrap_or_else(|| app.shared.status.read().unwrap().model.clone());
         app.set_device(Some(DeviceInfo {
             name: "Preview only".into(),
+            model,
             serial: String::new(),
             firmware: String::new(),
             preview_only: true,
@@ -210,9 +216,11 @@ pub async fn daemon(args: Options, quit: impl Future<Output = ()> + Send + 'stat
                 info!("stopped before a device connected");
                 break;
             };
-            info!("connected: Mix Create serial {} firmware {}", dev.serial(), dev.firmware());
+            let model = dev.model();
+            info!("connected: {} serial {} firmware {}", model.name(), dev.serial(), dev.firmware());
             app.set_device(Some(DeviceInfo {
-                name: "BEACN Mix Create".into(),
+                name: model.name(),
+                model: model.id().into(),
                 serial: dev.serial().into(),
                 firmware: dev.firmware().into(),
                 preview_only: false,
@@ -256,10 +264,10 @@ async fn connect(
     shutdown: &mut Shutdown,
     app: &mut App,
     commands: &mut mpsc::Receiver<Command>,
-) -> Option<(MixCreate, mpsc::UnboundedReceiver<DeviceEvent>)> {
+) -> Option<(Device, mpsc::UnboundedReceiver<DeviceEvent>)> {
     let mut last_reason: Option<String> = None;
     loop {
-        match MixCreate::open().await {
+        match Device::open().await {
             Ok(pair) => {
                 app.shared.status.write().unwrap().device_problem = None;
                 return Some(pair);
@@ -273,10 +281,10 @@ async fn connect(
                     };
                     match e {
                         OpenError::NotFound
-                        | OpenError::BusyWithBeacnApp
-                        | OpenError::BusyWithBeacnUtility
-                        | OpenError::Busy => info!("{reason}; retrying"),
-                        OpenError::PermissionDenied | OpenError::Other(_) => warn!("{reason}; retrying"),
+                        | OpenError::BusyWithBeacnApp(_)
+                        | OpenError::BusyWithBeacnUtility(_)
+                        | OpenError::Busy(_) => info!("{reason}; retrying"),
+                        OpenError::PermissionDenied(_) | OpenError::Other(..) => warn!("{reason}; retrying"),
                     }
                     last_reason = Some(reason);
                 }

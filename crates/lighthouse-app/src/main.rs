@@ -277,7 +277,7 @@ fn main() {
                 status.set_text("Updating…");
                 settings = None;
                 match quit_tx.take() {
-                    // Stop the daemon first (it releases the Mix Create); DaemonStopped installs.
+                    // Stop the daemon first (it releases the device); DaemonStopped installs.
                     Some(tx) => {
                         pending_update = Some(downloaded);
                         let _ = tx.send(());
@@ -396,10 +396,10 @@ fn status_text(shared: &lighthoused::app::Shared) -> String {
     let status = shared.status.read().unwrap();
     match &status.device {
         Some(d) if d.preview_only => "Preview only (no device)".into(),
-        Some(_) => "Mix Create connected".into(),
+        Some(d) => format!("{} connected", d.name.trim_start_matches("BEACN ")),
         None => match &status.device_problem {
             Some(p) => p.short.clone(),
-            None => "Waiting for the Mix Create…".into(),
+            None => "Waiting for the BEACN device…".into(),
         },
     }
 }

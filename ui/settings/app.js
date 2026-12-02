@@ -52,6 +52,10 @@
     { id: "page_right", kind: "button", name: "Page right" },
   ];
   const controlById = Object.fromEntries(CONTROLS.map((c) => [c.id, c]));
+  // The connected (or last connected) device: a BEACN Mix has only the knobs.
+  const isMix = () => state.status?.model === "mix";
+  const modelName = () => (isMix() ? "BEACN Mix" : "BEACN Mix Create");
+  const presentControls = () => CONTROLS.filter((c) => !isMix() || c.kind === "knob");
   const KNOB_COLOURS = ["#00c8ff", "#78ff78", "#ffc800", "#ff50a0"];
 
   // Manifest slot names for each config key.
@@ -368,9 +372,12 @@
     box.classList.toggle("preview", state.online && !!d?.preview_only);
     if (!$("#locked").hidden) text.textContent = "Needs the link from Lighthouse";
     else if (!state.online) text.textContent = "Lighthouse isn't running";
-    else if (!d) text.textContent = state.status?.device_problem?.message || "Waiting for the Mix Create…";
+    else if (!d) text.textContent = state.status?.device_problem?.message || `Waiting for the ${modelName()}…`;
     else if (d.preview_only) text.textContent = "Preview only (no device)";
     else text.textContent = `${d.name} connected · firmware ${d.firmware}`;
+    document.body.classList.toggle("model-mix", isMix());
+    $("#model-experimental").hidden = !isMix();
+    $("#device-model").textContent = modelName();
     renderUpdate();
   }
 
@@ -427,7 +434,9 @@
         ? altBoundAnywhere()
           ? "Alternate actions: used while a button bound to “Alternate (hold)” is held."
           : "Alternate actions. To use them, bind “Alternate (hold)” to a button in the Normal layer."
-        : "Click a knob or button to choose what it does. Mix and the page buttons are the same in every column.";
+        : isMix()
+          ? "Click a knob to choose what it does. The Mix has no page buttons: bind a knob press to “Next page” to reach more columns."
+          : "Click a knob or button to choose what it does. Mix and the page buttons are the same in every column.";
     document.body.classList.toggle("alt-layer", state.layer === "alt");
   }
 
@@ -558,7 +567,7 @@
     list.innerHTML = "";
     if (!state.config) return;
     $("#panel-title").textContent = state.layer === "alt" ? "Alternate actions" : "Mappings";
-    for (const control of CONTROLS) {
+    for (const control of presentControls()) {
       const { cfg, inherited } = effective(control.id);
       const rows = bindings(cfg, control.id);
       const detail = el("span", { class: "m-detail" });
@@ -1438,7 +1447,13 @@
     try {
       const status = await api("/api/status");
       const wasOffline = !state.online;
+      const modelChanged = state.status?.model !== status.model;
       state.status = status;
+      // A different device (a Mix plugged in) has different controls: redraw them.
+      if (modelChanged && state.config) {
+        renderTabs();
+        renderList();
+      }
       setOnline(true);
       // Follow the device's view (e.g. the page buttons), except while a change is on its way:
       // the daemon can't show columns it doesn't have yet.
@@ -1460,7 +1475,7 @@
       if (!status.device) {
         $("#live").hidden = true;
         $("#screen-empty").hidden = false;
-        $("#screen-empty").textContent = "Waiting for the Mix Create…";
+        $("#screen-empty").textContent = `Waiting for the ${modelName()}…`;
       }
     } catch {
       setOnline(false);

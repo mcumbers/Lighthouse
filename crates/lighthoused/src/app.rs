@@ -38,6 +38,8 @@ const RESERVED_IDS: [&str; 3] = ["lighthouse", "local", "system"];
 #[derive(Debug, Clone, Serialize)]
 pub struct DeviceInfo {
     pub name: String,
+    /// `mix_create` or `mix` (see [`lighthouse_beacn::Model`]).
+    pub model: String,
     pub serial: String,
     pub firmware: String,
     /// True for `--no-device`: frames are rendered for the preview but sent nowhere.
@@ -47,6 +49,9 @@ pub struct DeviceInfo {
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Status {
     pub device: Option<DeviceInfo>,
+    /// The device the settings page is laid out for: the connected one, else the last one
+    /// connected (remembered across runs), else the Mix Create.
+    pub model: String,
     /// While there's no device: why the Mix Create couldn't be opened, if it's plugged in
     /// (another program has it, or Linux permissions are missing).
     pub device_problem: Option<DeviceProblem>,
@@ -242,6 +247,7 @@ impl App {
         start_plugins(&config, plugin_folders, &shared);
         let (running, modules) = running_config(&config, &shared);
         let (host, events) = Host::start(&running, modules)?;
+        shared.status.write().unwrap().model = remembered_model(&config_path).id().into();
         let app = App { host, events, config_path, shared };
         app.shared.media.set(app.host.media_sources(), app.host.event_sender());
         app.shared.quality.store(config.device.jpeg_quality, Ordering::Relaxed);
@@ -392,7 +398,33 @@ impl App {
     }
 
     pub fn set_device(&self, device: Option<DeviceInfo>) {
-        self.shared.status.write().unwrap().device = device;
+        let mut status = self.shared.status.write().unwrap();
+        if let Some(d) = &device
+            && status.model != d.model
+        {
+            status.model = d.model.clone();
+            if !d.preview_only {
+                remember_model(&self.config_path, &d.model);
+            }
+        }
+        status.device = device;
+    }
+}
+
+/// The last device model connected, kept next to the config (`last-device`), so a Mix owner's
+/// settings page shows the Mix even before it's plugged in.
+fn remembered_model(config_path: &Path) -> lighthouse_beacn::Model {
+    let file = config_path.with_file_name("last-device");
+    std::fs::read_to_string(file)
+        .ok()
+        .and_then(|s| lighthouse_beacn::Model::from_id(s.trim()))
+        .unwrap_or(lighthouse_beacn::Model::MixCreate)
+}
+
+fn remember_model(config_path: &Path, model: &str) {
+    if let Err(e) = std::fs::write(config_path.with_file_name("last-device"), format!("{model}
+")) {
+        warn!("couldn't remember the device model: {e}");
     }
 }
 

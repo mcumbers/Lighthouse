@@ -23,6 +23,8 @@
     <div class="status" id="device-status" role="status">
       <span class="dot" aria-hidden="true"></span>
       <span id="device-status-text">Connecting to Lighthouse…</span>
+      <span class="experimental" id="model-experimental" hidden
+            title="BEACN Mix support hasn't been tried on the hardware yet">Experimental</span>
     </div>
 
     <div class="save-area">
@@ -74,7 +76,8 @@
       <!-- Column headers for the four visible columns (number, group, column editor). -->
       <div class="column-strip" id="column-strip"><!-- filled by app.js --></div>
 
-      <!-- Physical layout of the Mix Create. -->
+      <!-- Physical layout of the Mix Create. On a BEACN Mix (body.model-mix), the buttons are
+           hidden: it only has the knobs. -->
       <div class="device" id="device">
         <div class="screen-row">
           <div class="screen-frame">
@@ -251,7 +254,7 @@
     <form method="dialog" id="device-form">
       <header class="dialog-head">
         <div>
-          <p class="eyebrow">BEACN Mix Create</p>
+          <p class="eyebrow" id="device-model">BEACN Mix Create</p>
           <h2 id="device-title">Device settings</h2>
         </div>
         <button type="button" class="icon-btn" id="device-close" aria-label="Close">&times;</button>
@@ -348,7 +351,7 @@
         </label>
         <p class="section-note">Lighthouse checks its GitHub releases once a day, and only
           installs updates signed by its developer. Updating restarts Lighthouse, which lets go of
-          the Mix Create for a moment.</p>
+          the device for a moment.</p>
       </div>
       <footer class="dialog-foot">
         <button type="button" class="ghost" id="updates-check">Check Now</button>

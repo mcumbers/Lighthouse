@@ -76,11 +76,15 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
   border: 0; background: transparent; padding: 5px 12px; border-radius: 6px; color: var(--muted);
 }
 .mode.active { background: var(--surface-2); color: var(--text); }
-.mode .experimental {
+.mode .experimental, .status .experimental {
   margin-left: 6px; padding: 1px 5px; border-radius: 4px; vertical-align: 1px;
   font-size: 10px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase;
   color: var(--accent); background: var(--accent-soft);
 }
+/* A BEACN Mix has the knobs, but none of the Mix Create's buttons. */
+body.model-mix .hw.mute,
+body.model-mix .side-cluster { display: none; }
+
 /* Mackie Control mode: the DAW decides the layout, so the column and layout tools go away. */
 body.mackie-mode .nav,
 body.mackie-mode .layer-control,

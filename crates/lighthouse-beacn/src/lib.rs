@@ -1,15 +1,19 @@
-//! BEACN Mix Create backend: implements [`Controller`] on top of beacn-lib.
+//! BEACN Mix Create and BEACN Mix backend: implements [`Controller`] on top of beacn-lib.
 //!
 //! See docs/spike-findings.md for what was verified on hardware. In short: interface 0 is
 //! WinUSB on Windows and free on macOS; access is exclusive with the official BEACN App;
 //! images are baseline JPEGs at any position; input is polled every 50 ms.
+//!
+//! The Mix (experimental, not yet tried on hardware) is the same to beacn-lib: the same
+//! 800x480 screen, knobs and knob presses, but none of the Mix Create's buttons, so it simply
+//! never sends those. A connected Mix Create is preferred if both are plugged in.
 
 use beacn_lib::controller::messages::Message;
 use beacn_lib::controller::{
     BeacnControlDevice, ButtonLighting, ButtonState, Buttons, Dials, Interactions,
     open_control_device,
 };
-use beacn_lib::manager::get_beacn_mix_create_device;
+use beacn_lib::manager::{get_beacn_mix_create_device, get_beacn_mix_device};
 use beacn_lib::types::RGBA;
 use lighthouse_core::device::{Controller, DeviceEvent};
 use lighthouse_core::frame::Rect;
@@ -18,54 +22,94 @@ use std::sync::Arc;
 use tokio::sync::mpsc;
 use tracing::{debug, warn};
 
+/// Which device it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Model {
+    MixCreate,
+    /// Knobs only (no buttons). Experimental.
+    Mix,
+}
+
+impl Model {
+    /// Stable id for the settings page and the config folder: `mix_create` or `mix`.
+    pub fn id(self) -> &'static str {
+        match self {
+            Model::MixCreate => "mix_create",
+            Model::Mix => "mix",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        match id {
+            "mix_create" => Some(Model::MixCreate),
+            "mix" => Some(Model::Mix),
+            _ => None,
+        }
+    }
+
+    /// "Mix Create" or "Mix".
+    pub fn short_name(self) -> &'static str {
+        match self {
+            Model::MixCreate => "Mix Create",
+            Model::Mix => "Mix",
+        }
+    }
+
+    /// "BEACN Mix Create" or "BEACN Mix".
+    pub fn name(self) -> String {
+        format!("BEACN {}", self.short_name())
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum OpenError {
-    #[error("no BEACN Mix Create is connected")]
+    #[error("no BEACN Mix Create or Mix is connected")]
     NotFound,
-    #[error("the BEACN App is using the Mix Create; close it so Lighthouse can connect")]
-    BusyWithBeacnApp,
-    /// Linux: the Beacn Utility (beacn-on-linux) opened the Mix Create first.
-    #[error("the Beacn Utility is using the Mix Create; close it so Lighthouse can connect")]
-    BusyWithBeacnUtility,
+    #[error("the BEACN App is using the {}; close it so Lighthouse can connect", .0.short_name())]
+    BusyWithBeacnApp(Model),
+    /// Linux: the Beacn Utility (beacn-on-linux) opened it first.
+    #[error("the Beacn Utility is using the {}; close it so Lighthouse can connect", .0.short_name())]
+    BusyWithBeacnUtility(Model),
     /// Linux: another program has it.
-    #[error("another program is using the Mix Create; close it so Lighthouse can connect")]
-    Busy,
+    #[error("another program is using the {}; close it so Lighthouse can connect", .0.short_name())]
+    Busy(Model),
     /// Linux: no permission to open it (no udev rule; see docs/linux.md).
-    #[error("Lighthouse isn't allowed to open the Mix Create: install its device permissions (see the Linux install steps), then plug it in again")]
-    PermissionDenied,
-    #[error("could not open the Mix Create: {0}")]
-    Other(String),
+    #[error("Lighthouse isn't allowed to open the {}: install its device permissions (see the Linux install steps), then plug it in again", .0.short_name())]
+    PermissionDenied(Model),
+    #[error("could not open the {}: {}", .0.short_name(), .1)]
+    Other(Model, String),
 }
 
 impl OpenError {
     /// A few words, for a menu.
-    pub fn short(&self) -> &'static str {
+    pub fn short(&self) -> String {
         match self {
-            OpenError::NotFound => "No Mix Create connected",
-            OpenError::BusyWithBeacnApp => "The BEACN App is using the Mix Create",
-            OpenError::BusyWithBeacnUtility => "The Beacn Utility is using the Mix Create",
-            OpenError::Busy => "Another program is using the Mix Create",
-            OpenError::PermissionDenied => "No permission to open the Mix Create",
-            OpenError::Other(_) => "Couldn't open the Mix Create",
+            OpenError::NotFound => "No BEACN device connected".into(),
+            OpenError::BusyWithBeacnApp(m) => format!("The BEACN App is using the {}", m.short_name()),
+            OpenError::BusyWithBeacnUtility(m) => format!("The Beacn Utility is using the {}", m.short_name()),
+            OpenError::Busy(m) => format!("Another program is using the {}", m.short_name()),
+            OpenError::PermissionDenied(m) => format!("No permission to open the {}", m.short_name()),
+            OpenError::Other(m, _) => format!("Couldn't open the {}", m.short_name()),
         }
     }
 }
 
-pub struct MixCreate {
+/// An open Mix Create or Mix.
+pub struct Device {
     dev: Arc<Box<dyn BeacnControlDevice>>,
+    model: Model,
     serial: String,
     firmware: String,
 }
 
-impl MixCreate {
-    /// Find and open the first Mix Create. Input and disconnect events arrive on the returned
-    /// channel until the device is shut down or lost.
+impl Device {
+    /// Find and open the first Mix Create, or else the first Mix. Input and disconnect events
+    /// arrive on the returned channel until the device is shut down or lost.
     pub async fn open() -> Result<(Self, mpsc::UnboundedReceiver<DeviceEvent>), OpenError> {
-        let location = get_beacn_mix_create_device()
-            .await
-            .into_iter()
-            .next()
-            .ok_or(OpenError::NotFound)?;
+        let (location, model) = match get_beacn_mix_create_device().await.into_iter().next() {
+            Some(l) => (l, Model::MixCreate),
+            None => (get_beacn_mix_device().await.into_iter().next().ok_or(OpenError::NotFound)?, Model::Mix),
+        };
 
         let (input_tx, input_rx) = beacn_lib::flume::unbounded::<Interactions>();
         let (health_tx, health_rx) = beacn_lib::flume::unbounded::<()>();
@@ -76,11 +120,11 @@ impl MixCreate {
                 debug!("open_control_device failed: {e:?}");
                 use beacn_lib::{BeacnError, UsbError};
                 return Err(match e {
-                    BeacnError::Usb(UsbError::PermissionDenied) => OpenError::PermissionDenied,
-                    BeacnError::Usb(UsbError::Busy) if running("beacn-utility") => OpenError::BusyWithBeacnUtility,
-                    BeacnError::Usb(UsbError::Busy) => OpenError::Busy,
-                    _ if cfg!(windows) && running("BEACN.exe") => OpenError::BusyWithBeacnApp,
-                    e => OpenError::Other(e.to_string()),
+                    BeacnError::Usb(UsbError::PermissionDenied) => OpenError::PermissionDenied(model),
+                    BeacnError::Usb(UsbError::Busy) if running("beacn-utility") => OpenError::BusyWithBeacnUtility(model),
+                    BeacnError::Usb(UsbError::Busy) => OpenError::Busy(model),
+                    _ if cfg!(windows) && running("BEACN.exe") => OpenError::BusyWithBeacnApp(model),
+                    e => OpenError::Other(model, e.to_string()),
                 });
             }
         };
@@ -114,12 +158,16 @@ impl MixCreate {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
         if !ready {
-            return Err(OpenError::Other("device opened but never became ready".into()));
+            return Err(OpenError::Other(model, "device opened but never became ready".into()));
         }
 
         let serial = dev.get_serial();
         let firmware = dev.get_version().to_string();
-        Ok((Self { dev, serial, firmware }, rx))
+        Ok((Self { dev, model, serial, firmware }, rx))
+    }
+
+    pub fn model(&self) -> Model {
+        self.model
     }
 
     pub fn serial(&self) -> &str {
@@ -135,7 +183,7 @@ impl MixCreate {
     }
 }
 
-impl Controller for MixCreate {
+impl Controller for Device {
     fn display_size(&self) -> (u32, u32) {
         self.dev.get_display_size()
     }

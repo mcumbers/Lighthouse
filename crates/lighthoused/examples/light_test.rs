@@ -8,7 +8,7 @@
 //!
 //! cargo run --release -p lighthoused --example light_test
 
-use lighthouse_beacn::MixCreate;
+use lighthouse_beacn::Device;
 use lighthouse_core::device::Controller;
 use lighthouse_core::input::{Dial, Light, Rgb};
 use lighthouse_core::render::Renderer;
@@ -31,7 +31,7 @@ fn screen(step: &str, target: &str, note: &str) -> String {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let (dev, _events) = MixCreate::open().await?;
+    let (dev, _events) = Device::open().await?;
     let (w, h) = dev.display_size();
     let mut renderer = BlitzRenderer::new();
 

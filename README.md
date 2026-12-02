@@ -16,7 +16,9 @@ and a screen laid out the way you wanaaaat.
 
 ## Requirements
 
-- A **BEACN Mix Create**
+- A **BEACN Mix Create**, or a **BEACN Mix** (experimental: not yet tried on the hardware). The
+  Mix has the knobs but none of the buttons, so the settings window shows only the knobs; bind
+  a knob press to "Next page" to reach more columns.
 - **Windows 10 or 11** (64-bit), with the BEACN App installed: Lighthouse uses the USB driver
   that comes with it. The settings window needs Microsoft's WebView2 Runtime, which Windows 11
   and up-to-date Windows 10 already have.

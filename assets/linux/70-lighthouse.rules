@@ -2,10 +2,11 @@
 # Lighthouse's .deb; for the AppImage, see docs/linux.md. Each rule uses "uaccess", which
 # grants the logged-in user access (applied by 73-seat-late.rules, so this file comes first).
 
-# The BEACN Mix Create. systemd 257.7 and later already allow BEACN devices; there this rule
-# changes nothing. The same rule as beacn-on-linux's beacn-permissions, which can be
-# installed alongside.
+# The BEACN Mix Create and BEACN Mix. systemd 257.7 and later already allow BEACN devices;
+# there these rules change nothing. The same rules as beacn-on-linux's beacn-permissions,
+# which can be installed alongside.
 SUBSYSTEM=="usb", ATTR{idVendor}=="33ae", ATTR{idProduct}=="0007", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="33ae", ATTR{idProduct}=="0004", TAG+="uaccess"
 
 # /dev/uinput, for keystrokes, scrolling and media keys on Wayland (Lighthouse makes a virtual
 # keyboard). The same rule as Steam's controller support.
