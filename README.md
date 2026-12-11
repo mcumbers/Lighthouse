@@ -12,7 +12,7 @@ Create does, and what its screen shows.
 Lighthouse isn't a replacement for the official BEACN App, and it has no audio pipeline of its
 own. It controls your system's volume, and each app's volume on Windows and Linux, rather than separate
 audio mixes. What it adds is everything around that: many more things the device can control,
-and a screen laid out the way you wanaaaat.
+and a screen laid out the way you want.
 
 ## Requirements
 
