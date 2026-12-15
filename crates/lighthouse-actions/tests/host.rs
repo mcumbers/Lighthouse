@@ -419,16 +419,25 @@ async fn screen_actions_queue_device_commands_and_report_state() {
     assert_eq!(host.theme_state()["dial1.text"], Value::from("Off"));
     assert_eq!(host.theme_state()["mute1.text"], Value::from("Off"));
 
-    // Turning brightness up wakes the screen.
+    // While it's off, any input only turns it back on, like waking from the idle timer.
     host.input(InputEvent::DialTurned { dial: d(1), delta: 1 });
-    assert_eq!(host.take_device_commands(), vec![DeviceCommand::Screen(true), DeviceCommand::Brightness(11)]);
+    assert_eq!(host.take_device_commands(), vec![DeviceCommand::Screen(true)]);
+    assert_eq!(host.theme_state()["dial1.text"], Value::from("1%"), "the turn that woke it changed nothing");
 
-    // The button toggles, and works as an alternate too.
+    // The button toggles; a page button while it's off wakes it without turning the page.
     host.input(InputEvent::ButtonDown(Button::Mute(d(1))));
     host.input(InputEvent::ButtonUp(Button::Mute(d(1))));
+    assert!(host.input(InputEvent::ButtonDown(Button::PageRight)));
+    host.input(InputEvent::ButtonUp(Button::PageRight));
+    assert_eq!(host.take_device_commands(), vec![DeviceCommand::Screen(false), DeviceCommand::Screen(true)]);
+    assert_eq!(host.offset(), 0, "the press that woke it didn't navigate");
+
+    // It works as an alternate too.
     host.input(InputEvent::ButtonDown(Button::Mix));
     host.input(InputEvent::ButtonDown(Button::Mute(d(2))));
-    assert_eq!(host.take_device_commands(), vec![DeviceCommand::Screen(false), DeviceCommand::Screen(true)]);
+    host.input(InputEvent::ButtonUp(Button::Mute(d(2))));
+    host.input(InputEvent::ButtonUp(Button::Mix));
+    assert_eq!(host.take_device_commands(), vec![DeviceCommand::Screen(false)]);
     assert_eq!(host.theme_state()["mute2.alt.label"], Value::from("Screen"));
     host.shutdown().await;
 }

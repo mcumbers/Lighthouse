@@ -33,7 +33,9 @@
 //!
 //! **Screen actions.** The host also provides `lighthouse.screen_brightness` (knob: turn to
 //! change the Mix Create's screen brightness; whole-knob press turns the screen on or off) and
-//! `lighthouse.screen` (button: screen on or off). The device belongs to the daemon, so these
+//! `lighthouse.screen` (button: screen on or off). Once off, the screen sleeps as it does
+//! after the idle timeout: the next press or turn (or a module's wake) only turns it back
+//! on. The device belongs to the daemon, so these
 //! queue [`DeviceCommand`]s that the daemon collects with [`Host::take_device_commands`].
 
 use crate::cards;
@@ -744,6 +746,13 @@ impl Host {
     /// knob press highlight, alt layer shown or hidden, or an optimistic value); module
     /// feedback arrives later.
     pub fn input(&mut self, event: InputEvent) -> bool {
+        // A screen turned off by a screen action sleeps like the idle timer's: the next press
+        // or turn only turns it back on, so nothing changes that you couldn't see. (The
+        // release of that press finds nothing held, so it does nothing either.)
+        if !self.screen_on && !matches!(event, InputEvent::ButtonUp(_)) {
+            self.set_screen(true);
+            return true;
+        }
         match event {
             InputEvent::DialTurned { dial, delta } => {
                 let Some(target) = self.active(&control_id(dial)).and_then(|l| l.turn_target()).cloned() else {
@@ -751,10 +760,6 @@ impl Host {
                 };
                 if let Some(Target::ScreenBrightness { step }) = self.bindings.get(&target) {
                     let next = (self.screen_brightness as i32 + delta * step).clamp(1, 100) as u8;
-                    // Turning brightness up wakes a screen that was turned off.
-                    if !self.screen_on && delta > 0 {
-                        self.set_screen(true);
-                    }
                     if next == self.screen_brightness {
                         return false;
                     }
@@ -834,6 +839,10 @@ impl Host {
             }
             ModuleEvent::Wake { .. } => {
                 self.wake_requested = true;
+                // Waking also undoes a screen action's "off", as it does the idle timer's.
+                if !self.screen_on {
+                    self.set_screen(true);
+                }
                 false
             }
             ModuleEvent::KeepAwake { module, reason, on } => {
