@@ -28,6 +28,15 @@ serde_json = "1"
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 # The settings API's per-session key.
 getrandom = "0.2"
+# The plugin catalog: downloads, checked against the update key's signature and each file's
+# SHA-256, then unpacked (the same crates the app's updater uses).
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots"] }
+minisign-verify = "0.2"
+base64 = "0.22"
+semver = "1"
+sha2 = "0.10"
+flate2 = "1"
+tar = "0.4"
 
 [dev-dependencies]
 async-trait.workspace = true

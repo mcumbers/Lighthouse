@@ -35,3 +35,15 @@ with four meters moving at ~30 fps: no full frames, ~30 ms of estimated device t
       pixel_us) in `lighthouse-core/src/frame.rs` needs tuning.
 - [ ] Generic mode: knob turns are as quick as before; a GIF or video card playing while
       a knob turns elsewhere looks smoother.
+
+## Plugin catalog
+
+Checked on Windows with a debug build and a local, test-signed catalog: listing (with "needs
+a newer Lighthouse" and "not for this system"), install, switch off and on (actions come and
+go), update 0.1.0 → 0.2.0, remove, refusing to remove OBS, refusing a download whose SHA-256
+doesn't match, and refusing a catalog edited after signing.
+- [ ] In `mcumbers/Lighthouse-Plugins`, add the two secrets and tag a release: the workflow
+      (untested) builds and signs `catalog.json`.
+- [ ] A release build lists it, installs a plugin, and runs it, on Windows, the Mac and Linux.
+- [ ] The On switches in the Plugins panel (only checked through the API so far).
+- [ ] A Rust plugin's download runs on the Mac (unsigned programs from a download).

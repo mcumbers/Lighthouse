@@ -80,6 +80,9 @@ pub struct Config {
     /// Fields of type `secret` are kept in the OS keychain instead, never here.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub modules: BTreeMap<String, serde_json::Value>,
+    /// Plugins (by id) that are installed but switched off: not started, so they use nothing.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub disabled_plugins: std::collections::BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -480,6 +483,7 @@ fn upgrade_v2(v2: V2) -> Config {
         device: v2.device,
         theme: None,
         check_for_updates: true,
+        disabled_plugins: Default::default(),
         global,
         columns,
         modules: BTreeMap::new(),
