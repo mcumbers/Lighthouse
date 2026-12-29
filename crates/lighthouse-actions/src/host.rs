@@ -38,6 +38,15 @@
 //! something scrolled to and forgotten. List cards show the whole list; anything else showing
 //! the knob gets the highlighted item as its text.
 //!
+//! **Selecting cards.** `lighthouse.card_select` (whole knob) turns one knob into a control for
+//! everything on screen. Turning it moves a highlight over the visible cards that show a bound
+//! control; cards with nothing to operate are skipped. Pressing it on a card that only has
+//! something to press does that press. On a card with something to turn, the knob takes over
+//! that card's control: turns and short presses go there until [`CARD_EXIT_HOLD`] of holding it
+//! down, the binding's timeout without input, or the card or knob leaving the screen. So that holding to
+//! leave doesn't also press the control, a press there is passed on when the knob is let go.
+//! These need timers: see [`Host::deadline`] and [`Host::expire`].
+//!
 //! **Screen actions.** The host also provides `lighthouse.screen_brightness` (knob: turn to
 //! change the Mix Create's screen brightness; whole-knob press turns the screen on or off) and
 //! `lighthouse.screen` (button: screen on or off). Once off, the screen sleeps as it does
@@ -66,6 +75,11 @@ const ALT_AVAILABLE: Rgb = Rgb(120, 110, 160);
 /// How long a list's highlight stays where it was scrolled to before it goes back to the item in
 /// effect.
 pub const HIGHLIGHT_HOLDS: Duration = Duration::from_secs(10);
+
+/// How long to hold the knob down to stop controlling a card.
+pub const CARD_EXIT_HOLD: Duration = Duration::from_secs(3);
+/// How long a selected card stays controlled without input, unless the binding says otherwise.
+const CARD_TIMEOUT_SECS: u64 = 10;
 
 /// Id of the actions the host implements itself.
 pub const HOST_MODULE: &str = "lighthouse";
@@ -106,6 +120,16 @@ pub fn host_manifest() -> ModuleManifest {
                 name: "Screen on/off".into(),
                 controls: vec![Slot::Button, Slot::KnobPress],
                 settings: vec![],
+                feedback: FeedbackSpec { label: true, text: true, active: true, ..Default::default() },
+            },
+            ActionManifest {
+                id: "card_select".into(),
+                name: "Select cards".into(),
+                controls: vec![Slot::Knob],
+                settings: vec![serde_json::json!({
+                    "key": "timeout", "label": "Go back to selecting after (seconds without input)", "type": "number",
+                    "default": CARD_TIMEOUT_SECS, "min": 1, "max": 300
+                })],
                 feedback: FeedbackSpec { label: true, text: true, active: true, ..Default::default() },
             },
             nav_action("page_prev", "Previous page (4 columns)"),
@@ -163,6 +187,44 @@ enum Target {
     Nav(Nav),
     /// `lighthouse.scroll_columns`.
     ScrollColumns,
+    /// `lighthouse.card_select`.
+    CardSelect { timeout: Duration },
+}
+
+/// Where a `lighthouse.card_select` binding is.
+#[derive(Debug, Default)]
+struct CardSelector {
+    /// The card it's on (an index into the host's cards). If that isn't on screen, the first
+    /// one that is stands in for it.
+    cursor: Option<usize>,
+    /// Set while the knob controls the card at `cursor`.
+    control: Option<CardControl>,
+}
+
+#[derive(Debug)]
+struct CardControl {
+    last_input: Instant,
+    timeout: Duration,
+    /// The knob is held down: which one, and since when.
+    down: Option<(String, Instant)>,
+}
+
+impl CardControl {
+    /// When it ends by itself.
+    fn ends(&self) -> Instant {
+        match &self.down {
+            Some((_, since)) => *since + CARD_EXIT_HOLD,
+            None => self.last_input + self.timeout,
+        }
+    }
+}
+
+/// What selecting a card does.
+enum CardUse {
+    /// Presses this binding.
+    Press(BindingId),
+    /// Takes over a knob.
+    Knob { turn: BindingId, press: Option<BindingId> },
 }
 
 /// The bindings of one control (a column's dial or button, or a global button).
@@ -250,6 +312,7 @@ pub struct Host {
     feedback: HashMap<BindingId, Feedback>,
     /// Where each list was last scrolled to (an item's value), and when.
     highlights: HashMap<BindingId, (String, Instant)>,
+    selectors: HashMap<BindingId, CardSelector>,
     status: BTreeMap<String, Status>,
     cards: Vec<PlacedCard>,
     /// The latest value of everything modules publish, by module then key.
@@ -300,6 +363,7 @@ impl Host {
             bindings: HashMap::new(),
             feedback: HashMap::new(),
             highlights: HashMap::new(),
+            selectors: HashMap::new(),
             status: BTreeMap::new(),
             cards: Vec::new(),
             data: BTreeMap::new(),
@@ -445,11 +509,11 @@ impl Host {
         out
     }
 
-    /// Cards at least partly inside the window.
-    fn visible_cards(&self) -> impl Iterator<Item = &PlacedCard> {
+    /// Cards at least partly inside the window, with their indices.
+    fn visible_cards(&self) -> impl Iterator<Item = (usize, &PlacedCard)> {
         let left = self.offset * SLOT_COLUMNS as usize;
         let right = left + WINDOW * SLOT_COLUMNS as usize;
-        self.cards.iter().filter(move |c| c.x < right && c.x + c.w > left)
+        self.cards.iter().enumerate().filter(move |(_, c)| c.x < right && c.x + c.w > left)
     }
 
     /// Column bindings on screen now: the window's columns and whatever visible cards show.
@@ -458,7 +522,7 @@ impl Host {
         for col in self.window() {
             out.extend(col.dial.all().chain(col.button.all()).cloned());
         }
-        for card in self.visible_cards() {
+        for (_, card) in self.visible_cards() {
             if let CardShows::Column { index, button } = card.shows
                 && let Some(col) = self.columns.get(index)
             {
@@ -479,6 +543,153 @@ impl Host {
             self.send(b, HostMsg::Visible { binding: b.clone() });
         }
         self.on_screen = next;
+        // Controlling a card ends when it, or the knob doing it, leaves the screen.
+        let visible: HashSet<usize> = self.visible_cards().map(|(i, _)| i).collect();
+        let knobs: HashSet<BindingId> = self.window().iter().flat_map(|c| c.dial.all()).cloned().collect();
+        for (id, s) in &mut self.selectors {
+            if !knobs.contains(id) || s.cursor.is_none_or(|c| !visible.contains(&c)) {
+                s.control = None;
+            }
+        }
+    }
+
+    /// What selecting a card would do, if it shows anything that can be operated.
+    fn card_use(&self, card: &PlacedCard) -> Option<CardUse> {
+        let (layout, knob) = match &card.shows {
+            CardShows::Column { index, button } => {
+                let col = self.columns.get(*index)?;
+                (if *button { &col.button } else { &col.dial }, !button)
+            }
+            CardShows::Global(id) => (self.global.get(id)?, false),
+            CardShows::Nothing | CardShows::Data(..) => return None,
+        };
+        match layout.turn_target().filter(|_| knob) {
+            Some(turn) if self.is_card_select(turn) => None,
+            Some(turn) => Some(CardUse::Knob { turn: turn.clone(), press: layout.press_target().cloned() }),
+            None => layout.press.clone().map(CardUse::Press),
+        }
+    }
+
+    fn is_card_select(&self, binding: &BindingId) -> bool {
+        matches!(self.bindings.get(binding), Some(Target::CardSelect { .. }))
+    }
+
+    /// The cards on screen that can be selected: column by column, each from the top.
+    fn selectable_cards(&self) -> Vec<usize> {
+        let mut cards: Vec<(usize, &PlacedCard)> = self.visible_cards().filter(|(_, c)| self.card_use(c).is_some()).collect();
+        cards.sort_by_key(|(_, c)| (c.x / SLOT_COLUMNS as usize, c.y, c.x));
+        cards.into_iter().map(|(i, _)| i).collect()
+    }
+
+    /// The card a selector is on, and whether it's controlling it.
+    fn selected_card(&self, selector: &BindingId) -> Option<(usize, bool)> {
+        let cards = self.selectable_cards();
+        let state = self.selectors.get(selector);
+        match state.and_then(|s| s.cursor).filter(|c| cards.contains(c)) {
+            Some(c) => Some((c, state.is_some_and(|s| s.control.is_some()))),
+            None => cards.first().map(|c| (*c, false)),
+        }
+    }
+
+    /// The cards selected by the knobs that can select them right now, and whether each is being
+    /// controlled.
+    fn card_marks(&self) -> HashMap<usize, bool> {
+        let mut marks = HashMap::new();
+        for d in Dial::ALL {
+            if let Some(b) = self.active(&control_id(d)).and_then(|l| l.turn_target()).filter(|b| self.is_card_select(b))
+                && let Some((card, controlled)) = self.selected_card(b)
+            {
+                *marks.entry(card).or_default() |= controlled;
+            }
+        }
+        marks
+    }
+
+    /// A card-selecting knob turned.
+    fn turn_selector(&mut self, selector: &BindingId, delta: i32) -> bool {
+        let Some((at, controlled)) = self.selected_card(selector) else { return false };
+        if controlled {
+            if let Some(c) = self.selectors.get_mut(selector).and_then(|s| s.control.as_mut()) {
+                c.last_input = Instant::now();
+            }
+            return match self.card_use(&self.cards[at]) {
+                Some(CardUse::Knob { turn, .. }) => self.turn(&turn, delta),
+                _ => false,
+            };
+        }
+        // Round and round: past the last card is the first.
+        let cards = self.selectable_cards();
+        let i = cards.iter().position(|c| *c == at).unwrap_or(0) as i64;
+        let next = cards[(i + delta as i64).rem_euclid(cards.len() as i64) as usize];
+        self.selectors.entry(selector.clone()).or_default().cursor = Some(next);
+        next != at
+    }
+
+    /// A card-selecting knob went down.
+    fn press_selector(&mut self, control: String, selector: &BindingId) -> bool {
+        let now = Instant::now();
+        let selected = self.selected_card(selector);
+        let action = selected.and_then(|(at, _)| self.card_use(&self.cards[at]));
+        if let (Some((_, false)), Some(CardUse::Press(target))) = (selected, &action) {
+            return self.press(control, Some(target.clone()));
+        }
+        self.held.insert(control.clone(), None);
+        let Some((at, controlled)) = selected else { return false };
+        let timeout = match self.bindings.get(selector) {
+            Some(Target::CardSelect { timeout }) => *timeout,
+            _ => return false,
+        };
+        let state = self.selectors.entry(selector.clone()).or_default();
+        state.cursor = Some(at);
+        let c = state.control.get_or_insert(CardControl { last_input: now, timeout, down: None });
+        c.last_input = now;
+        if controlled {
+            // Held long enough, this leaves the card; let go before that, it's a press.
+            c.down = Some((control, now));
+        }
+        !controlled
+    }
+
+    /// A knob was let go: if it was controlling a card, pass its press on.
+    fn release_selector(&mut self, control: &str) -> bool {
+        let now = Instant::now();
+        let found = self.selectors.iter_mut().find_map(|(id, s)| {
+            let c = s.control.as_mut()?;
+            c.down.as_ref().filter(|(held, _)| held == control)?;
+            let left = c.ends() <= now;
+            c.down = None;
+            c.last_input = now;
+            if left {
+                s.control = None;
+            }
+            Some((id.clone(), left))
+        });
+        let Some((selector, left)) = found else { return false };
+        if left {
+            return true;
+        }
+        let Some((at, _)) = self.selected_card(&selector) else { return false };
+        let Some(CardUse::Knob { press, .. }) = self.card_use(&self.cards[at]) else { return false };
+        let changed = self.press(control.to_string(), press);
+        self.release(control) || changed
+    }
+
+    /// When [`Host::expire`] next has something to do, if nothing else happens first.
+    pub fn deadline(&self) -> Option<Instant> {
+        self.selectors.values().filter_map(|s| s.control.as_ref()).map(|c| c.ends()).min()
+    }
+
+    /// End what has timed out. Returns whether the display changed.
+    pub fn expire(&mut self) -> bool {
+        let now = Instant::now();
+        let mut changed = false;
+        for s in self.selectors.values_mut() {
+            if s.control.as_ref().is_some_and(|c| c.ends() <= now) {
+                s.control = None;
+                changed = true;
+            }
+        }
+        changed
     }
 
     /// Register one control's bindings, normal and alternate.
@@ -523,6 +734,11 @@ impl Host {
                         "column_prev" => Target::Nav(Nav::ColumnPrev),
                         "column_next" => Target::Nav(Nav::ColumnNext),
                         "scroll_columns" => Target::ScrollColumns,
+                        "card_select" => Target::CardSelect {
+                            timeout: Duration::from_secs(
+                                b.settings.get("timeout").and_then(|v| v.as_u64()).unwrap_or(CARD_TIMEOUT_SECS).clamp(1, 300),
+                            ),
+                        },
                         _ => Target::Screen,
                     },
                     Some(_) => {
@@ -679,6 +895,7 @@ impl Host {
                 let nav = *nav;
                 self.navigate(nav)
             }
+            Some(Target::CardSelect { .. }) => return self.press_selector(control, target.as_ref().expect("checked above")),
             Some(Target::ScrollColumns) | None => false,
         };
         self.held.insert(control, target);
@@ -759,7 +976,7 @@ impl Host {
                 self.send(&target, HostMsg::Release { binding: target.clone() });
                 false
             }
-            Some(Target::Screen | Target::ScreenBrightness { .. } | Target::Nav(_) | Target::ScrollColumns) | None => false,
+            Some(Target::Screen | Target::ScreenBrightness { .. } | Target::Nav(_) | Target::ScrollColumns | Target::CardSelect { .. }) | None => false,
         }
     }
 
@@ -779,25 +996,7 @@ impl Host {
                 let Some(target) = self.active(&control_id(dial)).and_then(|l| l.turn_target()).cloned() else {
                     return false;
                 };
-                if let Some(Target::ScreenBrightness { step }) = self.bindings.get(&target) {
-                    let next = (self.screen_brightness as i32 + delta * step).clamp(1, 100) as u8;
-                    if next == self.screen_brightness {
-                        return false;
-                    }
-                    self.screen_brightness = next;
-                    self.device_commands.push(DeviceCommand::Brightness(next));
-                    self.refresh_screen_feedback();
-                    return true;
-                }
-                if let Some(Target::ScrollColumns) = self.bindings.get(&target) {
-                    let next = (self.offset as i64 + delta as i64).max(0) as usize;
-                    return self.scroll_to(next);
-                }
-                if let Some(Target::Module { list: true, .. }) = self.bindings.get(&target) {
-                    return self.scroll_list(&target, delta);
-                }
-                self.send(&target, HostMsg::Turn { binding: target.clone(), delta });
-                self.optimistic_turn(&target, delta)
+                self.turn(&target, delta)
             }
             InputEvent::ButtonDown(Button::DialPress(d)) => {
                 let control = control_id(d);
@@ -807,7 +1006,8 @@ impl Host {
                 alt_changed || pressed_changed
             }
             InputEvent::ButtonUp(Button::DialPress(d)) => {
-                let alt_changed = self.release(&control_id(d));
+                let control = control_id(d);
+                let alt_changed = self.release(&control) | self.release_selector(&control);
                 let pressed_changed = std::mem::replace(&mut self.pressed[d.index()], false);
                 alt_changed || pressed_changed
             }
@@ -829,6 +1029,29 @@ impl Host {
                 }
             }
             InputEvent::ButtonUp(b) => self.release(&b.id()),
+        }
+    }
+
+    /// Turn a binding.
+    fn turn(&mut self, target: &BindingId, delta: i32) -> bool {
+        match self.bindings.get(target) {
+            Some(Target::ScreenBrightness { step }) => {
+                let next = (self.screen_brightness as i32 + delta * step).clamp(1, 100) as u8;
+                if next == self.screen_brightness {
+                    return false;
+                }
+                self.screen_brightness = next;
+                self.device_commands.push(DeviceCommand::Brightness(next));
+                self.refresh_screen_feedback();
+                true
+            }
+            Some(Target::ScrollColumns) => self.scroll_to((self.offset as i64 + delta as i64).max(0) as usize),
+            Some(Target::CardSelect { .. }) => self.turn_selector(target, delta),
+            Some(Target::Module { list: true, .. }) => self.scroll_list(target, delta),
+            _ => {
+                self.send(target, HostMsg::Turn { binding: target.clone(), delta });
+                self.optimistic_turn(target, delta)
+            }
         }
     }
 
@@ -951,6 +1174,7 @@ impl Host {
             Some(Target::Nav(Nav::ColumnPrev)) => "Previous column".into(),
             Some(Target::Nav(Nav::ColumnNext)) => "Next column".into(),
             Some(Target::ScrollColumns) => "Scroll columns".into(),
+            Some(Target::CardSelect { .. }) => "Select cards".into(),
             None => String::new(),
         }
     }
@@ -1068,6 +1292,17 @@ impl Host {
         });
         s.insert(k("value"), Value::from(percent.unwrap_or(0.0).round()));
 
+        // A card-selecting knob shows which card it's on.
+        if let Some(selector) = main.filter(|b| self.is_card_select(b)) {
+            if layout.label.is_none() {
+                s.insert(k("label"), Value::from("Cards"));
+            }
+            let selected = self.selected_card(selector);
+            let text = selected.map(|(at, _)| self.card_name(&self.cards[at])).unwrap_or_else(|| "None".into());
+            s.insert(k("text"), Value::from(text));
+            s.insert(k("active"), Value::from(selected.is_some_and(|(_, controlled)| controlled)));
+        }
+
         if let Some((list, at)) = main.and_then(|b| self.list(b)) {
             let item = &list.items[at];
             s.insert(k("text"), Value::from(item.label.as_str()));
@@ -1088,7 +1323,8 @@ impl Host {
         let per_col = SLOT_COLUMNS as i64;
         let empty = ControlLayout::default();
         let mut count = 0u32;
-        for card in self.visible_cards() {
+        let marks = self.card_marks();
+        for (index, card) in self.visible_cards() {
             count += 1;
             let p = format!("card{count}");
             let k = |field: &str| format!("{p}.{field}");
@@ -1110,6 +1346,9 @@ impl Host {
                 s.insert(k(field), Value::from(v as f64));
             }
             s.insert(k("tall"), Value::from(card.tall));
+            let mark = marks.get(&index);
+            s.insert(k("highlighted"), Value::from(mark.is_some()));
+            s.insert(k("controlled"), Value::from(mark == Some(&true)));
 
             let tone_column = match card.shows {
                 CardShows::Column { index, .. } => index,
@@ -1253,6 +1492,23 @@ impl Host {
             }
         }
         s.insert("cards.count".into(), Value::from(count));
+    }
+
+    /// What a card that can be selected is called.
+    fn card_name(&self, card: &PlacedCard) -> String {
+        let own = card.settings.get("label").and_then(|l| l.as_str()).filter(|l| !l.trim().is_empty());
+        let label = match &card.shows {
+            CardShows::Column { index, button } => {
+                self.columns.get(*index).and_then(|c| if *button { c.button.label.as_ref() } else { c.dial.label.as_ref() })
+            }
+            CardShows::Global(id) => self.global.get(id).and_then(|l| l.label.as_ref()),
+            _ => None,
+        };
+        let binding = match self.card_use(card) {
+            Some(CardUse::Press(b) | CardUse::Knob { turn: b, .. }) => Some(b),
+            None => None,
+        };
+        own.map(String::from).unwrap_or_else(|| self.describe(label, binding.as_ref()))
     }
 
     /// A list card's rows, where its highlight is, and what to say when there are none.

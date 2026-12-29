@@ -52,6 +52,8 @@
                                      the control it shows, as for <control> above; a knob's
                                      card is also muted when its column's button is
     card.pressed                     bool, the knob it shows is held down
+    card.highlighted                 bool, a knob bound to Select cards is on this card
+    card.controlled                  bool, and that knob controls it for now
     card.colour                      "#rrggbb", the light colour of the button it shows
     card.has_control                 bool, the card shows a control
     card.has_data                    bool, the card shows a value a module publishes
@@ -85,8 +87,8 @@
                                      current frame), what's wrong or "Loading..." (empty
                                      while playing), and the frame number
   The wrapper also gets data-card, data-x, data-y, data-w, data-h, data-tall, data-tone,
-  data-bound, data-active, data-muted, data-pressed, data-has-control, data-has-data, data-on
-  and data-available.
+  data-bound, data-active, data-muted, data-pressed, data-has-control, data-has-data, data-on,
+  data-available, data-highlighted and data-controlled.
 
   Everything modules publish is also available outside cards, as data.<module>.<key>.
 
@@ -150,6 +152,9 @@
   .lh-card[data-pressed="true"] { border-color: var(--c); }
   .lh-card[data-muted="true"] { background: linear-gradient(180deg, #3a1420, #22101a); }
   .lh-card[data-has-control="true"][data-bound="false"] { opacity: 0.35; }
+  /* Selecting cards with a knob: the card it's on in violet, then orange while the knob controls it. */
+  .lh-card[data-highlighted="true"] { border-color: #a78bfa; box-shadow: 0 0 0 3px #a78bfa; }
+  .lh-card[data-controlled="true"] { border-color: #ff8c1a; box-shadow: 0 0 0 3px #ff8c1a; }
 
   .fill {
     width: 100%; height: 100%;

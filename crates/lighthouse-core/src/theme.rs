@@ -132,8 +132,9 @@ pub struct Theme {
 }
 
 /// Attributes put on every card's wrapper, from its `cardN.*` state.
-const CARD_ATTRIBUTES: [&str; 15] = [
+const CARD_ATTRIBUTES: [&str; 17] = [
     "type", "x", "y", "w", "h", "tall", "tone", "bound", "active", "muted", "pressed", "has_control", "has_data", "on", "available",
+    "highlighted", "controlled",
 ];
 
 /// The result of binding state into a theme.

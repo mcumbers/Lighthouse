@@ -58,3 +58,17 @@ and the OBS plugin against a stand-in OBS server.
       and switching scene collection, update the list.
 - [ ] Scrolling away and waiting 10 seconds brings the highlight back to the live scene.
 - [ ] Closing OBS shows "OBS offline" on the card.
+
+## Select cards
+
+Checked without the device: tests of selecting, taking over, the timeout and the hold, and
+renders of both themes.
+- [ ] Bind a whole knob to Lighthouse → Select cards: turning moves the outline between the
+      cards on screen, skipping ones with nothing to operate (text, clock, media, values).
+- [ ] Pressing on a button's card does its press, and holding the knob holds it.
+- [ ] Pressing on a knob's card turns the violet outline orange; turning and short presses then work
+      that card's control. The outline is easy to see, and the two colours easy to tell apart.
+- [ ] It goes back to selecting after 10 seconds without input (or the time you set), and
+      after holding the knob in for 3 seconds, without the hold pressing anything.
+- [ ] Changing page: the outline goes with the knob; on a page without it, there's none.
+- [ ] As a knob's alternate action, the outline shows only while Alternate is held.

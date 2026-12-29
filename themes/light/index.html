@@ -145,6 +145,9 @@
   .lh-card[data-pressed="true"] { border-color: var(--c); }
   .lh-card[data-muted="true"] { background: linear-gradient(180deg, #fde9ed, #f8dce2); }
   .lh-card[data-has-control="true"][data-bound="false"] { opacity: 0.35; }
+  /* Selecting cards with a knob: the card it's on in violet, then orange while the knob controls it. */
+  .lh-card[data-highlighted="true"] { border-color: #6d3df5; box-shadow: 0 0 0 3px #6d3df5; }
+  .lh-card[data-controlled="true"] { border-color: #f07800; box-shadow: 0 0 0 3px #f07800; }
 
   .fill {
     width: 100%; height: 100%;

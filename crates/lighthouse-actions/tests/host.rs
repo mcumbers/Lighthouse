@@ -873,3 +873,138 @@ async fn lists_scroll_in_the_host_and_send_the_picked_item() {
     assert_eq!(sent, [HostMsg::Select { binding: "c0.dial.knob".into(), value: "c".into() }]);
     host.shutdown().await;
 }
+
+// ---------- selecting cards (lighthouse.card_select) ----------
+
+/// Column 1: the selecting knob (its own card can't be selected) and a clock. Column 2: a
+/// dimmer above its button. Column 3: a knob that only presses. Column 5 is on the next page.
+fn card_select_config(alt: bool) -> Config {
+    let select = r#"{ "knob": { "action": "lighthouse.card_select", "settings": { "timeout": 5 } } }"#;
+    let dial = if alt { format!(r#"{{ "alt": {select} }}"#) } else { select.to_string() };
+    config(&format!(
+        r#"{{ "version": 3, "global": {{ "mix": {{ "press": {{ "action": "lighthouse.alt" }} }} }}, "columns": [
+             {{ "dial": {dial}, "cards": [{{ "type": "ring", "x": 0, "y": 0, "w": 2, "h": 2 }}, {{ "type": "clock", "x": 0, "y": 2, "w": 2, "h": 1 }}] }},
+             {{ "dial": {{ "knob": {{ "action": "rec.dimmer" }} }}, "button": {{ "label": "Go", "press": {{ "action": "rec.button" }} }},
+                "cards": [{{ "type": "button", "x": 0, "y": 2, "w": 2, "h": 1 }}, {{ "type": "knob", "x": 0, "y": 0, "w": 2, "h": 2 }}] }},
+             {{ "dial": {{ "press": {{ "action": "lighthouse.screen" }} }} }},
+             {{ }},
+             {{ "button": {{ "press": {{ "action": "rec.button" }} }}, "cards": [{{ "type": "button", "x": 0, "y": 0, "w": 1, "h": 1 }}] }} ] }}"#
+    ))
+}
+
+/// The highlighted card, as `column:type`, with `!` while it's controlled.
+fn marked(host: &Host) -> String {
+    let s = host.theme_state();
+    let Value::Number(n) = s["cards.count"] else { panic!() };
+    let is = |i: usize, f: &str| s[&format!("card{i}.{f}")] == Value::from(true);
+    let show = |i: usize| {
+        let get = |f: &str| s[&format!("card{i}.{f}")].display();
+        format!("{}:{}{}", get("column"), get("type"), if is(i, "controlled") { "!" } else { "" })
+    };
+    (1..=n as usize).filter(|i| is(*i, "highlighted")).map(show).collect::<Vec<_>>().join(" ")
+}
+
+fn knob(down: bool) -> InputEvent {
+    let b = Button::DialPress(d(1));
+    if down { InputEvent::ButtonDown(b) } else { InputEvent::ButtonUp(b) }
+}
+
+/// What the module got since the last call, without the setup messages.
+fn sent(log: &Arc<Mutex<Vec<HostMsg>>>) -> Vec<String> {
+    let name = |m: HostMsg| match m {
+        HostMsg::Press { binding } => Some(format!("press {binding}")),
+        HostMsg::Release { binding } => Some(format!("release {binding}")),
+        HostMsg::Turn { binding, delta } => Some(format!("turn {binding} {delta}")),
+        _ => None,
+    };
+    std::mem::take(&mut *log.lock().unwrap()).into_iter().filter_map(name).collect()
+}
+
+const DIMMER: &str = "c1.dial.knob";
+const GO: &str = "c1.button.press";
+
+#[tokio::test(start_paused = true)]
+async fn a_knob_selects_cards_and_controls_the_one_it_picks() {
+    let (rec, log) = recorder(Duration::ZERO);
+    let (mut host, mut rx) = Host::start(&card_select_config(false), vec![rec]).unwrap();
+    assert!(host.problems().is_empty(), "{:?}", host.problems());
+    settle(&mut host, &mut rx).await;
+    let turn = |delta| InputEvent::DialTurned { dial: d(1), delta };
+
+    // Top to bottom, then the next column, and round again; what can't be operated is skipped.
+    assert_eq!(marked(&host), "2:knob");
+    let around: Vec<String> = (0..3).map(|_| { assert!(host.input(turn(1))); marked(&host) }).collect();
+    assert_eq!(around, ["2:button", "3:ring", "2:knob"]);
+    host.input(turn(-2));
+    assert_eq!(marked(&host), "2:button");
+    assert_eq!(host.theme_state()["dial1.text"], Value::from("Go"));
+
+    // A button's card is pressed for as long as the knob is, and stays just selected.
+    host.input(knob(true));
+    settle(&mut host, &mut rx).await;
+    assert_eq!(sent(&log), [format!("press {GO}")]);
+    host.input(knob(false));
+    settle(&mut host, &mut rx).await;
+    assert_eq!(sent(&log), [format!("release {GO}")]);
+    assert_eq!((marked(&host).as_str(), host.deadline()), ("2:button", None));
+
+    // A knob's card is taken over: the press that does it isn't passed on, later input is.
+    host.input(turn(-1));
+    assert!(host.input(knob(true)));
+    host.input(knob(false));
+    assert_eq!(marked(&host), "2:knob!");
+    host.input(turn(3));
+    host.input(knob(true));
+    settle(&mut host, &mut rx).await;
+    assert_eq!(sent(&log), [format!("turn {DIMMER} 3")], "the press waits, in case it's a hold");
+    host.input(knob(false));
+    settle(&mut host, &mut rx).await;
+    assert_eq!(sent(&log), [format!("press {DIMMER}"), format!("release {DIMMER}")]);
+
+    // Input keeps it; without any, it ends after the binding's timeout.
+    tokio::time::advance(Duration::from_millis(4500)).await;
+    host.input(turn(1));
+    tokio::time::advance(Duration::from_millis(4500)).await;
+    assert!(!host.expire());
+    tokio::time::sleep_until(host.deadline().unwrap()).await;
+    assert!(host.expire());
+    assert_eq!((marked(&host).as_str(), host.deadline()), ("2:knob", None));
+    settle(&mut host, &mut rx).await;
+    sent(&log);
+
+    // Holding the knob leaves it at three seconds, without pressing the control.
+    host.input(knob(true));
+    host.input(knob(false));
+    host.input(knob(true));
+    tokio::time::advance(Duration::from_millis(2900)).await;
+    assert!(!host.expire());
+    tokio::time::advance(Duration::from_millis(100)).await;
+    assert!(host.expire());
+    assert_eq!(marked(&host), "2:knob", "while it's still held down");
+    host.input(knob(false));
+    host.input(turn(1));
+    assert_eq!(marked(&host), "2:button", "turning selects again");
+    settle(&mut host, &mut rx).await;
+    assert_eq!(sent(&log), Vec::<String>::new());
+
+    // Scrolling the knob away leaves it too, though the card is still on screen.
+    host.input(turn(-1));
+    host.input(knob(true));
+    host.input(knob(false));
+    host.scroll_to(1);
+    assert_eq!((marked(&host).as_str(), host.deadline()), ("", None));
+    host.shutdown().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn cards_are_highlighted_only_while_a_knob_can_select_them() {
+    let (rec, _log) = recorder(Duration::ZERO);
+    let (mut host, mut rx) = Host::start(&card_select_config(true), vec![rec]).unwrap();
+    settle(&mut host, &mut rx).await;
+    assert_eq!(marked(&host), "");
+    host.input(InputEvent::ButtonDown(Button::Mix));
+    assert_eq!(marked(&host), "2:knob", "it's this knob's alternate action");
+    host.input(InputEvent::ButtonUp(Button::Mix));
+    assert_eq!(marked(&host), "");
+    host.shutdown().await;
+}

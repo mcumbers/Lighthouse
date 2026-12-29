@@ -382,6 +382,8 @@ async fn run<C: Controller>(
 
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     let ended = loop {
+        // When a card taken over by a card-selecting knob is let go again.
+        let deadline = app.host.deadline();
         let changed = tokio::select! {
             _ = &mut *shutdown => break Ended::Shutdown,
             ev = events.recv() => match ev {
@@ -414,6 +416,7 @@ async fn run<C: Controller>(
                 state_tx.send_modify(|_| {});
                 true
             }
+            _ = tokio::time::sleep_until(deadline.unwrap_or_else(tokio::time::Instant::now)), if deadline.is_some() => app.host.expire(),
             _ = tick.tick() => {
                 if let Err(e) = dev.keep_alive().await {
                     warn!("keep-alive failed: {e:#}");

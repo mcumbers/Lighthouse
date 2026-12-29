@@ -149,7 +149,8 @@ type: `ring`, `knob`, `list`, `button`, `value`, `meter`, `status`, `media`, `te
 **The wrapper** gets:
 - `data-card` (the type) and `data-x`, `data-y`, `data-w`, `data-h`, `data-tall`,
   `data-tone`, `data-bound`, `data-active`, `data-muted`, `data-pressed`,
-  `data-has-control`, `data-has-data`, `data-on` and `data-available`, for CSS selectors;
+  `data-has-control`, `data-has-data`, `data-on`, `data-available`, `data-highlighted` and
+  `data-controlled`, for CSS selectors;
 - every number and boolean of the card's state as a custom property named `--card-<key>`,
   with dots and underscores turned into dashes: `card.display_chars` is
   `var(--card-display-chars)`.
@@ -194,6 +195,7 @@ keeps them tidy.
 | `card.type` | Its type |
 | `card.tone` | The colour slot (1-4) of the column it shows, or sits in |
 | `card.label`, `.text`, `.value`, `.active`, `.bound`, `.muted`, `.pressed`, `.data.<key>` | The control it shows, as for controls above. A knob's card is also muted when its column's button is |
+| `card.highlighted`, `card.controlled` | A knob bound to **Select cards** is on this card; and that knob controls it for now. Show the two differently: the shipped themes outline the card in violet, and in orange while it's controlled |
 | `card.colour` | `"#rrggbb"`, the light colour of the button it shows |
 | `card.has_control`, `card.has_data` | It shows a control, or a published value |
 | `card.display`, `card.unit` | What it shows, as text: a published value formatted by its type, a control's text, or a knob's value; and its unit |
