@@ -1,6 +1,7 @@
 //! What a binding reports back to the host. Every field is optional; a report updates only
 //! the fields it contains, so a module can send just `{ "value": 46 }` after a turn.
 
+use crate::plugin::protocol::OptionItem;
 use lighthouse_core::input::Rgb;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::BTreeMap;
@@ -18,6 +19,9 @@ pub struct Feedback {
     /// Colour for the LED of the button this binding is on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub colour: Option<Colour>,
+    /// Things to choose from, for an action that offers a list. Replaces the previous list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub list: Option<List>,
     /// Anything else, exposed to themes as `<control>.data.<key>`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub data: BTreeMap<String, serde_json::Value>,
@@ -41,7 +45,27 @@ impl Feedback {
         if update.colour.is_some() {
             self.colour = update.colour;
         }
+        if update.list.is_some() {
+            self.list = update.list;
+        }
         self.data.extend(update.data);
+    }
+}
+
+/// What a list action offers. The host owns the highlight that a knob moves through it, and
+/// tells the module which item was picked ([`crate::HostMsg::Select`]).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct List {
+    /// In the order shown. Values should be unique: a repeated one is shown once.
+    pub items: Vec<OptionItem>,
+    /// The `value` of the item in effect now, such as the live scene.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected: Option<String>,
+}
+
+impl List {
+    pub fn position(&self, value: &str) -> Option<usize> {
+        self.items.iter().position(|i| i.value == value)
     }
 }
 

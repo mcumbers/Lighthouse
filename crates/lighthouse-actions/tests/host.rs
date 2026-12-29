@@ -783,3 +783,93 @@ async fn the_hold_button_has_no_alternate_actions() {
     assert!(!host.alt_held());
     host.shutdown().await;
 }
+
+// ---------- lists ----------
+
+/// Offers three scenes; picking one puts it into effect.
+struct Scenes {
+    log: Arc<Mutex<Vec<HostMsg>>>,
+}
+
+fn scenes(selected: &str) -> Feedback {
+    serde_json::from_value(serde_json::json!({ "label": "Scenes", "list": {
+        "items": [
+            { "value": "a", "label": "Starting" }, { "value": "b", "label": "Game" },
+            { "value": "b", "label": "Repeated" }, { "value": "c", "label": "Ending" },
+        ],
+        "selected": selected,
+    } }))
+    .unwrap()
+}
+
+#[async_trait]
+impl ActionModule for Scenes {
+    fn manifest(&self) -> ModuleManifest {
+        serde_json::from_value(serde_json::json!({ "id": "scenes", "name": "Scenes", "actions": [
+            { "id": "list", "name": "Scene list", "controls": ["knob"], "feedback": { "list": true } }
+        ] }))
+        .unwrap()
+    }
+
+    async fn handle(&mut self, msg: HostMsg, ctx: &ModuleCtx) -> anyhow::Result<()> {
+        match &msg {
+            HostMsg::BindingAdded { binding, .. } => ctx.feedback(binding, scenes("a")),
+            HostMsg::Select { binding, value } => ctx.feedback(binding, scenes(value)),
+            _ => {}
+        }
+        self.log.lock().unwrap().push(msg);
+        Ok(())
+    }
+}
+
+/// The list card's rows as text: `>` marks the highlight and `*` the item in effect.
+fn rows(host: &Host) -> Vec<String> {
+    let s = host.theme_state();
+    let Value::Rows(rows) = &s["card1.rows"] else { panic!("{:?}", s["card1.rows"]) };
+    let mark = |r: &lighthouse_core::theme::State, k: &str, m: &'static str| if r[k] == Value::from(true) { m } else { "" };
+    rows.iter().map(|r| format!("{}{}{}", mark(r, "highlighted", ">"), mark(r, "selected", "*"), r["label"].display())).collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn lists_scroll_in_the_host_and_send_the_picked_item() {
+    let cfg = config(
+        r#"{ "version": 3, "columns": [
+             { "dial": { "knob": { "action": "scenes.list" } }, "cards": [{ "type": "list", "x": 0, "y": 0, "w": 2, "h": 4 }] },
+             { "cards": [{ "type": "list", "x": 0, "y": 0, "w": 2, "h": 4 }] } ] }"#,
+    );
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let (mut host, mut rx) = Host::start(&cfg, vec![Box::new(Scenes { log: log.clone() })]).unwrap();
+    assert!(host.problems().is_empty(), "{:?}", host.problems());
+    assert_eq!(host.theme_state()["card1.message"], Value::from("Nothing to choose from"));
+    assert_eq!(host.theme_state()["card2.message"], Value::from("Bind its knob to a list"));
+    settle(&mut host, &mut rx).await;
+    assert_eq!(rows(&host), [">*Starting", "Game", "Ending"], "starts on the one in effect; repeats are dropped");
+    assert_eq!(host.theme_state()["card1.label"], Value::from("Scenes"));
+
+    // Turning moves the highlight at once, and stops at the ends.
+    let turn = |delta| InputEvent::DialTurned { dial: d(1), delta };
+    let (down, up) = (InputEvent::ButtonDown(Button::DialPress(d(1))), InputEvent::ButtonUp(Button::DialPress(d(1))));
+    assert!(host.input(turn(1)));
+    assert_eq!(rows(&host), ["*Starting", ">Game", "Ending"]);
+    assert_eq!(host.theme_state()["dial1.text"], Value::from("Game"), "other cards show the highlighted item");
+    assert_eq!(host.theme_state()["dial1.value"], Value::from(50));
+    assert!(host.input(turn(9)));
+    assert!(!host.input(turn(1)), "already at the end");
+
+    // Pressing picks it.
+    host.input(down);
+    host.input(up);
+    settle(&mut host, &mut rx).await;
+    assert_eq!(rows(&host), ["Starting", "Game", ">*Ending"]);
+
+    // Left alone, the highlight goes back, so a later press can't pick a forgotten item.
+    host.input(turn(-2));
+    assert_eq!(rows(&host), [">Starting", "Game", "*Ending"]);
+    tokio::time::advance(lighthouse_actions::host::HIGHLIGHT_HOLDS).await;
+    assert_eq!(rows(&host), ["Starting", "Game", ">*Ending"]);
+
+    // The module heard only what was picked, not the turns or the press.
+    let sent: Vec<HostMsg> = log.lock().unwrap().iter().filter(|m| !matches!(m, HostMsg::BindingAdded { .. } | HostMsg::Visible { .. })).cloned().collect();
+    assert_eq!(sent, [HostMsg::Select { binding: "c0.dial.knob".into(), value: "c".into() }]);
+    host.shutdown().await;
+}

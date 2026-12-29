@@ -2,6 +2,7 @@
 //!
 //! Actions (see plugin.json):
 //! - `scene`: switch the program scene; lit while that scene is live.
+//! - `scenes`: every scene as a list; turning scrolls it, pressing makes the highlighted one live.
 //! - `record`, `stream`: start or stop; red while recording or live.
 //! - `volume`: an audio source's fader, like OBS's own mixer; as a whole knob, pressing
 //!   mutes. The knob shows the fader position and the level in dB.
@@ -16,7 +17,7 @@
 
 mod obs;
 
-use lighthouse_plugin::{Binding, Colour, Feedback, Host, OptionItem, Plugin, async_trait};
+use lighthouse_plugin::{Binding, Colour, Feedback, Host, List, OptionItem, Plugin, async_trait};
 use obs::{Event, Obs};
 use serde_json::{Value as Json, json};
 use std::collections::HashMap;
@@ -33,6 +34,7 @@ const OFF: &str = "#000000";
 #[derive(Debug, Clone, PartialEq)]
 enum Act {
     Scene { scene: String },
+    Scenes,
     Record,
     Stream,
     Volume { input: String, step: f64 },
@@ -45,6 +47,7 @@ impl Act {
         let s = |k: &str| settings.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
         match action {
             "scene" => Act::Scene { scene: s("scene") },
+            "scenes" => Act::Scenes,
             "record" => Act::Record,
             "stream" => Act::Stream,
             "volume" => Act::Volume {
@@ -76,6 +79,8 @@ struct State {
     bindings: HashMap<String, Act>,
     connected: bool,
     scene: Option<String>,
+    /// Every scene, in the order OBS shows them.
+    scenes: Vec<String>,
     recording: bool,
     streaming: bool,
     audio: HashMap<String, Audio>,
@@ -94,6 +99,15 @@ impl State {
                     label: Some(if scene.is_empty() { "Scene".into() } else { scene.clone() }),
                     text: Some(if offline { "OBS offline" } else if live { "Live" } else { "" }.into()),
                     active: Some(live),
+                    ..Default::default()
+                }
+            }
+            Act::Scenes => {
+                let items = if offline { Vec::new() } else { self.scenes.iter().map(|s| s.as_str().into()).collect() };
+                Feedback {
+                    label: Some("Scenes".into()),
+                    text: Some(if offline { "OBS offline" } else { "" }.into()),
+                    list: Some(List { items, selected: self.scene.clone() }),
                     ..Default::default()
                 }
             }
@@ -183,6 +197,12 @@ impl State {
     }
 }
 
+/// The scene names in a `GetSceneList` reply. OBS lists them bottom first; this is the order
+/// its Scenes panel shows.
+fn scene_names(reply: &Json) -> Vec<String> {
+    reply["scenes"].as_array().into_iter().flatten().rev().filter_map(|s| s["sceneName"].as_str().map(String::from)).collect()
+}
+
 /// OBS's durations are in milliseconds.
 fn seconds(ms: &Json) -> u64 {
     ms.as_u64().unwrap_or(0) / 1000
@@ -250,18 +270,24 @@ impl ObsPlugin {
         }
     }
 
+    /// Ask OBS for its scenes and which is live, and remember them.
+    async fn fetch_scenes(obs: &Obs, state: &Mutex<State>) {
+        if let Ok(v) = obs.request("GetSceneList", json!({})).await {
+            let mut s = state.lock().unwrap();
+            s.scene = v["currentProgramSceneName"].as_str().map(String::from);
+            s.scenes = scene_names(&v);
+        }
+    }
+
     /// Fetch everything bound actions show, after connecting.
     async fn refresh(obs: &Obs, state: &Mutex<State>, host: &Host) {
-        let (scenes, record, stream) = tokio::join!(
-            obs.request("GetSceneList", json!({})),
+        let (_, record, stream) = tokio::join!(
+            Self::fetch_scenes(obs, state),
             obs.request("GetRecordStatus", json!({})),
             obs.request("GetStreamStatus", json!({})),
         );
         let inputs: Vec<String> = {
             let mut s = state.lock().unwrap();
-            if let Ok(v) = scenes {
-                s.scene = v["currentProgramSceneName"].as_str().map(String::from);
-            }
             s.recording = record.ok().and_then(|v| v["outputActive"].as_bool()).unwrap_or(false);
             s.streaming = stream.ok().and_then(|v| v["outputActive"].as_bool()).unwrap_or(false);
             let mut inputs: Vec<String> = s.bindings.values().filter_map(|a| a.input().map(String::from)).collect();
@@ -337,13 +363,20 @@ impl ObsPlugin {
                         s.unpublish(&host);
                     }
                 }
+                // Scenes were added, removed, reordered or renamed: read them again.
+                Event::Obs { kind, .. } if matches!(kind.as_str(), "SceneListChanged" | "SceneNameChanged" | "CurrentSceneCollectionChanged") => {
+                    Self::fetch_scenes(&obs, &state).await;
+                    let mut s = state.lock().unwrap();
+                    s.report(&host, |a| matches!(a, Act::Scene { .. } | Act::Scenes));
+                    s.publish_state(&host);
+                }
                 Event::Obs { kind, data } => {
                     let s = &mut *state.lock().unwrap();
                     let name = data["inputName"].as_str().unwrap_or_default().to_string();
                     match kind.as_str() {
                         "CurrentProgramSceneChanged" => {
                             s.scene = data["sceneName"].as_str().map(String::from);
-                            s.report(&host, |a| matches!(a, Act::Scene { .. }));
+                            s.report(&host, |a| matches!(a, Act::Scene { .. } | Act::Scenes));
                             s.publish_state(&host);
                         }
                         "RecordStateChanged" => {
@@ -431,6 +464,14 @@ impl Plugin for ObsPlugin {
         }
     }
 
+    async fn select(&mut self, binding: &str, value: &str, _host: &Host) {
+        // OBS's scene change event reports the list again with the new scene live.
+        let Ok(obs) = self.obs() else { return };
+        if let Err(e) = obs.request("SetCurrentProgramScene", json!({ "sceneName": value })).await {
+            eprintln!("{binding}: {e}");
+        }
+    }
+
     async fn turn(&mut self, binding: &str, delta: i32, host: &Host) {
         let (input, step, current) = {
             let s = self.state.lock().unwrap();
@@ -466,16 +507,7 @@ impl Plugin for ObsPlugin {
         match (action, field) {
             ("scene", "scene") => {
                 let v = obs.request("GetSceneList", json!({})).await.map_err(fail)?;
-                // OBS lists scenes bottom first; show them as its Scenes panel does.
-                let mut names: Vec<OptionItem> = v["scenes"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|s| s["sceneName"].as_str())
-                    .map(OptionItem::from)
-                    .collect();
-                names.reverse();
-                Ok(names)
+                Ok(scene_names(&v).into_iter().map(OptionItem::from).collect())
             }
             ("volume" | "mute", "input") => {
                 let v = obs.request("GetInputList", json!({})).await.map_err(fail)?;
@@ -523,6 +555,20 @@ mod tests {
         // Rises steadily from the bottom to the top.
         let steps: Vec<f64> = (0..=20).map(|i| fader_to_db(i as f64 / 20.0)).collect();
         assert!(steps.windows(2).all(|w| w[0] < w[1]), "{steps:?}");
+    }
+
+    #[test]
+    fn scene_list_follows_obs() {
+        let reply = json!({ "currentProgramSceneName": "Game", "scenes": [{ "sceneName": "End" }, { "sceneName": "Game" }, { "sceneName": "Start" }] });
+        let mut s = State { connected: true, scene: Some("Game".into()), scenes: scene_names(&reply), ..Default::default() };
+        let list = s.feedback(&Act::Scenes).list.unwrap();
+        assert_eq!(list.items.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(), ["Start", "Game", "End"], "as OBS shows them");
+        assert_eq!(list.selected.as_deref(), Some("Game"));
+
+        s.connected = false;
+        let fb = s.feedback(&Act::Scenes);
+        assert!(fb.list.unwrap().items.is_empty(), "nothing to pick while OBS is away");
+        assert_eq!(fb.text.as_deref(), Some("OBS offline"));
     }
 
     #[test]

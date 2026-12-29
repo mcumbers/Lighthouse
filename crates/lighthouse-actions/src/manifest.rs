@@ -134,6 +134,10 @@ pub struct FeedbackSpec {
     pub text: bool,
     #[serde(default)]
     pub colour: bool,
+    /// Offers a list ([`crate::feedback::List`]): the host scrolls it when the knob turns, and
+    /// sends the module the highlighted item when it's pressed, instead of turns and presses.
+    #[serde(default)]
+    pub list: bool,
 }
 
 /// The range of an action's `value` feedback, and whether the host may move it ahead of the

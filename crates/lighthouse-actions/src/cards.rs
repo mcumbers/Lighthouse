@@ -75,6 +75,17 @@ pub fn card_types() -> Vec<CardType> {
             settings: vec![],
         },
         CardType {
+            id: "list",
+            name: "List",
+            description: "A list to choose from, such as OBS's scenes: turn its knob to scroll, press to pick.",
+            default_size: (2, 4),
+            min_size: (2, 1),
+            shows: Some("dial"),
+            internal: false,
+            picks: Picks::Controls,
+            settings: vec![label_field()],
+        },
+        CardType {
             id: "button",
             name: "Button",
             description: "A button's label and state, in its light's colour.",

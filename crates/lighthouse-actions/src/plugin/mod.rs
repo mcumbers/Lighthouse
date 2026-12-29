@@ -715,6 +715,9 @@ impl Supervisor {
             HostMsg::Turn { binding, delta } if owns(self, &binding) => {
                 Some(Out::Request(method::TURN, json!({ "binding": binding, "delta": delta })))
             }
+            HostMsg::Select { binding, value } if owns(self, &binding) => {
+                Some(Out::Notify(method::SELECT, json!({ "binding": binding, "value": value })))
+            }
             _ => None,
         }
     }

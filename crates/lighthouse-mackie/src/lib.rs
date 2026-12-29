@@ -644,7 +644,7 @@ impl ActionModule for MackieModule {
                     *host = None;
                 }
             }
-            HostMsg::Visible { .. } | HostMsg::Hidden { .. } => {}
+            HostMsg::Visible { .. } | HostMsg::Hidden { .. } | HostMsg::Select { .. } => {}
         }
         Ok(())
     }

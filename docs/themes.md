@@ -143,7 +143,7 @@ and fills each wrapper from a template for its type:
 ```
 
 Inside a template, `card.<key>` is that card's state. A theme needs a template for every card
-type: `ring`, `knob`, `button`, `value`, `meter`, `status`, `media`, `text`, `clock`, and
+type: `ring`, `knob`, `list`, `button`, `value`, `meter`, `status`, `media`, `text`, `clock`, and
 `channel` (DAW Control mode). A card without a template is left empty and logged.
 
 **The wrapper** gets:
@@ -206,7 +206,7 @@ Card settings:
 
 | Type | Settings |
 |---|---|
-| `value`, `meter`, `status` | `label` |
+| `list`, `value`, `meter`, `status` | `label` |
 | `meter` | `style`: `ring` or `bar` |
 | `status` | `on_text`, `off_text`, `on_colour`, `off_colour` |
 | `media` | `source` (a file, URL or YouTube link), `fit`: `cover` or `contain` |
@@ -218,8 +218,35 @@ Type-specific state:
 | Type | Keys |
 |---|---|
 | `clock` | `card.time`, `card.ampm`, `card.date` |
+| `list` | `card.rows` (below); `card.count`: how many items; `card.highlight` and `card.position`: the highlighted one, counting from 0 and from 1; `card.message`: what to say when there are none |
 | `media` | `card.media`: the picture to show, as an `lh-media://` URL to use as an `<img src>`; `card.media_status`: what's wrong, or "Loading…" (empty while playing); `card.frame`: the frame number |
 | `channel` | `card.data.meter` (0-100), `.clip`, `.rec`, `.solo`, `.muted`, `.select`, `.colour` (`"#rrggbb"` or empty) and `.coloured`, `.present` (the DAW shows a track there), `.connected` (the DAW is talking). `card.label` is the track name, `card.value` the fader and `card.text` the DAW's value text |
+
+### List rows
+
+A list card has any number of items, so the theme gives the markup for one in a second
+template, and `{{card.rows}}` repeats it for each:
+
+```html
+<template data-card="list">
+  <div class="rows">{{card.rows}}</div>
+</template>
+
+<template data-rows="list">
+  <div class="row" data-highlighted="{{row.highlighted}}" data-selected="{{row.selected}}">{{row.label}}</div>
+</template>
+```
+
+| Key | |
+|---|---|
+| `row.label` | The item's name |
+| `row.number` | Its place in the list, from 1 |
+| `row.highlighted` | The knob is on it: pressing picks it |
+| `row.selected` | It's in effect now, such as the live scene |
+
+These are placeholders only, not custom properties. Every item is there, so use
+`--card-highlight` and `--card-count` to scroll the highlighted one into view. The default theme
+shows a fixed number of rows for each card height, and moves them with `top`.
 
 ## What the renderer supports
 

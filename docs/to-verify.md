@@ -47,3 +47,14 @@ doesn't match, and refusing a catalog edited after signing.
 - [ ] A release build lists it, installs a plugin, and runs it, on Windows, the Mac and Linux.
 - [ ] The On switches in the Plugins panel (only checked through the API so far).
 - [ ] A Rust plugin's download runs on the Mac (unsigned programs from a download).
+
+## List card and OBS scene list
+
+Checked without the device or OBS: tests of the scrolling and picking, renders of both themes,
+and the OBS plugin against a stand-in OBS server.
+- [ ] OBS plugin → Scene list on a whole knob, with a List card showing it: turning scrolls
+      smoothly, pressing makes the scene live, and the dot moves to it.
+- [ ] Changing scene in OBS moves the dot; adding, renaming, reordering or removing a scene,
+      and switching scene collection, update the list.
+- [ ] Scrolling away and waiting 10 seconds brings the highlight back to the live scene.
+- [ ] Closing OBS shows "OBS offline" on the card.

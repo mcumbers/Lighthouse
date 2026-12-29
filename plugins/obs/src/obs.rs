@@ -13,9 +13,9 @@ use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::tungstenite::Message;
 
-/// Events the client subscribes to: General, Scenes, Inputs and Outputs. (Not the
-/// high-volume ones such as audio meters.)
-const SUBSCRIPTIONS: u32 = (1 << 0) | (1 << 2) | (1 << 3) | (1 << 6);
+/// Events the client subscribes to: General, Config (scene collections), Scenes, Inputs and
+/// Outputs. (Not the high-volume ones such as audio meters.)
+const SUBSCRIPTIONS: u32 = (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3) | (1 << 6);
 const RETRY: Duration = Duration::from_secs(3);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 

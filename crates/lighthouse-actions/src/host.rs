@@ -31,6 +31,13 @@
 //! loads (`card.media`) and carries the frame number the daemon's player announces (as module
 //! `media`), so each new frame redraws the screen.
 //!
+//! **Lists.** An action that declares `list` reports things to choose from, and which one is in
+//! effect. The host keeps a highlight for each binding of it: the knob moves it at once, with no
+//! round trip to the module, and a press sends the module the highlighted item. A highlight left
+//! alone for [`HIGHLIGHT_HOLDS`] goes back to the item in effect, so a later press can't pick
+//! something scrolled to and forgotten. List cards show the whole list; anything else showing
+//! the knob gets the highlighted item as its text.
+//!
 //! **Screen actions.** The host also provides `lighthouse.screen_brightness` (knob: turn to
 //! change the Mix Create's screen brightness; whole-knob press turns the screen on or off) and
 //! `lighthouse.screen` (button: screen on or off). Once off, the screen sleeps as it does
@@ -40,7 +47,7 @@
 
 use crate::cards;
 use crate::config::{self, Config, ControlConfig, SLOT_COLUMNS, SLOT_ROWS, WINDOW};
-use crate::feedback::Feedback;
+use crate::feedback::{Feedback, List};
 use crate::manifest::{ActionManifest, FeedbackSpec, ModuleManifest, Slot, ValueSpec};
 use crate::module::{self, ActionModule, BindingId, HostMsg, ModuleEvent, Running};
 use lighthouse_core::input::{Button, Dial, InputEvent, Light, Rgb};
@@ -48,12 +55,17 @@ use lighthouse_core::theme::{State, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Duration;
 use tokio::sync::mpsc;
+use tokio::time::Instant;
 use tracing::warn;
 
 const ACCENT: Rgb = Rgb(255, 140, 26);
 const DIM: Rgb = Rgb(50, 45, 70);
 const NAV: Rgb = Rgb(180, 170, 220);
 const ALT_AVAILABLE: Rgb = Rgb(120, 110, 160);
+
+/// How long a list's highlight stays where it was scrolled to before it goes back to the item in
+/// effect.
+pub const HIGHLIGHT_HOLDS: Duration = Duration::from_secs(10);
 
 /// Id of the actions the host implements itself.
 pub const HOST_MODULE: &str = "lighthouse";
@@ -140,7 +152,7 @@ pub enum DeviceCommand {
 #[derive(Debug, Clone)]
 enum Target {
     /// Handled by a module.
-    Module { module: String, settings: serde_json::Value, value: Option<ValueSpec>, name: String },
+    Module { module: String, settings: serde_json::Value, value: Option<ValueSpec>, list: bool, name: String },
     /// `lighthouse.alt`.
     Alt,
     /// `lighthouse.screen_brightness`.
@@ -236,6 +248,8 @@ pub struct Host {
     global: HashMap<String, ControlLayout>,
     bindings: HashMap<BindingId, Target>,
     feedback: HashMap<BindingId, Feedback>,
+    /// Where each list was last scrolled to (an item's value), and when.
+    highlights: HashMap<BindingId, (String, Instant)>,
     status: BTreeMap<String, Status>,
     cards: Vec<PlacedCard>,
     /// The latest value of everything modules publish, by module then key.
@@ -285,6 +299,7 @@ impl Host {
             global: HashMap::new(),
             bindings: HashMap::new(),
             feedback: HashMap::new(),
+            highlights: HashMap::new(),
             status: BTreeMap::new(),
             cards: Vec::new(),
             data: BTreeMap::new(),
@@ -536,6 +551,7 @@ impl Host {
                     module: module_id.to_string(),
                     settings: b.settings.clone(),
                     value: action.feedback.value.clone(),
+                    list: action.feedback.list,
                     name: action.name.clone(),
                 }
             };
@@ -646,6 +662,10 @@ impl Host {
                 self.alt_held += 1;
                 self.alt_held == 1
             }
+            Some(Target::Module { list: true, .. }) => {
+                self.select(target.as_ref().expect("checked above"));
+                false
+            }
             Some(Target::Module { .. }) => {
                 let t = target.clone().expect("checked above");
                 self.send(&t, HostMsg::Press { binding: t.clone() });
@@ -734,6 +754,7 @@ impl Host {
                 self.alt_held = self.alt_held.saturating_sub(1);
                 self.alt_held == 0
             }
+            Some(Target::Module { list: true, .. }) => false,
             Some(Target::Module { .. }) => {
                 self.send(&target, HostMsg::Release { binding: target.clone() });
                 false
@@ -772,6 +793,9 @@ impl Host {
                     let next = (self.offset as i64 + delta as i64).max(0) as usize;
                     return self.scroll_to(next);
                 }
+                if let Some(Target::Module { list: true, .. }) = self.bindings.get(&target) {
+                    return self.scroll_list(&target, delta);
+                }
                 self.send(&target, HostMsg::Turn { binding: target.clone(), delta });
                 self.optimistic_turn(&target, delta)
             }
@@ -808,6 +832,36 @@ impl Host {
         }
     }
 
+    /// A binding's list, if it has anything in it, and the index of the highlighted item.
+    fn list(&self, binding: &BindingId) -> Option<(&List, usize)> {
+        let list = self.feedback.get(binding)?.list.as_ref().filter(|l| !l.items.is_empty())?;
+        let selected = list.selected.as_deref().and_then(|s| list.position(s));
+        let scrolled = self.highlights.get(binding).and_then(|(value, moved)| {
+            // With nothing in effect to go back to, it stays put.
+            let holds = selected.is_none() || moved.elapsed() < HIGHLIGHT_HOLDS;
+            list.position(value).filter(|_| holds)
+        });
+        Some((list, scrolled.or(selected).unwrap_or(0)))
+    }
+
+    /// Move a list's highlight. Returns whether it moved.
+    fn scroll_list(&mut self, binding: &BindingId, delta: i32) -> bool {
+        let Some((list, at)) = self.list(binding) else { return false };
+        let next = (at as i64 + delta as i64).clamp(0, list.items.len() as i64 - 1) as usize;
+        let value = list.items[next].value.clone();
+        self.highlights.insert(binding.clone(), (value, Instant::now()));
+        next != at
+    }
+
+    /// Pick a list's highlighted item.
+    fn select(&mut self, binding: &BindingId) {
+        let Some((list, at)) = self.list(binding) else { return };
+        let value = list.items[at].value.clone();
+        // Keep it highlighted while the module puts it into effect.
+        self.highlights.insert(binding.clone(), (value.clone(), Instant::now()));
+        self.send(binding, HostMsg::Select { binding: binding.clone(), value });
+    }
+
     /// Move the displayed value ahead of the module, if the action allows it.
     fn optimistic_turn(&mut self, binding: &BindingId, delta: i32) -> bool {
         let Some(Target::Module { value: Some(spec), settings, .. }) = self.bindings.get(binding) else { return false };
@@ -824,9 +878,14 @@ impl Host {
     /// Apply a module's report. Returns whether anything on screen or the LEDs may change.
     pub fn apply(&mut self, event: ModuleEvent) -> bool {
         match event {
-            ModuleEvent::Feedback { binding, feedback } => {
+            ModuleEvent::Feedback { binding, mut feedback } => {
                 if !self.bindings.contains_key(&binding) {
                     return false;
+                }
+                if let Some(list) = &mut feedback.list {
+                    // The highlight finds its item by value, so each may appear only once.
+                    let mut seen = HashSet::new();
+                    list.items.retain(|i| seen.insert(i.value.clone()));
                 }
                 let entry = self.feedback.entry(binding.clone()).or_default();
                 let before = entry.clone();
@@ -1009,6 +1068,13 @@ impl Host {
         });
         s.insert(k("value"), Value::from(percent.unwrap_or(0.0).round()));
 
+        if let Some((list, at)) = main.and_then(|b| self.list(b)) {
+            let item = &list.items[at];
+            s.insert(k("text"), Value::from(item.label.as_str()));
+            s.insert(k("active"), Value::from(list.selected.as_ref() == Some(&item.value)));
+            s.insert(k("value"), Value::from((at as f64 / (list.items.len() - 1).max(1) as f64 * 100.0).round()));
+        }
+
         if let Some(fb) = main_fb {
             for (key, v) in &fb.data {
                 s.insert(k(&format!("data.{key}")), json_value(v));
@@ -1176,6 +1242,9 @@ impl Host {
                 s.insert(k("media_status"), Value::from(status));
                 s.insert(k("frame"), Value::from(frame));
             }
+            if card.kind == "list" {
+                self.list_state(s, &p, layout.filter(|_| knob).and_then(|l| l.turn_target()));
+            }
             if card.kind == "clock" {
                 let (time, ampm, date) = cards::clock_text(now, &card.settings);
                 s.insert(k("time"), Value::from(time));
@@ -1184,6 +1253,39 @@ impl Host {
             }
         }
         s.insert("cards.count".into(), Value::from(count));
+    }
+
+    /// A list card's rows, where its highlight is, and what to say when there are none.
+    fn list_state(&self, s: &mut State, prefix: &str, binding: Option<&BindingId>) {
+        let k = |field: &str| format!("{prefix}.{field}");
+        let list = binding.and_then(|b| self.list(b));
+        let rows: Vec<State> = list
+            .iter()
+            .flat_map(|(list, at)| list.items.iter().enumerate().map(move |(i, item)| (list, *at, i, item)))
+            .map(|(list, at, i, item)| {
+                State::from([
+                    ("label".into(), Value::from(item.label.as_str())),
+                    ("number".into(), Value::from(i as u32 + 1)),
+                    ("highlighted".into(), Value::from(i == at)),
+                    ("selected".into(), Value::from(list.selected.as_ref() == Some(&item.value))),
+                ])
+            })
+            .collect();
+        let is_list = binding.is_some_and(|b| matches!(self.bindings.get(b), Some(Target::Module { list: true, .. })));
+        let message = match (list.is_some(), is_list) {
+            (true, _) => String::new(),
+            (_, true) => self
+                .fb(binding)
+                .and_then(|f| f.text.clone())
+                .filter(|t| !t.is_empty())
+                .unwrap_or_else(|| "Nothing to choose from".into()),
+            _ => "Bind its knob to a list".into(),
+        };
+        s.insert(k("message"), Value::from(message));
+        s.insert(k("count"), Value::from(rows.len() as u32));
+        s.insert(k("highlight"), Value::from(list.map_or(0, |(_, at)| at) as u32));
+        s.insert(k("position"), Value::from(list.map_or(0, |(_, at)| at + 1) as u32));
+        s.insert(k("rows"), Value::Rows(rows));
     }
 
     /// LED colours for the current page. While Alt is held, the Alt button is lit and the other

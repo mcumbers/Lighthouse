@@ -20,6 +20,10 @@
 //!    as dashes: `cardN.col0` becomes `--card-col0` and `cardN.display_chars` becomes
 //!    `--card-display-chars` on that card, so its CSS can use them.
 //!
+//! 4. **Rows**: where a card's template has `{{card.rows}}`, the theme's
+//!    `<template data-rows="TYPE">` is repeated for each row of that card's list, with
+//!    `{{row.KEY}}` meaning that row's `KEY`.
+//!
 //! There is no JavaScript: logic lives in the daemon (and later, its scripting layer).
 
 use std::collections::BTreeMap;
@@ -30,6 +34,9 @@ pub enum Value {
     Number(f64),
     Bool(bool),
     Text(String),
+    /// A list's rows, each with state of its own: a `{{card.rows}}` placeholder repeats the
+    /// card type's `<template data-rows="TYPE">` for each.
+    Rows(Vec<State>),
 }
 
 impl Value {
@@ -39,6 +46,7 @@ impl Value {
             Value::Number(n) => format_number(*n),
             Value::Bool(b) => b.to_string(),
             Value::Text(s) => s.clone(),
+            Value::Rows(_) => String::new(),
         }
     }
 
@@ -46,7 +54,7 @@ impl Value {
         match self {
             Value::Number(n) => Some(format_number(*n)),
             Value::Bool(b) => Some(if *b { "1" } else { "0" }.into()),
-            Value::Text(_) => None,
+            Value::Text(_) | Value::Rows(_) => None,
         }
     }
 }
@@ -119,6 +127,8 @@ pub struct Theme {
     template: String,
     /// Card markup by card type, from `<template data-card="TYPE">`.
     cards: BTreeMap<String, String>,
+    /// Markup for one row of a card's list, by card type, from `<template data-rows="TYPE">`.
+    rows: BTreeMap<String, String>,
 }
 
 /// Attributes put on every card's wrapper, from its `cardN.*` state.
@@ -137,36 +147,9 @@ pub struct Bound {
 impl Theme {
     pub fn from_html(template: impl Into<String>) -> Self {
         let mut template = template.into();
-        let mut cards = BTreeMap::new();
-        const OPEN: &str = "<template data-card=\"";
-        const CLOSE: &str = "</template>";
-        let mut from = 0;
-        while let Some(start) = template[from..].find(OPEN).map(|i| from + i) {
-            // Skip mentions inside comments (such as a theme's own documentation).
-            if let Some(comment) = template[from..start].rfind("<!--").map(|i| from + i)
-                && !template[comment..start].contains("-->")
-            {
-                match template[start..].find("-->") {
-                    Some(end) => {
-                        from = start + end;
-                        continue;
-                    }
-                    None => break,
-                }
-            }
-            let id_start = start + OPEN.len();
-            let parsed = (|| {
-                let id_end = id_start + template[id_start..].find('"')?;
-                let body_start = id_end + template[id_end..].find('>')? + 1;
-                let body_end = body_start + template[body_start..].find(CLOSE)?;
-                Some((template[id_start..id_end].to_string(), body_start, body_end))
-            })();
-            let Some((id, body_start, body_end)) = parsed else { break };
-            cards.insert(id, template[body_start..body_end].to_string());
-            template.replace_range(start..body_end + CLOSE.len(), "");
-            from = start;
-        }
-        Self { template, cards }
+        let cards = take_templates(&mut template, "data-card");
+        let rows = take_templates(&mut template, "data-rows");
+        Self { template, cards, rows }
     }
 
     /// The card types this theme has templates for.
@@ -181,7 +164,7 @@ impl Theme {
     pub fn bind(&self, state: &State) -> Bound {
         let mut missing = Vec::new();
         let mut html = String::with_capacity(self.template.len() + 256);
-        self.substitute(&self.template, state, None, &mut missing, &mut html);
+        self.substitute(&self.template, state, None, None, &mut missing, &mut html);
 
         let style = css_block(state);
         let html = match html.find("</head>") {
@@ -191,8 +174,9 @@ impl Theme {
         Bound { html, missing }
     }
 
-    /// Replace the placeholders in `text`. Inside a card, `card` names that card's state.
-    fn substitute(&self, text: &str, state: &State, card: Option<&str>, missing: &mut Vec<String>, html: &mut String) {
+    /// Replace the placeholders in `text`. Inside a card, `card` names that card's state;
+    /// inside one of its rows, `row` is that row's.
+    fn substitute(&self, text: &str, state: &State, card: Option<&str>, row: Option<&State>, missing: &mut Vec<String>, html: &mut String) {
         let mut rest = text;
         while let Some(start) = rest.find("{{") {
             html.push_str(&rest[..start]);
@@ -207,11 +191,16 @@ impl Theme {
             if key == "cards" && card.is_none() {
                 self.expand_cards(state, missing, html);
             } else if valid_key(key) {
-                let key = match (card, key.strip_prefix("card.")) {
-                    (Some(prefix), Some(field)) => format!("{prefix}.{field}"),
-                    _ => key.to_string(),
+                let (value, key) = match (card, key.strip_prefix("card."), row, key.strip_prefix("row.")) {
+                    (.., Some(row), Some(field)) => (row.get(field), key.to_string()),
+                    (Some(prefix), Some(field), ..) => {
+                        let key = format!("{prefix}.{field}");
+                        (state.get(&key), key)
+                    }
+                    _ => (state.get(key), key.to_string()),
                 };
-                match state.get(&key) {
+                match value {
+                    Some(Value::Rows(rows)) => self.expand_rows(rows, state, card, missing, html),
                     Some(v) => html.push_str(&escape_html(&v.display())),
                     None => {
                         if !missing.contains(&key) {
@@ -226,6 +215,20 @@ impl Theme {
             rest = &after[end + 2..];
         }
         html.push_str(rest);
+    }
+
+    /// The card type's row template, once per row.
+    fn expand_rows(&self, rows: &[State], state: &State, card: Option<&str>, missing: &mut Vec<String>, html: &mut String) {
+        let kind = card.and_then(|c| state.get(&format!("{c}.type"))).map(|v| v.display()).unwrap_or_default();
+        match self.rows.get(&kind) {
+            Some(body) => rows.iter().for_each(|row| self.substitute(body, state, card, Some(row), missing, html)),
+            None => {
+                let what = format!("template data-rows={kind:?}");
+                if !missing.contains(&what) {
+                    missing.push(what);
+                }
+            }
+        }
     }
 
     /// Each card's wrapper and template.
@@ -256,7 +259,7 @@ impl Theme {
             }
             html.push_str("\">");
             match self.cards.get(&kind) {
-                Some(body) => self.substitute(body, state, Some(&prefix), missing, html),
+                Some(body) => self.substitute(body, state, Some(&prefix), None, missing, html),
                 None => {
                     let what = format!("template data-card={kind:?}");
                     if !missing.contains(&what) {
@@ -267,6 +270,40 @@ impl Theme {
             html.push_str("</div>");
         }
     }
+}
+
+/// Take every `<template ATTRIBUTE="TYPE">` out of a theme: its contents, by type.
+fn take_templates(template: &mut String, attribute: &str) -> BTreeMap<String, String> {
+    let mut found = BTreeMap::new();
+    let open = format!("<template {attribute}=\"");
+    const CLOSE: &str = "</template>";
+    let mut from = 0;
+    while let Some(start) = template[from..].find(&open).map(|i| from + i) {
+        // Skip mentions inside comments (such as a theme's own documentation).
+        if let Some(comment) = template[from..start].rfind("<!--").map(|i| from + i)
+            && !template[comment..start].contains("-->")
+        {
+            match template[start..].find("-->") {
+                Some(end) => {
+                    from = start + end;
+                    continue;
+                }
+                None => break,
+            }
+        }
+        let id_start = start + open.len();
+        let parsed = (|| {
+            let id_end = id_start + template[id_start..].find('"')?;
+            let body_start = id_end + template[id_end..].find('>')? + 1;
+            let body_end = body_start + template[body_start..].find(CLOSE)?;
+            Some((template[id_start..id_end].to_string(), body_start, body_end))
+        })();
+        let Some((id, body_start, body_end)) = parsed else { break };
+        found.insert(id, template[body_start..body_end].to_string());
+        template.replace_range(start..body_end + CLOSE.len(), "");
+        from = start;
+    }
+    found
 }
 
 fn css_block(state: &State) -> String {
@@ -364,6 +401,28 @@ mod tests {
         assert!(b.html.contains("data-card=\"nope\" style=\"\"></div></main>"), "unknown types get an empty card: {}", b.html);
         assert_eq!(b.missing, vec!["template data-card=\"nope\"".to_string()]);
         assert!(!b.html.contains("card10"), "only cards.count cards");
+    }
+
+    #[test]
+    fn repeats_a_row_template_for_each_row() {
+        let t = Theme::from_html(
+            "{{cards}}<template data-card=\"list\"><ul>{{card.rows}}</ul></template>\
+             <template data-rows=\"list\"><li data-on=\"{{row.on}}\">{{row.label}} of {{card.label}}{{row.nope}}</li></template>",
+        );
+        let row = |label: &str, on: bool| state(&[("label", label.into()), ("on", on.into())]);
+        let s = state(&[
+            ("cards.count", 1.into()),
+            ("card1.type", "list".into()),
+            ("card1.label", "Scenes".into()),
+            ("card1.rows", Value::Rows(vec![row("<A>", false), row("B", true)])),
+        ]);
+        let b = t.bind(&s);
+        assert!(
+            b.html.contains("<ul><li data-on=\"false\">&lt;A&gt; of Scenes</li><li data-on=\"true\">B of Scenes</li></ul>"),
+            "{}",
+            b.html
+        );
+        assert_eq!(b.missing, vec!["row.nope".to_string()]);
     }
 
     #[test]

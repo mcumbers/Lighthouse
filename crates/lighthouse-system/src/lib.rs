@@ -597,7 +597,7 @@ impl ActionModule for SystemModule {
                 Some(Binding::Open(target)) => open::that_detached(target)?,
                 _ => {}
             },
-            HostMsg::Release { .. } => {}
+            HostMsg::Release { .. } | HostMsg::Select { .. } => {}
             HostMsg::Shutdown => {
                 self.midi.all_off();
                 if let Some(p) = self.poller.take() {

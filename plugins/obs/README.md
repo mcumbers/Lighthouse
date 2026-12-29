@@ -7,6 +7,7 @@ device too.
 | Action | Bind to | Does | Shows |
 |---|---|---|---|
 | Switch scene | button, knob press | Makes the chosen scene live | Lit and "Live" while that scene is on program |
+| Scene list | whole knob | Turning scrolls through your scenes; pressing makes the highlighted one live | The highlighted scene, or every scene on a List card, with the live one marked |
 | Record (start/stop) | button, knob press | Starts or stops recording | Red and "REC" while recording |
 | Stream (start/stop) | button, knob press | Starts or stops streaming | Red and "LIVE" while live |
 | Audio source volume | knob (or knob turn) | Moves the source's fader in OBS's mixer. As a whole knob, pressing mutes | The fader position, and the level in dB |

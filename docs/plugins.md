@@ -17,6 +17,8 @@ values), see [`themes.md`](themes.md).
   colour, and extra data for themes. Lighthouse shows it on the screen and the button lights.
 - **Publish values** of its own, such as a stream's duration or the current scene, for screen
   cards to show.
+- **Offer a list** to choose from, such as OBS's scenes: a knob scrolls it on the screen, and
+  pressing picks.
 - **Report its connection** to whatever it controls (connected or not, with a message).
 - **Fill in choices** for a settings dropdown at runtime, such as the scenes OBS has.
 - **Keep the device awake**, or wake it, when something important happens.
@@ -184,8 +186,8 @@ program runs without a console window.
 | `knob` | The whole knob: turns and presses go to one binding, and its value drives the knob's card |
 
 **Feedback** lists what the action reports, so the settings window and cards know what to
-expect: `label`, `text`, `active` and `colour` are `true` or `false` (the default), and
-`value` describes the action's value:
+expect: `label`, `text`, `active`, `colour` and `list` ([below](#lists)) are `true` or `false`
+(the default), and `value` describes the action's value:
 
 | `value` field | |
 |---|---|
@@ -193,6 +195,41 @@ expect: `label`, `text`, `active` and `colour` are `true` or `false` (the defaul
 | `optimistic` | Move the value on screen as soon as the knob turns, before the plugin answers. Keeps knobs responsive over slow connections; the plugin's next report corrects it |
 | `per_tick` | How far one knob step moves an optimistic value (default 1) |
 | `per_tick_setting` | A binding setting that overrides `per_tick`, such as a "step" field |
+
+### Lists
+
+An action can offer a list to scroll through and pick from, such as OBS's scenes, playlists or
+smart home presets. Give it `"list": true` in `feedback`, and bind it to the whole `knob`:
+
+```json
+{ "id": "scenes", "name": "Scene list", "controls": ["knob"], "feedback": { "label": true, "list": true } }
+```
+
+Report the items with `feedback`, when the action is bound and whenever they change:
+
+```json
+{ "binding": "c0.dial.knob", "label": "Scenes",
+  "list": { "items": [{ "value": "game", "label": "Gameplay" }, { "value": "brb", "label": "Be Right Back" }],
+            "selected": "game" } }
+```
+
+- **`items`**, in the order to show them. `value` is yours to recognise an item by, and must be
+  unique in the list; `label` is what's shown.
+- **`selected`** (optional) is the `value` of the item in effect now, such as the live scene.
+  It's marked in the list. Leave it out if picking an item just does something.
+
+Each report replaces the whole list. Send an empty one when there's nothing to offer, with the
+reason in `text` ("OBS offline").
+
+Lighthouse does the scrolling: turning the knob moves a highlight at once, without asking the
+plugin. Pressing it sends `select` with the highlighted item's `value`; do it, then report the
+list again with the new `selected`. The action doesn't get `press`, `release` or `turn`. A
+highlight that's left alone for 10 seconds goes back to the selected item, so a later press
+can't pick something forgotten.
+
+To see the list, add a **List** card showing that knob. Other cards show the highlighted item
+as the knob's text. In Rust, set `Feedback::list` and implement `Plugin::select`. Lighthouse
+1.4.0 and later support lists.
 
 ### Form fields
 
@@ -260,6 +297,7 @@ Requests carry an `id` and need a response; notifications don't. Anything the pl
 | `binding.visible`, `binding.hidden` | notification | `{ binding }` | Its column scrolled onto or off the screen. Optional: useful to stop polling for something nobody can see |
 | `press`, `release` | notification | `{ binding }` | A button or knob was pressed or let go |
 | `turn` | request | `{ binding, delta }` | A knob turned `delta` steps (positive is clockwise; fast turns give bigger steps). Reply `{}` once handled. Turns that arrive meanwhile are added together and sent as one, so a slow network call never builds a backlog |
+| `select` | notification | `{ binding, value }` | An item was picked from the binding's [list](#lists): put it into effect, then report the list with the new `selected` |
 | `options` | request | `{ action, field, settings }` | Reply with `[{ "value", "label" }]` for a `"dynamic"` select. `settings` holds the binding's form as filled in so far, for choices that depend on another field |
 | `shutdown` | request | `{}` | Reply `{}`, then exit |
 
@@ -269,7 +307,7 @@ All notifications:
 
 | Method | Params | |
 |---|---|---|
-| `feedback` | `{ binding, value?, label?, text?, active?, colour?, data? }` | The binding's state. Only the fields given change; the rest keep their last values |
+| `feedback` | `{ binding, value?, label?, text?, active?, colour?, list?, data? }` | The binding's state. Only the fields given change; the rest keep their last values |
 | `status` | `{ connected, message? }` | The plugin's own connection (to OBS, a server, ...). Shown in the Plugins panel, and to themes |
 | `data` | `{ values: { key: value } }` | New values for keys declared in `data`; only the changed ones are needed. `null` clears one: cards then show a dash |
 | `wake` | `{}` | Wake the device from dimming or screen-off |
@@ -284,6 +322,7 @@ All notifications:
 | `text` | A status line, such as `-8.1 dB` or `Recording` | Under the value; inside a ring |
 | `active` | On or off, such as recording or live | The card's highlight |
 | `colour` | `"#rrggbb"` | The light of the button the binding is on |
+| `list` | `{ items, selected? }`, for [list actions](#lists) | List cards |
 | `data` | An object of anything else, such as `{ "muted": true }` | Themes, as `<control>.data.<key>`. `muted: true` marks the card as muted |
 
 ### Errors and timeouts

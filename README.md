@@ -117,6 +117,7 @@ include:
 
 - rings and compact knobs;
 - buttons and status lights;
+- lists to scroll through and pick from, such as OBS's scenes;
 - values and meters, including ones plugins publish;
 - text and a clock;
 - pictures, GIFs, videos and YouTube links (video needs ffmpeg, and YouTube also needs yt-dlp).

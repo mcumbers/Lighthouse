@@ -207,6 +207,35 @@
   .lh-card[data-card="knob"][data-h="1"] .value { font-size: 26px; }
   .lh-card[data-card="knob"][data-h="1"] .status { display: none; }
 
+  /* List: rows to scroll through. --n rows fit at each height, and the highlight stays in the
+     middle except near the ends. */
+  .list-card { width: 100%; height: 100%; padding: 8px 8px 8px; display: flex; flex-direction: column; gap: 6px; --n: 3; --half: 1; }
+  .lh-card[data-card="list"][data-h="2"] .list-card { --n: 5; --half: 2; }
+  .lh-card[data-card="list"][data-h="3"] .list-card { --n: 7; --half: 3; }
+  .lh-card[data-card="list"][data-h="4"] .list-card { --n: 9; --half: 4; }
+  .list-card .lhead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; height: 22px; padding: 0 6px; white-space: nowrap; }
+  .list-card .lname { font-size: 16px; font-weight: 600; overflow: hidden; }
+  .list-card .lcount { font-size: 12px; color: #687089; font-variant-numeric: tabular-nums; }
+  .lh-card[data-card="list"][data-h="1"] .lhead { display: none; }
+  .list-card .lview { flex: 1; min-height: 0; position: relative; overflow: hidden; }
+  .list-card .lrows {
+    position: absolute; left: 0; right: 0; height: 100%;
+    top: calc(-100% / var(--n) * max(0, min(var(--card-highlight) - var(--half), var(--card-count) - var(--n))));
+  }
+  .list-card .lrow {
+    height: calc(100% / var(--n)); padding: 0 8px; border-radius: 8px;
+    display: flex; align-items: center; gap: 8px;
+    font-size: 16px; color: #4b546b; white-space: nowrap; overflow: hidden;
+  }
+  .list-card .lrow[data-highlighted="true"] { background: #d5dbea; color: #1d2333; font-weight: 600; }
+  /* The one in effect, such as the live scene. */
+  .list-card .ldot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+  .list-card .lrow[data-selected="true"] .ldot { background: var(--c); }
+  .list-card .lrow[data-selected="true"] { font-weight: 700; }
+  .list-card .lmessage { display: none; flex: 1; align-items: center; justify-content: center; text-align: center; font-size: 14px; color: #687089; }
+  .list-card[data-empty="0"] .lview, .list-card[data-empty="0"] .lcount { display: none; }
+  .list-card[data-empty="0"] .lmessage { display: flex; }
+
   /* Button */
   .button-card {
     width: 100%; height: 100%;
@@ -443,6 +472,18 @@
       <div class="bar"><div></div></div>
       <div class="status">{{card.text}}</div>
     </div>
+  </template>
+
+  <template data-card="list">
+    <div class="list-card" data-empty="{{card.count}}">
+      <div class="lhead"><div class="lname">{{card.label}}</div><div class="lcount">{{card.position}}/{{card.count}}</div></div>
+      <div class="lview"><div class="lrows">{{card.rows}}</div></div>
+      <div class="lmessage">{{card.message}}</div>
+    </div>
+  </template>
+
+  <template data-rows="list">
+    <div class="lrow" data-highlighted="{{row.highlighted}}" data-selected="{{row.selected}}"><div class="ldot"></div>{{row.label}}</div>
   </template>
 
   <template data-card="button">

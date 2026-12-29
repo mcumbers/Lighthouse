@@ -17,6 +17,12 @@
       "feedback": { "label": true, "text": true, "active": true }
     },
     {
+      "id": "scenes",
+      "name": "Scene list",
+      "controls": ["knob"],
+      "feedback": { "label": true, "text": true, "active": true, "list": true }
+    },
+    {
       "id": "record",
       "name": "Record (start/stop)",
       "controls": ["button", "knob_press"],

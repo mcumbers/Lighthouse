@@ -142,7 +142,7 @@ impl ActionModule for LocalModule {
                 }
                 None => {}
             },
-            HostMsg::Visible { .. } | HostMsg::Hidden { .. } | HostMsg::Release { .. } | HostMsg::Shutdown => {}
+            HostMsg::Visible { .. } | HostMsg::Hidden { .. } | HostMsg::Release { .. } | HostMsg::Select { .. } | HostMsg::Shutdown => {}
         }
         Ok(())
     }
