@@ -114,6 +114,8 @@ play it, bind a button or a knob press to **Play macro** and choose the macro an
 - At any speed, keys are sent in the recorded order and at least 1 ms apart.
 - Key combinations your system keeps for itself, such as Alt+Tab, can't be recorded, but you can
   add their keys by hand with **Add Key**.
+- To choose from all your macros with one knob, bind the whole knob to **Macro list** and add a
+  **List** card: turn to highlight a macro, and press to play it. A dot marks the one playing.
 - Macros are plain text in the config file, so don't record passwords.
 
 ### Turning without pressing

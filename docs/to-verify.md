@@ -39,6 +39,9 @@ doesn't match, and refusing a catalog edited after signing.
 Checked without sending any real keys: tests of the order, the 1 ms gap and the timing at every
 speed, of stopping, and of the key codes (against Windows); the panel in a browser; renders of
 the idle and playing cards.
+- [ ] Macro list on a whole knob, with a List card: turning scrolls, and pressing plays the
+      highlighted macro into a text editor. The dot shows while it plays, and pressing again stops it.
+- [ ] The highlight stays on that macro afterwards, so pressing again replays it.
 - [ ] macOS: recording Cmd shortcuts (macOS doesn't report other keys' release while Cmd is
       down, so they end with it), and playing after allowing Accessibility.
 - [ ] Linux: playing on Wayland and on X11.

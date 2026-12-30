@@ -18,7 +18,8 @@ use async_trait::async_trait;
 use lighthouse_actions::config::Macro;
 use lighthouse_actions::feedback::Colour;
 use lighthouse_actions::manifest::{ActionManifest, FeedbackSpec, ModuleManifest, Slot, ValueSpec};
-use lighthouse_actions::{ActionModule, BindingId, Feedback, HostMsg, ModuleCtx};
+use lighthouse_actions::plugin::protocol::OptionItem;
+use lighthouse_actions::{ActionModule, BindingId, Feedback, HostMsg, List, ModuleCtx};
 use serde_json::{Value as Json, json};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -375,7 +376,9 @@ fn play(steps: &[Step], keyboard: &mut dyn Keyboard, stop: &AtomicBool, mut prog
 // ---------- the module ----------
 
 struct Binding {
+    /// What to play; empty for a list, where it's picked.
     macro_id: String,
+    list: bool,
     speed: f64,
     playing: Option<Colour>,
     idle: Option<Colour>,
@@ -396,6 +399,36 @@ pub struct MacroModule {
     keyboard: OpenKeyboard,
 }
 
+/// A binding that shows a macro playing.
+struct Shown {
+    id: BindingId,
+    playing: Option<Colour>,
+    idle: Option<Colour>,
+    /// For a list, every macro in it.
+    list: Option<Vec<OptionItem>>,
+}
+
+impl Shown {
+    fn feedback(&self, text: &str, playing: Option<&str>) -> Feedback {
+        let colour = if playing.is_some() { self.playing } else { self.idle };
+        match &self.list {
+            // The one that's playing is marked. A list shows its items instead of `text`, so
+            // trouble goes in its heading.
+            Some(items) => Feedback {
+                label: Some(if text == FAILED { FAILED } else { LIST_LABEL }.into()),
+                active: Some(playing.is_some()),
+                colour,
+                list: Some(List { items: items.clone(), selected: playing.map(String::from) }),
+                ..Default::default()
+            },
+            None => state(text, playing.is_some(), colour),
+        }
+    }
+}
+
+const LIST_LABEL: &str = "Macros";
+const FAILED: &str = "Couldn't play";
+
 type OpenKeyboard = Arc<dyn Fn() -> anyhow::Result<Box<dyn Keyboard>> + Send + Sync>;
 
 impl MacroModule {
@@ -412,6 +445,12 @@ impl MacroModule {
         self.macros.iter().find(|m| m.id == id)
     }
 
+    /// The macros a list offers: those with something to play.
+    fn items(&self) -> Vec<OptionItem> {
+        let playable = self.macros.iter().filter(|m| steps(m, 1.0).is_ok_and(|s| !s.is_empty()));
+        playable.map(|m| OptionItem { value: m.id.clone(), label: if m.name.is_empty() { "Unnamed".into() } else { m.name.clone() } }).collect()
+    }
+
     /// Stop what's playing, and wait until its keys are released.
     async fn stop(&mut self) {
         if let Some(p) = self.playing.take() {
@@ -420,38 +459,44 @@ impl MacroModule {
         }
     }
 
-    async fn press(&mut self, binding: &BindingId, ctx: &ModuleCtx) -> anyhow::Result<()> {
+    /// Play a binding's macro, or the one `picked` from its list; or stop it, if it's playing.
+    async fn press(&mut self, binding: &BindingId, picked: Option<String>, ctx: &ModuleCtx) -> anyhow::Result<()> {
         let Some(b) = self.bindings.get(binding) else { return Ok(()) };
+        let id = picked.unwrap_or_else(|| b.macro_id.clone());
         if let Some(p) = self.playing.as_ref().filter(|p| !p.done.load(Ordering::Acquire)) {
-            if p.macro_id == b.macro_id {
+            if p.macro_id == id {
                 self.stop().await;
             } else {
                 debug!("a macro is already playing");
             }
             return Ok(());
         }
-        let Some(m) = self.find(&b.macro_id) else { return Ok(()) };
+        let Some(m) = self.find(&id) else { return Ok(()) };
         let steps = steps(m, b.speed)?;
         if steps.is_empty() {
             return Ok(());
         }
-        let id = b.macro_id.clone();
-        // Every control bound to this macro shows it playing.
-        let shown: Vec<_> =
-            self.bindings.iter().filter(|(_, b)| b.macro_id == id).map(|(id, b)| (id.clone(), b.playing, b.idle)).collect();
+        // Every control bound to this macro shows it playing, and so does every list.
+        let shown: Vec<Shown> = self
+            .bindings
+            .iter()
+            .filter(|(_, b)| b.list || b.macro_id == id)
+            .map(|(id, b)| Shown { id: id.clone(), playing: b.playing, idle: b.idle, list: b.list.then(|| self.items()) })
+            .collect();
+        let playing = id.clone();
         let (stop, done) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
         let thread = {
             let (stop, done, ctx, open) = (stop.clone(), done.clone(), ctx.clone(), self.keyboard.clone());
             std::thread::Builder::new().name("macro".into()).spawn(move || {
-                for (id, colour, _) in &shown {
-                    ctx.feedback(id, state("Playing", true, *colour));
+                for s in &shown {
+                    ctx.feedback(&s.id, s.feedback("Playing", Some(&playing)));
                 }
                 let mut reported = Instant::now();
                 let progress = |percent: f64| {
                     if reported.elapsed() >= PROGRESS_EVERY {
                         reported = Instant::now();
-                        for (id, ..) in &shown {
-                            ctx.feedback(id, Feedback { value: Some(percent.round()), ..Default::default() });
+                        for s in shown.iter().filter(|s| s.list.is_none()) {
+                            ctx.feedback(&s.id, Feedback { value: Some(percent.round()), ..Default::default() });
                         }
                     }
                 };
@@ -460,8 +505,8 @@ impl MacroModule {
                     warn!("playing a macro: {e:#}");
                 }
                 done.store(true, Ordering::Release);
-                for (id, _, colour) in &shown {
-                    ctx.feedback(id, state(if result.is_ok() { "Ready" } else { "Couldn't play" }, false, *colour));
+                for s in &shown {
+                    ctx.feedback(&s.id, s.feedback(if result.is_ok() { "Ready" } else { FAILED }, None));
                 }
             })?
         };
@@ -478,18 +523,20 @@ fn state(text: &str, active: bool, colour: Option<Colour>) -> Feedback {
 impl ActionModule for MacroModule {
     fn manifest(&self) -> ModuleManifest {
         let speeds: Vec<Json> = SPEEDS.iter().map(|(value, label)| json!({ "value": value, "label": label })).collect();
+        let speed = json!({ "key": "speed", "label": "Speed", "type": "select", "default": "1", "options": speeds });
         ModuleManifest {
             cards: vec![],
             id: "macro".into(),
             name: "Macros".into(),
-            actions: vec![ActionManifest {
+            actions: vec![
+            ActionManifest {
                 id: "play".into(),
                 name: "Play macro".into(),
                 controls: vec![Slot::Button, Slot::KnobPress],
                 settings: vec![
                     // The settings page fills in the config's macros.
                     json!({ "key": "macro", "label": "Macro", "type": "select", "options": "macros" }),
-                    json!({ "key": "speed", "label": "Speed", "type": "select", "default": "1", "options": speeds }),
+                    speed.clone(),
                     json!({ "key": "playing_colour", "label": "Light while playing", "type": "colour", "default": PLAYING_COLOUR }),
                     json!({ "key": "idle_colour", "label": "Light when idle", "type": "colour", "default": IDLE_COLOUR }),
                 ],
@@ -501,6 +548,13 @@ impl ActionModule for MacroModule {
                     colour: true,
                     ..Default::default()
                 },
+            },
+            ActionManifest {
+                id: "list".into(),
+                name: "Macro list".into(),
+                controls: vec![Slot::Knob],
+                settings: vec![speed],
+                feedback: FeedbackSpec { active: true, label: true, colour: true, list: true, ..Default::default() },
             }],
             version: env!("CARGO_PKG_VERSION").into(),
             settings: Vec::new(),
@@ -510,11 +564,12 @@ impl ActionModule for MacroModule {
 
     async fn handle(&mut self, msg: HostMsg, ctx: &ModuleCtx) -> anyhow::Result<()> {
         match msg {
-            HostMsg::BindingAdded { binding, settings, .. } => {
+            HostMsg::BindingAdded { binding, action, settings, .. } => {
                 let text = |key: &str| settings.get(key).and_then(Json::as_str);
                 let colour = |key: &str, default: &str| Colour::parse(text(key).unwrap_or(default));
                 let b = Binding {
                     macro_id: text("macro").unwrap_or_default().into(),
+                    list: action == "list",
                     speed: text("speed")
                         .and_then(|s| s.parse::<f64>().ok())
                         .filter(|s| s.is_finite())
@@ -523,6 +578,12 @@ impl ActionModule for MacroModule {
                     playing: colour("playing_colour", PLAYING_COLOUR),
                     idle: colour("idle_colour", IDLE_COLOUR),
                 };
+                if b.list {
+                    let feedback = Shown { id: binding.clone(), playing: b.playing, idle: b.idle, list: Some(self.items()) }.feedback("", None);
+                    ctx.feedback(&binding, Feedback { text: Some("No macros yet".into()), ..feedback });
+                    self.bindings.insert(binding, b);
+                    return Ok(());
+                }
                 let (label, text) = match self.find(&b.macro_id) {
                     None if b.macro_id.is_empty() => ("Macro".into(), "Choose a macro"),
                     None => ("Macro".into(), "Deleted"),
@@ -544,7 +605,8 @@ impl ActionModule for MacroModule {
             HostMsg::BindingRemoved { binding } => {
                 self.bindings.remove(&binding);
             }
-            HostMsg::Press { binding } => self.press(&binding, ctx).await?,
+            HostMsg::Press { binding } => self.press(&binding, None, ctx).await?,
+            HostMsg::Select { binding, value } => self.press(&binding, Some(value), ctx).await?,
             HostMsg::Shutdown => self.stop().await,
             _ => {}
         }
@@ -681,11 +743,13 @@ mod tests {
         let config = Config::parse(
             r#"{ "version": 3,
                  "macros": [{ "id": "a", "name": "Hold W", "keys": [{ "key": "KeyW", "down": 0, "up": 60000 }] },
+                            { "id": "e", "name": "Empty" },
                             { "id": "b", "name": "Quick", "keys": [{ "key": "KeyQ", "down": 0, "up": 5 }] }],
                  "columns": [
                    { "button": { "press": { "action": "macro.play", "settings": { "macro": "a" } } } },
                    { "button": { "press": { "action": "macro.play", "settings": { "macro": "b", "speed": "2" } } } },
-                   { "button": { "press": { "action": "macro.play", "settings": { "macro": "gone" } } } } ] }"#,
+                   { "button": { "press": { "action": "macro.play", "settings": { "macro": "gone" } } } },
+                   { "dial": { "knob": { "action": "macro.list" } }, "cards": [{ "type": "list", "x": 0, "y": 0, "w": 2, "h": 4 }] } ] }"#,
         )
         .unwrap();
         let log = Log::default();
@@ -728,6 +792,47 @@ mod tests {
         until(&mut host, &mut rx, "mute2.text", "Playing").await;
         until(&mut host, &mut rx, "mute2.text", "Ready").await;
         assert_eq!(keys(&log), [("KeyQ", true), ("KeyQ", false)]);
+
+        // A list offers what can be played. Pressing plays the highlighted one, marked while it does,
+        // on its button too.
+        log.lock().unwrap().clear();
+        let turn = |host: &mut Host, delta| host.input(InputEvent::DialTurned { dial: Dial::new(4).unwrap(), delta });
+        let pick = |host: &mut Host| {
+            host.input(InputEvent::ButtonDown(Button::DialPress(Dial::new(4).unwrap())));
+            host.input(InputEvent::ButtonUp(Button::DialPress(Dial::new(4).unwrap())));
+        };
+        let list = |host: &Host| {
+            let s = host.theme_state();
+            let n = (1..=4).find(|n| s[&format!("card{n}.type")] == Value::from("list")).unwrap();
+            let Value::Rows(rows) = s[&format!("card{n}.rows")].clone() else { panic!() };
+            let mark = |r: &lighthouse_core::theme::State, k: &str, m: &'static str| if r[k] == Value::from(true) { m } else { "" };
+            rows.iter().map(|r| format!("{}{}{}", mark(r, "highlighted", ">"), mark(r, "selected", "*"), r["label"].display())).collect::<Vec<_>>()
+        };
+        macro_rules! until_list {
+            ($want:expr) => {
+                let reached = tokio::time::timeout(Duration::from_secs(5), async {
+                    while list(&host) != $want {
+                        host.apply(rx.recv().await.unwrap());
+                    }
+                });
+                assert!(reached.await.is_ok(), "the list is {:?}", list(&host));
+            };
+        }
+        until_list!([">Hold W", "Quick"]);
+        assert_eq!(host.theme_state()["dial4.label"], Value::from("Macros"));
+        turn(&mut host, 1);
+        pick(&mut host);
+        until(&mut host, &mut rx, "mute2.text", "Playing").await;
+        until(&mut host, &mut rx, "mute2.text", "Ready").await;
+        until_list!(["Hold W", ">Quick"]);
+        assert_eq!(keys(&log), [("KeyQ", true), ("KeyQ", false)]);
+        turn(&mut host, -1);
+        pick(&mut host);
+        until(&mut host, &mut rx, "mute1.text", "Playing").await;
+        until_list!([">*Hold W", "Quick"]);
+        pick(&mut host);
+        until(&mut host, &mut rx, "mute1.text", "Ready").await;
+        until_list!([">Hold W", "Quick"]);
 
         // Shutting down mid-macro (a saved config does this too) doesn't leave a key down.
         log.lock().unwrap().clear();
