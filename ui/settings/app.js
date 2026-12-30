@@ -128,6 +128,7 @@
     state.offset = status.offset || 0;
     setOnline(true);
     renderAll();
+    macroPanel.refresh();
   }
 
   // ---------- saving, undo and redo ----------
@@ -219,6 +220,7 @@
     state.offset = Math.min(state.offset, maxOffset());
     if (send) save(false);
     renderAll();
+    macroPanel.refresh();
   }
 
   function renderSaveState() {
@@ -239,8 +241,8 @@
               ? "Unsaved changes"
               : "All changes saved";
     node.title = node.textContent;
-    $("#undo").disabled = state.saving || !state.online || (!pending && !state.undo.length);
-    $("#redo").disabled = state.saving || !state.online || pending || !state.redo.length;
+    $("#undo").disabled = $("#macro-undo").disabled = state.saving || !state.online || (!pending && !state.undo.length);
+    $("#redo").disabled = $("#macro-redo").disabled = state.saving || !state.online || pending || !state.redo.length;
   }
 
   // ---------- manifests ----------
@@ -341,10 +343,16 @@
     for (const field of a.settings || []) {
       const v = binding.settings?.[field.key];
       if (v === undefined || v === "" || typeof v === "boolean" || field.type === "colour" || field.type === "secret") continue;
-      const opt = Array.isArray(field.options) ? field.options.find((o) => o.value === v) : null;
+      const opt = choices(field).find((o) => o.value === v);
       return `${a.name} · ${opt ? opt.label : String(v)}`;
     }
     return a.name;
+  }
+
+  /** A select's fixed choices. `"options": "macros"` is the config's own macros. */
+  function choices(field) {
+    if (field.options === "macros") return (state.config.macros || []).map((m) => ({ value: m.id, label: m.name || "Unnamed" }));
+    return Array.isArray(field.options) ? field.options : [];
   }
 
   // ---------- rendering ----------
@@ -714,9 +722,16 @@
             loadDynamic(input, note, reload, fullId, f, value ?? f.default ?? "", () => readFields(host));
             break;
           }
-          for (const o of f.options || []) input.append(el("option", { value: o.value, textContent: o.label }));
-          input.value = value ?? f.default ?? f.options?.[0]?.value ?? "";
+          for (const o of choices(f)) input.append(el("option", { value: o.value, textContent: o.label }));
+          input.value = value ?? f.default ?? choices(f)[0]?.value ?? "";
           wrap.append(input);
+          if (f.options === "macros") {
+            if (value && input.value !== value) {
+              input.prepend(el("option", { value, textContent: "(deleted)" }));
+              input.value = value;
+            }
+            if (!input.options.length) wrap.append(el("small", { class: "field-note", textContent: "There are no macros yet. Record one in the Macros panel first." }));
+          }
           break;
         case "checkbox":
           input = el("input", { type: "checkbox" });
@@ -1486,7 +1501,10 @@
   let toastTimer;
   function toast(message, error = false) {
     let t = $("#toast");
-    if (!t) document.body.append((t = el("div", { id: "toast", role: "status" })));
+    t ??= el("div", { id: "toast", role: "status" });
+    // An open dialog covers the rest of the page, so the message goes in it.
+    const host = document.querySelector("dialog[open]") || document.body;
+    if (t.parentNode !== host) host.append(t);
     t.textContent = message;
     t.className = error ? "error show" : "show";
     clearTimeout(toastTimer);
@@ -1609,7 +1627,8 @@
   document.addEventListener("keydown", (e) => {
     if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
     // Text fields keep their own undo.
-    if (e.target.closest("input, textarea, select, [contenteditable]") || document.querySelector("dialog[open]")) return;
+    if (e.target.closest("input, textarea, select, [contenteditable]")) return;
+    if (document.querySelector("dialog[open]") && !macroPanel.takesUndo()) return;
     const key = e.key.toLowerCase();
     if (key === "z" && !e.shiftKey) undo();
     else if (key === "y" || (key === "z" && e.shiftKey)) redo();
@@ -1797,6 +1816,10 @@
   updatesDialog.addEventListener("click", (e) => {
     if (e.target === updatesDialog) updatesDialog.close();
   });
+
+  // ---------- macros (macros.js) ----------
+
+  const macroPanel = LighthouseMacros.init({ $, el, config: () => state.config, changed: renderAll, toast, undo, redo });
 
   // ---------- plugins ----------
 

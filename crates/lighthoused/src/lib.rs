@@ -569,7 +569,7 @@ mod tests {
     #[tokio::test]
     async fn default_config_and_theme_fit_together() {
         let config = Config::load(&resource("config/default.json")).unwrap();
-        let mut modules = app::builtin_modules();
+        let mut modules = app::builtin_modules(&config);
         let (plugins, problems) = lighthouse_actions::plugin::discover(&[resource("plugins")]);
         assert!(problems.is_empty(), "{problems:?}");
         modules.extend(plugins.into_iter().map(|p| Box::new(PluginStandIn(p.manifest)) as Box<dyn lighthouse_actions::ActionModule>));

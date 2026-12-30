@@ -79,6 +79,12 @@ fn key_event(code: u16, down: bool) -> InputEvent {
     InputEvent::new(EventType::KEY.0, code, down as i32)
 }
 
+/// Press or release one key, by its evdev code.
+pub fn send_key(code: u16, down: bool) -> anyhow::Result<()> {
+    device()?.emit(&[key_event(code, down)])?;
+    Ok(())
+}
+
 /// Press the modifiers, tap the key, release them.
 pub fn send_shortcut(modifiers: &[Key], key: Key) -> anyhow::Result<()> {
     let (code, extra) = code_for(key)?;

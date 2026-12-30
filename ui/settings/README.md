@@ -57,6 +57,13 @@ keeps it for the tab, so reloading works, but a new run needs the new link. Open
   OS keychain and are never shown again; **Forget** removes one. In the editor, a plugin
   action that isn't connected says so under the action picker, and `"options": "dynamic"`
   selects ask the plugin for their choices (e.g. OBS scenes), with **Reload** to ask again.
+- **Macros.** The **Macros** panel records keyboard macros and shows each as a timeline: a lane
+  per key and a bar per press. Drag a bar's ends to re-time the key going down or up, or its
+  middle to move it; **Move everything after it too** shifts the rest along. The selected bar can
+  also be moved with the arrow keys, or by typing times. Two events never share a millisecond, and
+  a key can't be pressed again before it's released. Keys are recorded only while the panel is
+  recording: it reads the page's own key events, so nothing typed in other apps is seen. The
+  **Play macro** action's `"options": "macros"` select lists the config's macros.
 - **Live screen.** The device's screen updates about three times a second (`/api/frame.jpg`).
 - **Saving.** Every change is saved as you make it: the page sends the config to the daemon
   half a second after you stop changing things, and the daemon writes it to the config file
@@ -96,6 +103,7 @@ websites can't rebind your buttons. Details are in `crates/lighthoused/src/api.r
 |---|---|
 | `index.html` | Page shell: top bar, tabs, layer switch, device, mappings panel, dialogs |
 | `app.js` | API calls, rendering, the editor, the live preview |
+| `macros.js` | The Macros panel: recording, re-timing and the timeline |
 | `styles.css` | Dark theme and the device drawing |
 
 The device drawing follows the real hardware:

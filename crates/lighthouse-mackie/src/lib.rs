@@ -92,6 +92,7 @@ pub fn mackie_config(base: &Config) -> Config {
         .into_iter()
         .collect(),
         columns,
+        macros: base.macros.clone(),
         modules: base.modules.clone(),
     }
 }

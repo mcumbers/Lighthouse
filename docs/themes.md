@@ -197,6 +197,7 @@ keeps them tidy.
 | `card.label`, `.text`, `.value`, `.active`, `.bound`, `.muted`, `.pressed`, `.data.<key>` | The control it shows, as for controls above. A knob's card is also muted when its column's button is |
 | `card.highlighted`, `card.controlled` | A knob bound to **Select cards** is on this card; and that knob controls it for now. Show the two differently: the shipped themes outline the card in violet, and in orange while it's controlled |
 | `card.colour` | `"#rrggbb"`, the light colour of the button it shows |
+| `card.value` on a button card | How far along its action is, 0-100, if it takes a while (a macro playing). The shipped themes draw it as a bar along the bottom while the card is active |
 | `card.has_control`, `card.has_data` | It shows a control, or a published value |
 | `card.display`, `card.unit` | What it shows, as text: a published value formatted by its type, a control's text, or a knob's value; and its unit |
 | `card.value` | 0-100: a knob's value, or a number within its range |

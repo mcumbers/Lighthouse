@@ -37,6 +37,11 @@
 //! (the `lighthouse-mackie` crate), with a fixed layout; `columns` and `global` are kept, unused,
 //! for switching back. `mackie` names the MIDI ports for it. Without `mode`, it's `generic`.
 //!
+//! **Macros.** `macros` holds recorded keyboard macros, which `macro.play` bindings play by `id`.
+//! Each has its key presses, with when the key goes down and up, in milliseconds from the start:
+//! `{ "id": "m1", "name": "Copy", "keys": [{ "key": "KeyC", "down": 0, "up": 80 }] }`. `key` is a
+//! physical key, by its web name (`KeyboardEvent.code`), and `label` what it types if that differs.
+//!
 //! Version 2 configs (pages of controls) are upgraded when read: each page becomes four
 //! columns grouped under the page's name.
 
@@ -76,6 +81,9 @@ pub struct Config {
     pub global: BTreeMap<String, ControlConfig>,
     #[serde(default)]
     pub columns: Vec<Column>,
+    /// Recorded keyboard macros.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub macros: Vec<Macro>,
     /// Module-wide settings, by module id (e.g. `"obs": { "url": "ws://127.0.0.1:4455" }`).
     /// Fields of type `secret` are kept in the OS keychain instead, never here.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -83,6 +91,29 @@ pub struct Config {
     /// Plugins (by id) that are installed but switched off: not started, so they use nothing.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub disabled_plugins: std::collections::BTreeSet<String>,
+}
+
+/// A recorded keyboard macro.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Macro {
+    /// What bindings refer to it by, so it can be renamed.
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub keys: Vec<MacroKey>,
+}
+
+/// One press of a key in a macro. Times are in milliseconds from the macro's start.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MacroKey {
+    /// The physical key, as browsers name it (`KeyboardEvent.code`), e.g. `KeyA`.
+    pub key: String,
+    /// What the key types on the layout it was recorded with, where that isn't its usual name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    pub down: u32,
+    pub up: u32,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -357,6 +388,11 @@ impl Config {
         }
         anyhow::ensure!((1..=100).contains(&d.jpeg_quality), "picture quality must be 1-100, got {}", d.jpeg_quality);
 
+        let mut ids = std::collections::BTreeSet::new();
+        for m in &self.macros {
+            anyhow::ensure!(!m.id.trim().is_empty(), "macro {:?} has no id", m.name);
+            anyhow::ensure!(ids.insert(&m.id), "two macros have the id {:?}", m.id);
+        }
         for (id, c) in &self.global {
             anyhow::ensure!(GLOBAL_CONTROLS.contains(&id.as_str()), "global: unknown control {id:?} (columns hold the knobs and their buttons)");
             check_with_alt("global", id, c)?;
@@ -486,6 +522,7 @@ fn upgrade_v2(v2: V2) -> Config {
         disabled_plugins: Default::default(),
         global,
         columns,
+        macros: Vec::new(),
         modules: BTreeMap::new(),
     }
 }

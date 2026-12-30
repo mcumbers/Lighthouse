@@ -18,6 +18,7 @@ use lighthouse_actions::plugin::{self, PluginHandle, PluginSpec, PluginState};
 use lighthouse_actions::{ActionModule, Host, ModuleEvent};
 use lighthouse_core::frame::Frame;
 use lighthouse_system::SystemModule;
+use lighthouse_system::macros::MacroModule;
 use serde::Serialize;
 use serde_json::{Map, Value as Json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -28,12 +29,12 @@ use tokio::sync::{mpsc, oneshot};
 use tracing::{info, warn};
 
 /// The modules this build ships with.
-pub fn builtin_modules() -> Vec<Box<dyn ActionModule>> {
-    vec![Box::new(LocalModule::new()), Box::new(SystemModule::new())]
+pub fn builtin_modules(config: &Config) -> Vec<Box<dyn ActionModule>> {
+    vec![Box::new(LocalModule::new()), Box::new(SystemModule::new()), Box::new(MacroModule::new(config.macros.clone()))]
 }
 
 /// Module ids plugins can't use.
-const RESERVED_IDS: [&str; 3] = ["lighthouse", "local", "system"];
+const RESERVED_IDS: [&str; 4] = ["lighthouse", "local", "macro", "system"];
 
 #[derive(Debug, Clone, Serialize)]
 pub struct DeviceInfo {
@@ -503,7 +504,7 @@ fn remember_model(config_path: &Path, model: &str) {
 /// What the host runs: the config itself, or in Mackie Control mode its fixed layout, with
 /// the `mackie` module. Starts the Mackie link (or restarts it for new ports) or stops it.
 fn running_config(config: &Config, shared: &Shared) -> (Config, Vec<Box<dyn ActionModule>>) {
-    let mut modules = modules(shared);
+    let mut modules = modules(config, shared);
     let mut link = shared.mackie.lock().unwrap();
     if config.mode != Mode::Mackie {
         link.take();
@@ -518,8 +519,8 @@ fn running_config(config: &Config, shared: &Shared) -> (Config, Vec<Box<dyn Acti
     (lighthouse_mackie::mackie_config(config), modules)
 }
 
-fn modules(shared: &Shared) -> Vec<Box<dyn ActionModule>> {
-    let mut m = builtin_modules();
+fn modules(config: &Config, shared: &Shared) -> Vec<Box<dyn ActionModule>> {
+    let mut m = builtin_modules(config);
     m.extend(shared.plugins.read().unwrap().handles.iter().map(|h| h.module()));
     m
 }

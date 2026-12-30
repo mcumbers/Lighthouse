@@ -249,6 +249,9 @@
     position: absolute; left: 0; right: 0; top: 0; height: 6px;
     background: var(--led);
   }
+  /* How far along it is, for an action that takes a while (a macro). */
+  .button-card .done { position: absolute; left: 0; bottom: 0; height: 5px; background: var(--led); }
+  .lh-card[data-card="button"][data-active="false"] .done { display: none; }
   .button-card .label { font-size: 16px; }
   .button-card .status { font-size: 12px; }
   .lh-card[data-card="button"][data-active="true"] { border-color: var(--led-border); }
@@ -494,6 +497,7 @@
       <div class="led"></div>
       <div class="label">{{card.label}}</div>
       <div class="status">{{card.text}}</div>
+      <div class="done" style="width: {{card.value}}%"></div>
     </div>
   </template>
 

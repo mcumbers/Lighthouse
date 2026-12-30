@@ -73,3 +73,20 @@ renders of both themes.
       after holding the knob in for 3 seconds, without the hold pressing anything.
 - [ ] Changing page: the outline goes with the knob; on a page without it, there's none.
 - [ ] As a knob's alternate action, the outline shows only while Alternate is held.
+
+## Keyboard macros
+
+Checked without sending any real keys: tests of the order, the 1 ms gap and the timing at every
+speed, of stopping, and of the key codes (against Windows); the panel in a browser; renders of
+the idle and playing cards.
+- [ ] Record a macro in the Lighthouse window (not a browser), including Shift, Ctrl, Enter and
+      the arrow keys. The timeline matches what you pressed.
+- [ ] Bind a button to Play macro and play it into a text editor: the text is right at 1x, and at
+      10x nothing is missing or out of order. Also try it in a game, if you have one handy.
+- [ ] While it plays: the card says "Playing" with a bar filling up, and the button's light is
+      green. Both go back when it ends.
+- [ ] Pressing the button during a long macro stops it, with no key left held down.
+- [ ] A knob press can play a macro too, and Select cards can press its card.
+- [ ] macOS: recording Cmd shortcuts (macOS doesn't report other keys' release while Cmd is
+      down, so they end with it), and playing after allowing Accessibility.
+- [ ] Linux: playing on Wayland and on X11.

@@ -15,6 +15,8 @@
 //! | `system.launch` | button, knob_press | Start a program with arguments |
 //! | `system.open` | button, knob_press | Open a URL or file with its default app |
 //!
+//! Recorded keyboard macros are a module of their own, `macro` ([`macros`]).
+//!
 //! Volume and mute are offered only where [`audio::SUPPORTED`] (Windows, macOS and Linux). Their
 //! bindings get live feedback: a poller reads the level of every visible audio binding four
 //! times a second, so the screen follows changes made elsewhere (taskbar, keyboard keys).
@@ -22,6 +24,7 @@
 pub mod audio;
 pub mod display;
 pub mod keys;
+pub mod macros;
 pub mod midi;
 pub mod scroll;
 #[cfg(target_os = "linux")]

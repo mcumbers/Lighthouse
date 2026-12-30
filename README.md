@@ -87,7 +87,7 @@ To build it yourself, see [`docs/building.md`](docs/building.md).
 Each knob can turn, press, or do both as one control. Bind them to:
 
 - system volume and mute, or a single app's volume (Windows and Linux);
-- keyboard shortcuts, scrolling and media keys;
+- keyboard shortcuts, recorded macros, scrolling and media keys;
 - launching programs and opening files or links;
 - MIDI notes;
 - the screen's brightness, or your monitor's (Windows and Linux; on macOS, the built-in screen).
@@ -95,6 +95,22 @@ Each knob can turn, press, or do both as one control. Bind them to:
 You have as many **columns** of knobs and buttons as you like, and the page buttons scroll
 through them. Groups give columns a shared heading. Bind a button as **Alternate (hold)** to
 give every other control a second action while you hold it.
+
+### Keyboard macros
+
+Open **Macros** in the settings window, click **Record**, press some keys and click **Stop**.
+The macro appears as a timeline with a bar for each key: drag a bar's ends to change when the
+key goes down or up, or its middle to move it. To play it, bind a button or a knob press to
+**Play macro** and choose the macro and a speed, from 0.25x to 10x.
+
+- The button's card and light show while it's playing, and how far along it is. Pressing the
+  button again stops it. One macro plays at a time.
+- At any speed, keys are sent in the recorded order and at least 1 ms apart.
+- Key combinations your system keeps for itself, such as Alt+Tab, can't be recorded, but you can
+  add their keys by hand with **Add Key**.
+- Macros are plain text in the config file, so don't record passwords.
+
+### One knob for everything
 
 One knob can also work everything on screen. Bind a whole knob to **Select cards**: turn it to
 move a highlight between the cards, and press to use one. A button's card is pressed straight
