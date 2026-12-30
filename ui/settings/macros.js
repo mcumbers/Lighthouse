@@ -519,7 +519,15 @@ const LighthouseMacros = (() => {
     function apply(keys, i, focus = true) {
       const at = [view.scroll.scrollLeft, view.scroll.scrollTop];
       setKeys(keys, keys[i]);
-      draw();
+      if (focus) {
+        draw();
+      } else {
+        // From a field below: leave the fields in place, so moving on to the next one works.
+        const { m, box } = view;
+        box.replaceWith(timeline(m));
+        layoutTimeline();
+        showTimes(m.keys[selected]);
+      }
       [view.scroll.scrollLeft, view.scroll.scrollTop] = at;
       if (focus) view.bars[selected]?.focus({ preventScroll: true });
     }
@@ -553,11 +561,12 @@ const LighthouseMacros = (() => {
       const k = m.keys[selected];
       const box = el("div", { class: "macro-inspector", id: "macro-inspector" });
       if (k) {
+        const now = () => m.keys[selected]; // `k` is replaced as it's changed
         const which = el("select", {}, ...keyOptions());
         which.value = k.key;
         which.addEventListener("change", () => {
-          if (!keyIsFree(m.keys, selected, which.value, k.down, k.up)) {
-            which.value = k.key;
+          if (!keyIsFree(m.keys, selected, which.value, now().down, now().up)) {
+            which.value = now().key;
             return toast("That key is already down at that moment.", true);
           }
           const keys = m.keys.map((x) => ({ ...x }));
@@ -569,8 +578,9 @@ const LighthouseMacros = (() => {
           const input = el("input", { type: "number", min: 0, max: MAX_MS, step: 1, value: { down: k.down, up: k.up, held: k.up - k.down }[part], dataset: { time: part } });
           input.addEventListener("change", () => {
             const v = Number(input.value);
-            if (input.value === "" || !Number.isFinite(v)) return showTimes(k);
-            const [move, was] = part === "down" ? ["down", k.down] : ["up", part === "up" ? k.up : k.up - k.down];
+            if (input.value === "" || !Number.isFinite(v)) return showTimes(now());
+            const { down, up } = now();
+            const [move, was] = part === "down" ? ["down", down] : ["up", part === "up" ? up : up - down];
             apply(retime(m.keys, selected, move, v - was, ripple), selected, false);
           });
           return el("label", { class: "field" }, el("span", { textContent: label }), input);

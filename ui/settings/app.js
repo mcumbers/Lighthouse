@@ -357,6 +357,17 @@
 
   // ---------- rendering ----------
 
+  const drawnAs = new WeakMap();
+  /** Whether `host` would look different if drawn again, noting that it's now up to date. Saving
+   *  redraws everything, and replacing a field or button that's in use would take the focus (and
+   *  the rest of what's being typed) with it. `extra`: what it shows besides the config. */
+  function needsDrawing(host, ...extra) {
+    const now = [JSON.stringify([state.config, state.status?.model, ...extra]), state.manifests, state.cardTypes];
+    const was = drawnAs.get(host);
+    drawnAs.set(host, now);
+    return !was || now.some((v, i) => v !== was[i]);
+  }
+
   function renderAll() {
     renderStatus();
     renderTabs();
@@ -415,6 +426,25 @@
     $("#nav-page-next").disabled = $("#nav-col-next").disabled = state.offset >= maxOffset();
 
     const strip = $("#column-strip");
+    if (needsDrawing(strip, state.offset)) drawStrip(strip);
+
+    document.querySelectorAll(".layer").forEach((b) => {
+      const on = b.dataset.layer === state.layer;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-checked", String(on));
+    });
+    $("#hint").textContent =
+      state.layer === "alt"
+        ? altBoundAnywhere()
+          ? "Alternate actions: used while a button bound to “Alternate (hold)” is held."
+          : "Alternate actions. To use them, bind “Alternate (hold)” to a button in the Normal layer."
+        : isMix()
+          ? "Click a knob to choose what it does. The Mix has no page buttons: bind a knob press to “Next page” to reach more columns."
+          : "Click a knob or button to choose what it does. Mix and the page buttons are the same in every column.";
+    document.body.classList.toggle("alt-layer", state.layer === "alt");
+  }
+
+  function drawStrip(strip) {
     strip.innerHTML = "";
     const slots = el("div", { class: "slots" });
     for (let s = 0; s < WINDOW; s++) {
@@ -431,21 +461,6 @@
       }
     }
     strip.append(slots, el("span", { class: "spacer-cell" }));
-
-    document.querySelectorAll(".layer").forEach((b) => {
-      const on = b.dataset.layer === state.layer;
-      b.classList.toggle("active", on);
-      b.setAttribute("aria-checked", String(on));
-    });
-    $("#hint").textContent =
-      state.layer === "alt"
-        ? altBoundAnywhere()
-          ? "Alternate actions: used while a button bound to “Alternate (hold)” is held."
-          : "Alternate actions. To use them, bind “Alternate (hold)” to a button in the Normal layer."
-        : isMix()
-          ? "Click a knob to choose what it does. The Mix has no page buttons: bind a knob press to “Next page” to reach more columns."
-          : "Click a knob or button to choose what it does. Mix and the page buttons are the same in every column.";
-    document.body.classList.toggle("alt-layer", state.layer === "alt");
   }
 
   function addColumn() {
@@ -572,9 +587,10 @@
 
   function renderList() {
     const list = $("#mapping-list");
-    list.innerHTML = "";
     if (!state.config) return;
     $("#panel-title").textContent = state.layer === "alt" ? "Alternate actions" : "Mappings";
+    if (!needsDrawing(list, state.offset, state.layer)) return;
+    list.innerHTML = "";
     for (const control of presentControls()) {
       const { cfg, inherited } = effective(control.id);
       const rows = bindings(cfg, control.id);
@@ -749,6 +765,7 @@
             onclick: () => {
               input.dataset.set = "";
               input.value = f.default ?? "#000000";
+              input.dispatchEvent(new Event("change", { bubbles: true }));
             },
           });
           wrap.append(el("span", { class: "colour-row" }, input, reset));
@@ -1080,7 +1097,13 @@
     $("#panel-title").textContent = "Screen layout";
     $("#hint").textContent = "Arrange the screen's cards. Changes show on the device as you make them.";
 
-    const grid = $("#card-layout");
+    drawGrid($("#card-layout"));
+    renderInspector();
+  }
+
+  let dragging = false;
+  function drawGrid(grid) {
+    if (dragging || !needsDrawing(grid, state.offset, state.selectedCard)) return;
     grid.replaceChildren();
     for (let s = 0; s < WINDOW; s++) {
       const i = state.offset + s;
@@ -1117,7 +1140,6 @@
       node.addEventListener("keydown", (e) => cardKey(e, p));
       grid.append(node);
     }
-    renderInspector();
   }
 
   /** The small print on a card in the layout editor. */
@@ -1136,6 +1158,7 @@
   function startDrag(e, node, p) {
     if (e.button !== 0) return;
     e.preventDefault();
+    dragging = true; // first: leaving a field that was being typed in redraws the cards
     node.focus();
     const resizing = e.target.classList.contains("resize");
     const sel = { col: p.col, k: p.k };
@@ -1174,6 +1197,7 @@
       node.removeEventListener("pointerup", onUp);
       node.removeEventListener("pointercancel", onUp);
       node.classList.remove("dragging");
+      dragging = false;
       if (moved && !p.skipped) placeCard(sel, target.ax, target.y, target.w, target.h);
       else state.selectedCard = sel;
       renderAll();
@@ -1279,8 +1303,10 @@
 
   function renderInspector() {
     const host = $("#card-inspector");
-    host.replaceChildren();
     const sel = selectedCard();
+    const isDrawn = () => !needsDrawing(host, state.selectedCard);
+    if (isDrawn()) return;
+    host.replaceChildren();
     if (!sel) {
       host.append(el("p", { class: "section-note", textContent: "Select a card to change it." }));
       return;
@@ -1290,7 +1316,11 @@
     const p = placedCards().find((x) => x.col === sel.col && x.k === sel.k);
     const commit = (fn) => {
       editCards(sel.col, (list) => fn(list[sel.k]));
+      // This draws the form again: put the focus back on the same field.
+      const inputs = () => [...host.querySelectorAll("select, input")];
+      const at = inputs().indexOf(document.activeElement);
       renderAll();
+      inputs()[at]?.focus({ preventScroll: true });
     };
 
     host.append(
@@ -1390,21 +1420,21 @@
     if (type?.settings?.length) {
       const fields = el("div", { class: "field-row" });
       renderFields(fields, "", card.settings || {}, type.settings);
-      const save = () =>
-        commit((c) => {
-          const values = readFields(fields);
-          if (Object.keys(values).length) c.settings = values;
-          else delete c.settings;
-        });
-      fields.addEventListener("change", save);
-      fields.addEventListener("input", (e) => {
-        // Typing in a text field: update the config without redrawing (which would lose focus).
-        if (e.target.type !== "text") return;
+      const keep = () => {
         editCards(sel.col, (list) => {
           const values = readFields(fields);
           if (Object.keys(values).length) list[sel.k].settings = values;
           else delete list[sel.k].settings;
         });
+        isDrawn(); // the form already shows it, so it mustn't be drawn again while in use
+      };
+      fields.addEventListener("change", () => {
+        keep();
+        renderAll();
+      });
+      fields.addEventListener("input", (e) => {
+        if (e.target.type !== "text") return;
+        keep();
         scheduleSave();
       });
       host.append(fields);
@@ -1595,7 +1625,9 @@
       const options = [el("option", { value: "", textContent: p?.virtual ? `${p.virtual} (made by Lighthouse)` : "Choose a port…" })];
       for (const n of names || []) options.push(el("option", { value: n, textContent: n }));
       if (current && !(names || []).includes(current)) options.push(el("option", { value: current, textContent: `${current} (not found)` }));
-      select.replaceChildren(...options);
+      // Not while it's the same: that would close it if it's open.
+      const same = options.length === select.options.length && options.every((o, i) => o.value === select.options[i].value && o.textContent === select.options[i].textContent);
+      if (!same) select.replaceChildren(...options);
       select.value = current || "";
     };
     fill($("#mackie-from"), p?.inputs, m.from_daw);
@@ -1937,6 +1969,7 @@
             input.value = "";
             input.dataset.clear = "1";
             input.placeholder = "Will be forgotten when you save";
+            card.dataset.edited = "1";
           },
         });
         input.addEventListener("input", () => delete input.dataset.clear);
@@ -1946,9 +1979,11 @@
     } else {
       card.append(el("p", { class: "section-note", textContent: "No settings." }));
     }
+    for (const type of ["input", "change"]) fields.addEventListener(type, () => (card.dataset.edited = "1"));
     const save = el("button", { type: "button", class: "primary small", textContent: "Save and restart" });
     save.addEventListener("click", async () => {
       const values = readFields(fields);
+      delete card.dataset.edited;
       fields.querySelectorAll('input[data-type="secret"]').forEach((i) => {
         if (i.dataset.clear) values[i.dataset.key] = null;
       });
@@ -1958,9 +1993,10 @@
         toast(`${p.name}: saved; restarting it.`);
         await drawPlugins();
       } catch (e) {
+        card.dataset.edited = "1";
         toast(`Couldn't save ${p.name}'s settings: ${e.message}`, true);
-        save.disabled = false;
       }
+      save.disabled = false;
     });
     if (p.folder) card.append(el("p", { class: "footnote", textContent: p.folder }));
     const remove = p.removable ? el("button", { type: "button", class: "ghost small", textContent: "Remove", onclick: () => removePlugin(p) }) : "";
@@ -2024,9 +2060,13 @@
       body.replaceChildren(el("p", { class: "section-note", textContent: `Couldn't load the plugins: ${e.message}` }));
       return;
     }
+    // Settings being changed but not saved yet stay as they are, with the focus.
+    const edited = new Map([...body.querySelectorAll(".plugin-card[data-edited]")].map((c) => [c.dataset.plugin, c]));
+    const focused = document.activeElement;
     body.replaceChildren(el("h3", { class: "dialog-section", textContent: "Installed" }));
     if (!data.plugins.length) body.append(el("p", { class: "section-note", textContent: "No plugins are installed." }));
-    for (const p of data.plugins) body.append(pluginCard(p));
+    for (const p of data.plugins) body.append((p.enabled && edited.get(p.id)) || pluginCard(p));
+    if (body.contains(focused)) focused.focus({ preventScroll: true });
     if (data.problems.length) {
       body.append(el("div", { class: "problems" }, el("h3", { textContent: "Couldn't load" }), el("ul", {}, ...data.problems.map((t) => el("li", { textContent: t })))));
     }
