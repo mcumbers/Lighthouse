@@ -421,7 +421,6 @@
     // next change (or Undo) rather than retrying the same thing.
     if (isDirty() && !saveTimer && !state.saving && JSON.stringify(state.config) !== state.failed) scheduleSave();
     else renderSaveState();
-    $("#config-path").textContent = state.status?.config_path ? `Saved to ${state.status.config_path}` : "";
   }
 
   function renderStatus() {
@@ -1041,11 +1040,9 @@
     state.editing = null;
     renderDevice();
   });
-  for (const dlg of [editor, $("#json-view")]) {
-    dlg.addEventListener("click", (e) => {
-      if (e.target === dlg) dlg.close();
-    });
-  }
+  editor.addEventListener("click", (e) => {
+    if (e.target === editor) editor.close();
+  });
 
   // ---------- screen layout: cards ----------
   //
@@ -2276,12 +2273,6 @@
   });
   pluginsDialog.addEventListener("click", (e) => {
     if (e.target === pluginsDialog) pluginsDialog.close();
-  });
-
-  $("#view-json").addEventListener("click", () => {
-    $("#json-output").textContent = JSON.stringify(state.config, null, 2);
-    $("#json-path").textContent = state.status?.config_path || "Config";
-    $("#json-view").showModal();
   });
 
   window.addEventListener("beforeunload", (e) => {

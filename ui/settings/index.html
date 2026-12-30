@@ -124,16 +124,17 @@
       </div>
     </section>
 
-    <aside class="panel" aria-label="Mapping overview">
-      <div class="panel-head">
-        <h2 id="panel-title">Mappings</h2>
-        <div class="panel-actions">
-          <button type="button" class="ghost" id="open-device">Device</button>
-          <button type="button" class="ghost" id="open-plugins">Plugins</button>
-          <button type="button" class="ghost" id="open-macros">Macros</button>
-          <button type="button" class="ghost" id="view-json">View config</button>
-        </div>
+    <aside class="side-panels">
+    <section class="panel" aria-labelledby="settings-title">
+      <div class="panel-head"><h2 id="settings-title">Settings</h2></div>
+      <div class="panel-actions">
+        <button type="button" class="ghost" id="open-device">Device</button>
+        <button type="button" class="ghost" id="open-plugins">Plugins</button>
+        <button type="button" class="ghost" id="open-macros">Macros</button>
       </div>
+    </section>
+    <section class="panel" aria-labelledby="panel-title">
+      <div class="panel-head"><h2 id="panel-title">Mappings</h2></div>
       <div id="mapping-view">
         <ul class="mapping-list" id="mapping-list"><!-- filled by app.js --></ul>
       </div>
@@ -180,7 +181,7 @@
         <h3>Skipped bindings and cards</h3>
         <ul id="problem-list"></ul>
       </div>
-      <p class="footnote" id="config-path"></p>
+    </section>
     </aside>
   </main>
 
@@ -389,22 +390,6 @@
         <span class="spacer"></span>
         <button type="button" class="primary" id="updates-install" hidden>Update and Restart</button>
       </footer>
-    </form>
-  </dialog>
-
-  <!-- Config JSON viewer -->
-  <dialog id="json-view" aria-labelledby="json-title">
-    <form method="dialog">
-      <header class="dialog-head">
-        <div>
-          <p class="eyebrow" id="json-path">Config</p>
-          <h2 id="json-title">config.json</h2>
-        </div>
-        <button type="submit" class="icon-btn" aria-label="Close">&times;</button>
-      </header>
-      <div class="dialog-body">
-        <pre id="json-output"></pre>
-      </div>
     </form>
   </dialog>
 

@@ -287,12 +287,12 @@ body.mackie-mode .hw.mapped::after { display: none; }
 
 /* ---------- mapping panel ---------- */
 
+.side-panels { display: flex; flex-direction: column; gap: 16px; align-self: start; min-width: 0; }
 .panel {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 16px;
-  align-self: start;
 }
 .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
 .panel-head h2 { margin: 0; font-size: 14px; }
@@ -300,7 +300,7 @@ body.mackie-mode .hw.mapped::after { display: none; }
 .field output { color: var(--accent); margin-left: 6px; font-variant-numeric: tabular-nums; }
 .field input[type="range"] { padding: 0; accent-color: var(--accent); }
 .panel-actions { display: flex; gap: 6px; }
-.panel-actions button { white-space: nowrap; padding: 5px 9px; font-size: 13px; }
+.panel-actions button { flex: 1; white-space: nowrap; padding: 6px 9px; font-size: 13px; }
 
 .mapping-list { list-style: none; margin: 0; padding: 0; }
 .mapping-list li + li { border-top: 1px solid var(--border); }
@@ -382,11 +382,6 @@ dialog form { display: flex; flex-direction: column; max-height: calc(100vh - 66
 .field .mono { font-family: var(--mono); font-size: 13px; }
 
 .field-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; }
-
-#json-output {
-  margin: 0; padding: 12px; border-radius: 8px; background: var(--bg);
-  font: 12px/1.5 var(--mono); white-space: pre-wrap; word-break: break-word;
-}
 
 /* ---------- connected UI (daemon API) ---------- */
 
