@@ -31,6 +31,54 @@ pub struct ModuleManifest {
     /// OBS's current scene, a stream's duration, a sensor reading.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub data: Vec<DataSpec>,
+    /// Card types a plugin draws itself, from its `assets/cards.html`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cards: Vec<CardSpec>,
+}
+
+/// A card type from a plugin. Its full type is `<module>.<id>`, e.g. `weather.current`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CardSpec {
+    /// Letters, digits, `_` and `-`.
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    /// Size when added, in slots (across, down).
+    #[serde(default = "two_by_two")]
+    pub default_size: (u8, u8),
+    /// Smallest size it lays out properly.
+    #[serde(default = "one_by_one")]
+    pub min_size: (u8, u8),
+    /// Each card's own settings form, as for actions: `{{card.settings.KEY}}` in its markup.
+    #[serde(default)]
+    pub settings: Vec<serde_json::Value>,
+}
+
+fn two_by_two() -> (u8, u8) {
+    (2, 2)
+}
+
+fn one_by_one() -> (u8, u8) {
+    (1, 1)
+}
+
+impl CardSpec {
+    pub fn check(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            !self.id.is_empty() && self.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'),
+            "card id {:?} should be letters, digits, - and _",
+            self.id
+        );
+        let ((w, h), (mw, mh)) = (self.default_size, self.min_size);
+        let rows = crate::config::SLOT_ROWS;
+        anyhow::ensure!(
+            (1..=w).contains(&mw) && (1..=h).contains(&mh) && h <= rows,
+            "card {:?}: sizes should be at least 1 by 1 and at most {rows} down, with min_size no bigger than default_size",
+            self.id
+        );
+        Ok(())
+    }
 }
 
 /// One value a module publishes. Its full key is `<module>.<key>`, e.g. `obs.stream.duration`.
@@ -64,13 +112,15 @@ pub enum DataKind {
     Bool,
     /// A number of seconds, shown as 1:23:45 or 4:05.
     Duration,
+    /// An array of objects, for the plugin's own cards to repeat something for each.
+    List,
 }
 
 impl DataSpec {
     /// A value as text, the way cards show it.
     pub fn format(&self, v: &serde_json::Value) -> String {
         match (self.kind, v) {
-            (_, serde_json::Value::Null) => String::new(),
+            (_, serde_json::Value::Null) | (DataKind::List, _) => String::new(),
             (DataKind::Duration, v) => v.as_f64().map(format_duration).unwrap_or_default(),
             (DataKind::Number, v) => v
                 .as_f64()

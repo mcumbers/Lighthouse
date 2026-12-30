@@ -230,7 +230,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         unpack("demo", &archive(&[("plugin.json", MANIFEST), ("demo", "v1")]), &dir).unwrap();
         assert_eq!(std::fs::read_to_string(dir.join("demo/demo")).unwrap(), "v1");
-        unpack("demo", &archive(&[("plugin.json", MANIFEST), ("demo", "v2")]), &dir).unwrap();
+        unpack("demo", &archive(&[("plugin.json", MANIFEST), ("demo", "v2"), ("assets/icons/a.svg", "a")]), &dir).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("demo/assets/icons/a.svg")).unwrap(), "a");
         assert_eq!(std::fs::read_to_string(dir.join("demo/demo")).unwrap(), "v2");
         assert!(installed_folder(&dir, "demo").is_some());
 

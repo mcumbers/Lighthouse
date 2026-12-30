@@ -267,6 +267,7 @@ fn manifest() -> ModuleManifest {
         },
     ]);
     ModuleManifest {
+        cards: vec![],
         data: vec![],
         id: "system".into(),
         name: "System".into(),

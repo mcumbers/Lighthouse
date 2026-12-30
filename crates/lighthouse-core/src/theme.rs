@@ -20,12 +20,17 @@
 //!    as dashes: `cardN.col0` becomes `--card-col0` and `cardN.display_chars` becomes
 //!    `--card-display-chars` on that card, so its CSS can use them.
 //!
-//! 4. **Rows**: where a card's template has `{{card.rows}}`, the theme's
+//! 4. **Rows**: where a card's template has `{{card.rows}}` (or a list a plugin publishes), the theme's
 //!    `<template data-rows="TYPE">` is repeated for each row of that card's list, with
 //!    `{{row.KEY}}` meaning that row's `KEY`.
 //!
+//! 5. **Plugins' cards** ([`Theme::with_plugins`]): a card type `PLUGIN.CARD` uses the theme's own
+//!    template for it if there is one, else the plugin's. Its wrapper also has
+//!    `data-plugin="PLUGIN"`. See [`crate::plugin_cards`].
+//!
 //! There is no JavaScript: logic lives in the daemon (and later, its scripting layer).
 
+use crate::plugin_cards::PluginCards;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -137,6 +142,10 @@ const CARD_ATTRIBUTES: [&str; 17] = [
     "highlighted", "controlled",
 ];
 
+/// The theme colours plugins' cards can use, for themes that don't set them.
+const PLUGIN_DEFAULTS: &str =
+    ":root{--lh-text:currentColor;--lh-muted:currentColor;--lh-track:rgba(128,128,128,0.3);--lh-accent:currentColor}";
+
 /// The result of binding state into a theme.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Bound {
@@ -156,6 +165,34 @@ impl Theme {
     /// The card types this theme has templates for.
     pub fn card_types(&self) -> impl Iterator<Item = &str> {
         self.cards.keys().map(|k| k.as_str())
+    }
+
+    /// This theme with plugins' cards added. A card the theme has a template for stays the
+    /// theme's. Plugins' styles go before the theme's own, which therefore win.
+    pub fn with_plugins(&self, plugins: &[PluginCards]) -> Self {
+        let mut theme = self.clone();
+        if plugins.is_empty() {
+            return theme;
+        }
+        let mut style = format!("\n<style id=\"lighthouse-plugins\">\n{PLUGIN_DEFAULTS}\n");
+        for p in plugins {
+            style.push_str(&p.style);
+            for (kind, body) in &p.cards {
+                theme.cards.entry(kind.clone()).or_insert_with(|| body.clone());
+            }
+            for (kind, body) in &p.rows {
+                theme.rows.entry(kind.clone()).or_insert_with(|| body.clone());
+            }
+        }
+        style.push_str("</style>\n");
+        let at = theme.template.find("<head>").map_or(0, |i| i + "<head>".len());
+        // Without a head, keep a doctype first: anything before it would mean quirks mode.
+        let at = match theme.template.get(..9) {
+            Some(d) if at == 0 && d.eq_ignore_ascii_case("<!doctype") => theme.template.find('>').map_or(0, |i| i + 1),
+            _ => at,
+        };
+        theme.template.insert_str(at, &style);
+        theme
     }
 
     pub fn load(path: &std::path::Path) -> anyhow::Result<Self> {
@@ -250,6 +287,9 @@ impl Theme {
                     let _ = write!(html, " data-{name}=\"{}\"", escape_html(&v.display()));
                 }
             }
+            if let Some((plugin, _)) = kind.split_once('.') {
+                let _ = write!(html, " data-plugin=\"{}\"", escape_html(plugin));
+            }
             html.push_str(" style=\"");
             let own = format!("{prefix}.");
             for (key, value) in state.range(own.clone()..) {
@@ -274,7 +314,7 @@ impl Theme {
 }
 
 /// Take every `<template ATTRIBUTE="TYPE">` out of a theme: its contents, by type.
-fn take_templates(template: &mut String, attribute: &str) -> BTreeMap<String, String> {
+pub(crate) fn take_templates(template: &mut String, attribute: &str) -> BTreeMap<String, String> {
     let mut found = BTreeMap::new();
     let open = format!("<template {attribute}=\"");
     const CLOSE: &str = "</template>";
@@ -335,6 +375,32 @@ mod tests {
             "<p title=\"&lt;Tom &amp; &quot;Jerry&quot;&gt;\">&lt;Tom &amp; &quot;Jerry&quot;&gt; at 42%</p>"
         ));
         assert!(b.missing.is_empty());
+    }
+
+    #[test]
+    fn plugin_cards_join_a_theme_which_can_replace_and_restyle_them() {
+        let wx = PluginCards::parse(
+            "wx",
+            "<style>.t{color:red}</style><template data-card=\"now\"><b class=\"t\">{{data.wx.t}}</b></template><template data-card=\"later\">plugin's {{data.wx.days}}</template><template data-rows=\"later\"><i class=\"d\">{{row.name}}</i></template>",
+        );
+        let theme = Theme::from_html(
+            "<!doctype html><html><head><style>.wx-t{color:blue}</style></head><body>{{cards}}</body></html><template data-card=\"wx.later\">theme's {{data.wx.days}}</template>",
+        );
+        let s = state(&[
+            ("cards.count", 2.into()),
+            ("card1.type", "wx.now".into()),
+            ("card2.type", "wx.later".into()),
+            ("data.wx.t", "18\u{b0}".into()),
+            ("data.wx.days", Value::Rows(["Mon", "Tue"].map(|d| state(&[("name", d.into())])).into())),
+        ]);
+        let b = theme.with_plugins(&[wx.clone()]).bind(&s);
+        assert!(b.missing.is_empty(), "{:?}", b.missing);
+        assert!(b.html.contains("<b class=\"wx-t\">18\u{b0}</b>") && b.html.contains("data-plugin=\"wx\""), "{}", b.html);
+        assert!(b.html.contains("theme's <i class=\"wx-d\">Mon</i><i class=\"wx-d\">Tue</i>") && !b.html.contains("plugin's"));
+        assert!(b.html.find("color:red").unwrap() < b.html.find("color:blue").unwrap(), "the theme's styles come last");
+        assert!(theme.with_plugins(&[]).bind(&s).html.starts_with("<!doctype html><html><head><style>.wx-t"), "unchanged without plugins");
+        let bare = Theme::from_html("<!DOCTYPE html><p>{{cards}}").with_plugins(&[wx]);
+        assert!(bare.bind(&state(&[])).html.contains("<!DOCTYPE html>\n<style id=\"lighthouse-plugins\">"));
     }
 
     #[test]

@@ -30,6 +30,7 @@ mod display;
 mod media;
 mod power;
 mod secrets;
+pub mod pictures;
 pub mod themes;
 
 use anyhow::Context;
@@ -154,7 +155,7 @@ pub async fn daemon(args: Options, quit: impl Future<Output = ()> + Send + 'stat
     }
     *shared.themes.lock().unwrap() = themes::Picker::new(theme_folders, args.theme.clone());
     let theme = shared.themes.lock().unwrap().pick(&config)?.context("no theme")?;
-    *shared.theme.write().unwrap() = theme;
+    shared.set_theme(theme);
     let mut plugin_folders = vec![resource("plugins")];
     // The user's plugins: next to the config (with the default config, in the Lighthouse
     // config folder).
@@ -590,7 +591,7 @@ mod tests {
             }
             let types: Vec<&str> = theme.card_types().collect();
             for t in lighthouse_actions::cards::card_types() {
-                assert!(types.contains(&t.id), "{}: no template for card type {}", info.id, t.id);
+                assert!(types.contains(&&*t.id), "{}: no template for card type {}", info.id, t.id);
             }
         }
         let _ = (Button::PageRight, InputEvent::ButtonDown(Button::PageRight));

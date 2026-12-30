@@ -17,6 +17,7 @@ values), see [`themes.md`](themes.md).
   colour, and extra data for themes. Lighthouse shows it on the screen and the button lights.
 - **Publish values** of its own, such as a stream's duration or the current scene, for screen
   cards to show.
+- **Bring its own screen cards**, with their own look, pictures and settings.
 - **Offer a list** to choose from, such as OBS's scenes: a knob scrolls it on the screen, and
   pressing picks.
 - **Report its connection** to whatever it controls (connected or not, with a message).
@@ -144,6 +145,7 @@ To try a catalog without publishing it, a development build reads `LIGHTHOUSE_PL
 | `settings` | no | The plugin's own settings form ([form fields](#form-fields)). The values arrive in `initialize` |
 | `actions` | yes | What can be bound ([actions](#actions)). Can be empty for a plugin that only publishes values |
 | `data` | no | Values the plugin publishes for cards ([published values](#published-values)) |
+| `cards` | no | Card types of its own ([cards](#cards)) |
 
 **`run`:** a path (`./run.sh`, `bin/tool`) is relative to the plugin's folder. A bare name
 (`lighthouse-obs`) is looked for in the plugin's folder, then next to the Lighthouse
@@ -270,12 +272,79 @@ them; the settings window lists them under the plugin's name.
 |---|---|
 | `key` | Letters, digits, `.`, `_` and `-`. Cards and themes refer to it as `<plugin id>.<key>`, e.g. `obs.stream.duration` |
 | `label` | Its name in the settings window, and a card's default label |
-| `type` | `text` (the default), `number`, `bool` (shown as On / Off) or `duration` (seconds, shown as `4:05` or `1:02:05`) |
+| `type` | `text` (the default), `number`, `bool` (shown as On / Off), `duration` (seconds, shown as `4:05` or `1:02:05`) or `list` (an array of objects, for the plugin's [own cards](#cards)) |
 | `unit` | Shown after a number, such as `%` or `fps` |
 | `decimals` | Decimal places for a number (default 0) |
 | `min`, `max` | The range a Meter card fills (default 0-100) |
 
 Send values with the `data` notification whenever they change.
+
+### Cards
+
+A plugin can add card types to the layout editor, drawn its own way. The `weather` plugin in
+[Lighthouse-Plugins](https://github.com/mcumbers/Lighthouse-Plugins) is a complete example.
+It needs Lighthouse 1.4.0 or later: earlier versions ignore `cards`, and don't load a plugin with a
+`list` value.
+
+List them in `plugin.json`:
+
+```json
+"data": [
+  { "key": "temp", "label": "Temperature", "type": "number", "unit": "°" },
+  { "key": "icon", "label": "Icon name" },
+  { "key": "days", "label": "Next days", "type": "list" }
+],
+"cards": [
+  { "id": "current", "name": "Current weather", "description": "The weather now.",
+    "default_size": [2, 2], "min_size": [1, 1],
+    "settings": [{ "key": "size", "label": "Size", "type": "text", "default": "big" }] }
+]
+```
+
+| Field | |
+|---|---|
+| `id`, `name`, `description` | Its id within the plugin (letters, digits, `-` and `_`), and what the layout editor says about it |
+| `default_size`, `min_size` | In slots, across then down: a column is two slots across, and the screen is four down. Default `[2, 2]` and `[1, 1]` |
+| `settings` | A form for each card ([form fields](#form-fields)) |
+
+Draw them in **`assets/cards.html`**, in the plugin's folder, with a template for each card and
+a stylesheet for them all:
+
+```html
+<style>
+  .temp { font-size: 42px; color: var(--lh-text); }
+  .lh-card[data-w="1"] .temp { font-size: 24px; }
+</style>
+
+<template data-card="current">
+  <img class="icon" src="lh-plugin://weather/icons/{{data.weather.icon}}.svg">
+  <div class="temp" data-size="{{card.settings.size}}">{{data.weather.temp}}°</div>
+</template>
+```
+
+It's the same HTML and CSS, with the same placeholders and limits, as a theme's cards: see
+[`themes.md`](themes.md#cards). The differences:
+
+- **Values** are the plugin's own published ones, as `data.<plugin id>.<key>`. One that hasn't been
+  sent is empty.
+- **Classes get the plugin's id in front**: `.temp` above becomes `.weather-temp`, in the markup and
+  the styles. That keeps plugins and themes out of each other's way. Write them without it.
+- **Styles only reach the plugin's own cards.** `.lh-card` in a selector is the card itself; use its
+  `data-w` and `data-h` to fit each size.
+- **Colours** should come from the theme, so the card suits it: `var(--lh-text)`,
+  `var(--lh-muted)` (secondary text), `var(--lh-track)` (the empty part of a bar) and
+  `var(--lh-accent)` (the column's colour).
+- **Pictures** are files in the plugin's `assets` folder (SVG, PNG or JPEG), at
+  `lh-plugin://<plugin id>/<path in assets>`.
+- **Lists:** where a `list` value's placeholder is, the card's `<template data-rows="CARD">` is
+  repeated for each item, with `{{row.<key>}}` for the item's keys and `{{row.number}}`.
+
+Themes can restyle or replace a plugin's cards, so keep class names and values steady between
+versions.
+
+To see changes to `cards.html` or the pictures, change anything in the settings window, such as
+moving a card. A plugin whose cards have
+a mistake isn't loaded, and the Plugins panel says why.
 
 ## Protocol
 
@@ -398,6 +467,7 @@ Everything a plugin reports is available to the screen's theme:
 |---|---|
 | A binding's feedback | `<control>.value`, `.label`, `.text`, `.active`, `.data.<key>` for the control it's bound to, and the same on any card showing that control |
 | Published values | `data.<plugin id>.<key>`, and `card.display` on a card showing it |
+| The plugin's cards | `<template data-card="<plugin id>.<card id>">`, and classes starting with `<plugin id>-` ([restyling them](themes.md#plugins-cards)) |
 | Connection | `module.<plugin id>.connected` and `.message` |
 
 See [`themes.md`](themes.md) for the full list.

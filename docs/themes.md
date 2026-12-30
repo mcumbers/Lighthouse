@@ -251,6 +251,45 @@ These are placeholders only, not custom properties. Every item is there, so use
 `--card-highlight` and `--card-count` to scroll the highlighted one into view. The default theme
 shows a fixed number of rows for each card height, and moves them with `top`.
 
+### Plugins' cards
+
+Plugins can bring cards of their own, such as the weather plugin's. They have a type of
+`<plugin id>.<card id>`, such as `weather.current`, and come with their own look, so a theme works
+with them without doing anything. A few colours help them match it:
+
+```css
+:root { --lh-text: #eceaf5; --lh-muted: #8f88aa; --lh-track: #2a2638; }
+.lh-card { --lh-accent: var(--c); }
+```
+
+These are the main text, secondary text, the empty part of a bar, and the column's colour.
+Without them, plugins' cards use the card's text colour.
+
+**To restyle one**, write CSS for it in the theme's own `<style>`, like any other card. Its classes
+all start with the plugin's id:
+
+```css
+.weather-temp { color: #ffb020; }
+.lh-card[data-card="weather.forecast"] .weather-name { text-transform: uppercase; }
+```
+
+The theme's styles come after the plugin's, so with the same selector the theme's win. If one
+doesn't take, the plugin has a more specific rule, such as one for a card size: start yours with
+`.lh-card[data-card="weather.current"]`, or copy the plugin's selector. The classes are in the
+plugin's `assets/cards.html`, there without the `weather-`. Its wrapper also has
+`data-plugin="weather"`, for styling all of a plugin's cards.
+
+**To redraw one**, add a template with its type. It replaces the plugin's:
+
+```html
+<template data-card="weather.current">
+  <div class="my-weather">{{data.weather.temp}}° {{data.weather.conditions}}</div>
+</template>
+```
+
+The plugin's values and pictures (`lh-plugin://weather/icons/sun.svg`) work in it too. If the plugin
+isn't installed the card isn't on the screen, so this is safe to leave in.
+
 ## What the renderer supports
 
 Blitz renders modern HTML and CSS (flexbox, grid, `calc()`, custom properties, gradients,
@@ -258,7 +297,7 @@ rounded corners, shadows), with some limits:
 
 - **No JavaScript.** Everything is HTML and CSS.
 - **One self-contained file.** External stylesheets, fonts and images aren't loaded; the only
-  images are media cards' `lh-media://` URLs. Put the CSS in a `<style>` in the file.
+  images are media cards' `lh-media://` URLs and plugins' `lh-plugin://` ones. Put the CSS in a `<style>` in the file.
 - **Fonts** come from the computer Lighthouse runs on, so list fallbacks
   (`"Segoe UI", "Helvetica Neue", Arial, sans-serif`).
 - **No animations or transitions.** The screen is redrawn only when the state changes.

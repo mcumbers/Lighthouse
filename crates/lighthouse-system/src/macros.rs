@@ -479,6 +479,7 @@ impl ActionModule for MacroModule {
     fn manifest(&self) -> ModuleManifest {
         let speeds: Vec<Json> = SPEEDS.iter().map(|(value, label)| json!({ "value": value, "label": label })).collect();
         ModuleManifest {
+            cards: vec![],
             id: "macro".into(),
             name: "Macros".into(),
             actions: vec![ActionManifest {

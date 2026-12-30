@@ -561,6 +561,7 @@ pub fn manifest() -> ModuleManifest {
     };
     let lit = FeedbackSpec { label: true, active: true, ..Default::default() };
     ModuleManifest {
+        cards: vec![],
         id: MODULE.into(),
         name: "Mackie Control".into(),
         version: env!("CARGO_PKG_VERSION").into(),

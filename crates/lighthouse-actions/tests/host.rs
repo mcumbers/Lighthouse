@@ -39,6 +39,7 @@ struct Recorder {
 impl ActionModule for Recorder {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest {
+            cards: vec![],
             data: vec![],
             id: "rec".into(),
             name: "Recorder".into(),
@@ -453,6 +454,7 @@ struct Caffeine {
 impl ActionModule for Caffeine {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest {
+            cards: vec![],
             data: vec![],
             id: "caffeine".into(),
             name: "Caffeine".into(),
@@ -685,6 +687,54 @@ async fn media_cards_name_their_frames_and_redraw_on_new_ones() {
     let s = host.theme_state();
     assert_eq!((&s["card1.frame"], &s["card1.media_status"]), (&Value::from(7), &Value::from("")));
     assert!(!s.contains_key(&format!("data.media.{key}.frame")), "frames stay out of the shared values");
+    host.shutdown().await;
+}
+
+/// A plugin with a card of its own.
+struct Weather;
+
+#[async_trait]
+impl ActionModule for Weather {
+    fn manifest(&self) -> ModuleManifest {
+        serde_json::from_value(serde_json::json!({
+            "id": "wx", "name": "Weather", "actions": [],
+            "data": [{ "key": "temp", "label": "Temperature", "type": "number" }, { "key": "place", "label": "Place" },
+                { "key": "days", "label": "Days", "type": "list" }, { "key": "hours", "label": "Hours", "type": "list" }],
+            "cards": [{ "id": "now", "name": "Now", "settings": [{ "key": "wind", "label": "Wind", "type": "checkbox", "default": true }] }]
+        }))
+        .unwrap()
+    }
+    async fn start(&mut self, ctx: &ModuleCtx) {
+        let values = serde_json::json!({ "temp": 18, "place": null, "hours": null, "days": [{ "name": "Mon", "high": 20 }, { "name": "Tue" }] });
+        ctx.data(serde_json::from_value(values).unwrap());
+    }
+    async fn handle(&mut self, _msg: HostMsg, _ctx: &ModuleCtx) -> anyhow::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn plugins_can_bring_card_types() {
+    let cfg = config(
+        r#"{ "version": 3, "columns": [ { "cards": [
+            { "type": "wx.now", "w": 2, "h": 2 },
+            { "type": "wx.other", "y": 2, "w": 1, "h": 1 },
+            { "type": "gone.now", "y": 3, "w": 1, "h": 1 } ] } ] }"#,
+    );
+    let (mut host, mut rx) = Host::start(&cfg, vec![Box::new(Weather)]).unwrap();
+    settle(&mut host, &mut rx).await;
+    let s = host.theme_state();
+    assert_eq!((&s["cards.count"], &s["card1.type"]), (&Value::from(1), &Value::from("wx.now")));
+    assert_eq!(s["card1.settings.wind"], Value::from(true), "defaults from the plugin's form");
+    assert_eq!(s["data.wx.temp"], Value::from(18));
+    assert_eq!(s["data.wx.place"], Value::from(""), "declared, but there's none");
+    assert_eq!(s["data.wx.hours"], Value::Rows(vec![]));
+    let Value::Rows(days) = &s["data.wx.days"] else { panic!("{:?}", s["data.wx.days"]) };
+    assert_eq!((&days[0]["high"], &days[1]["name"], &days[1]["number"]), (&Value::from(20), &Value::from("Tue"), &Value::from(2)));
+    let problems = host.problems().join("\n");
+    assert!(problems.contains("unknown card type \"wx.other\"") && problems.contains("\"gone\" isn't installed"), "{problems}");
+    let types: Vec<_> = lighthouse_actions::cards::plugin_card_types(&Weather.manifest()).collect();
+    assert_eq!((&*types[0].id, types[0].plugin.as_deref()), ("wx.now", Some("Weather")));
     host.shutdown().await;
 }
 

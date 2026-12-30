@@ -57,7 +57,7 @@
 use crate::cards;
 use crate::config::{self, Config, ControlConfig, SLOT_COLUMNS, SLOT_ROWS, WINDOW};
 use crate::feedback::{Feedback, List};
-use crate::manifest::{ActionManifest, FeedbackSpec, ModuleManifest, Slot, ValueSpec};
+use crate::manifest::{ActionManifest, DataKind, FeedbackSpec, ModuleManifest, Slot, ValueSpec};
 use crate::module::{self, ActionModule, BindingId, HostMsg, ModuleEvent, Running};
 use lighthouse_core::input::{Button, Dial, InputEvent, Light, Rgb};
 use lighthouse_core::theme::{State, Value};
@@ -90,6 +90,7 @@ pub const HOST_MODULE: &str = "lighthouse";
 /// The host's own actions, listed alongside module manifests (e.g. for the settings UI).
 pub fn host_manifest() -> ModuleManifest {
     ModuleManifest {
+        cards: vec![],
         data: vec![],
         id: HOST_MODULE.into(),
         name: "Lighthouse".into(),
@@ -409,6 +410,14 @@ impl Host {
         Ok((host, rx))
     }
 
+    /// A card type: one of Lighthouse's own, or a plugin's.
+    fn card_type(&self, id: &str) -> Option<cards::CardType> {
+        match id.split_once('.') {
+            None => cards::card_type(id),
+            Some((module, _)) => cards::plugin_card_types(&self.modules.get(module)?.manifest).find(|t| t.id == id),
+        }
+    }
+
     /// Put every column's cards on one grid, skipping (and reporting) cards that can't be shown.
     fn place_cards(&mut self, config: &Config) {
         let n = self.columns.len();
@@ -417,8 +426,13 @@ impl Host {
         for (i, col) in config.columns.iter().enumerate() {
             for (k, card) in col.cards().into_iter().enumerate() {
                 let where_ = format!("column {}, card {}", i + 1, k + 1);
-                let Some(kind) = cards::card_type(&card.kind) else {
-                    self.problems.push(format!("{where_}: unknown card type {:?}", card.kind));
+                let Some(kind) = self.card_type(&card.kind) else {
+                    self.problems.push(match card.kind.split_once('.') {
+                        Some((plugin, _)) if !self.modules.contains_key(plugin) => {
+                            format!("{where_}: a {} card, whose plugin {plugin:?} isn't installed or is switched off", card.kind)
+                        }
+                        _ => format!("{where_}: unknown card type {:?}", card.kind),
+                    });
                     continue;
                 };
                 let x = i * SLOT_COLUMNS as usize + card.x as usize;
@@ -1253,9 +1267,16 @@ impl Host {
             s.insert(format!("module.{module}.connected"), Value::from(st.connected));
             s.insert(format!("module.{module}.message"), Value::from(st.message.clone().unwrap_or_default()));
         }
+        // Declared values that aren't there (yet) are empty rather than missing, for plugins' cards.
+        for (id, m) in &self.modules {
+            for d in &m.manifest.data {
+                let none = if d.kind == DataKind::List { Value::Rows(vec![]) } else { Value::from("") };
+                s.insert(format!("data.{id}.{}", d.key), none);
+            }
+        }
         // Media frames only matter to media cards (and would redraw the screen on every frame).
         for (module, values) in self.data.iter().filter(|(m, _)| m.as_str() != "media") {
-            for (key, v) in values {
+            for (key, v) in values.iter().filter(|(_, v)| !v.is_null()) {
                 s.insert(format!("data.{module}.{key}"), json_value(v));
             }
         }
@@ -1515,7 +1536,7 @@ impl Host {
         if !name.is_empty() {
             return name;
         }
-        cards::card_type(&card.kind).map(|t| t.name.to_string()).unwrap_or_default()
+        self.card_type(&card.kind).map(|t| t.name.to_string()).unwrap_or_default()
     }
 
     /// A list card's rows, where its highlight is, and what to say when there are none.
@@ -1618,6 +1639,21 @@ fn json_value(v: &serde_json::Value) -> Value {
         serde_json::Value::Bool(b) => Value::from(*b),
         serde_json::Value::Number(n) => Value::from(n.as_f64().unwrap_or(0.0)),
         serde_json::Value::String(t) => Value::from(t.as_str()),
+        serde_json::Value::Null => Value::from(""),
+        serde_json::Value::Array(items) => Value::Rows(
+            items
+                .iter()
+                .enumerate()
+                .map(|(i, item)| {
+                    let mut row: State = match item {
+                        serde_json::Value::Object(o) => o.iter().map(|(k, v)| (k.clone(), json_value(v))).collect(),
+                        v => State::from([("value".into(), json_value(v))]),
+                    };
+                    row.insert("number".into(), Value::from(i as u32 + 1));
+                    row
+                })
+                .collect(),
+        ),
         other => Value::from(other.to_string()),
     }
 }

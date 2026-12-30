@@ -9,5 +9,6 @@
 pub mod device;
 pub mod frame;
 pub mod input;
+pub mod plugin_cards;
 pub mod render;
 pub mod theme;

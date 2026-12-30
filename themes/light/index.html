@@ -85,11 +85,17 @@
 
   Everything modules publish is also available outside cards, as data.<module>.<key>.
 
+  Plugins can bring cards of their own, with a type of PLUGIN.CARD (such as weather.current),
+  and their styles come before these. To restyle one, use its classes here, which all start
+  with the plugin's id: .weather-temp. To redraw it, add a template with its type as data-card.
+
   Blitz notes: write gradient hard stops with the position repeated (red 30%, #444 30%),
   and use flex gaps or padding instead of horizontal margins on inline elements.
 -->
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
+  /* The colours plugins' cards use, with --lh-accent on each card below. */
+  :root { --lh-text: #1d2333; --lh-muted: #687089; --lh-track: #e1e5ee; }
   html, body { width: 800px; height: 480px; overflow: hidden; background: #e9ecf2; }
   body {
     position: relative;
@@ -125,6 +131,7 @@
     --slot: 86.25px;
     --top: calc(52px - 38px * var(--card-tall));
     --row: calc((388px + 38px * var(--card-tall)) / 4);
+    --lh-accent: var(--c);
     left: calc(18px + var(--card-col0) * var(--col) + var(--card-half0) * var(--half));
     width: calc((var(--card-col1) - var(--card-col0)) * var(--col) + (var(--card-half1) - var(--card-half0)) * var(--half) + var(--slot));
     top: calc(var(--top) + var(--card-y) * (var(--row) + 8px));

@@ -1,14 +1,20 @@
 //! The card types a column's slots can hold (see [`crate::config::Card`]). The host fills
-//! each visible card's state; the theme draws it from a `<template data-card="TYPE">`.
+//! each visible card's state; the theme draws it from a `<template data-card="TYPE">`. Plugins
+//! add their own types ([`crate::manifest::CardSpec`]), named `<plugin>.<card>`.
 
+use crate::manifest::ModuleManifest;
 use serde::Serialize;
+use std::borrow::Cow;
 use serde_json::{Value, json};
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct CardType {
-    pub id: &'static str,
-    pub name: &'static str,
-    pub description: &'static str,
+    pub id: Cow<'static, str>,
+    pub name: Cow<'static, str>,
+    pub description: Cow<'static, str>,
+    /// The name of the plugin it comes from, if one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plugin: Option<String>,
     /// Size when added, in slots (across, down).
     pub default_size: (u8, u8),
     /// Smallest size the theme lays out properly.
@@ -42,9 +48,10 @@ fn label_field() -> Value {
 pub fn card_types() -> Vec<CardType> {
     vec![
         CardType {
-            id: "channel",
-            name: "Mackie channel",
-            description: "A DAW channel in Mackie Control mode: name, meter, fader, record arm, solo and mute.",
+            id: "channel".into(),
+            name: "Mackie channel".into(),
+            description: "A DAW channel in Mackie Control mode: name, meter, fader, record arm, solo and mute.".into(),
+            plugin: None,
             default_size: (2, 4),
             min_size: (2, 4),
             shows: Some("dial"),
@@ -53,9 +60,10 @@ pub fn card_types() -> Vec<CardType> {
             settings: vec![],
         },
         CardType {
-            id: "ring",
-            name: "Ring",
-            description: "A knob's value as a ring, with its label, and its text in the middle.",
+            id: "ring".into(),
+            name: "Ring".into(),
+            description: "A knob's value as a ring, with its label, and its text in the middle.".into(),
+            plugin: None,
             default_size: (2, 4),
             min_size: (2, 2),
             shows: Some("dial"),
@@ -64,9 +72,10 @@ pub fn card_types() -> Vec<CardType> {
             settings: vec![],
         },
         CardType {
-            id: "knob",
-            name: "Compact knob",
-            description: "A knob's label, value and a bar.",
+            id: "knob".into(),
+            name: "Compact knob".into(),
+            description: "A knob's label, value and a bar.".into(),
+            plugin: None,
             default_size: (2, 2),
             min_size: (2, 1),
             shows: Some("dial"),
@@ -75,9 +84,10 @@ pub fn card_types() -> Vec<CardType> {
             settings: vec![],
         },
         CardType {
-            id: "list",
-            name: "List",
-            description: "A list to choose from, such as OBS's scenes: turn its knob to scroll, press to pick.",
+            id: "list".into(),
+            name: "List".into(),
+            description: "A list to choose from, such as OBS's scenes: turn its knob to scroll, press to pick.".into(),
+            plugin: None,
             default_size: (2, 4),
             min_size: (2, 1),
             shows: Some("dial"),
@@ -86,9 +96,10 @@ pub fn card_types() -> Vec<CardType> {
             settings: vec![label_field()],
         },
         CardType {
-            id: "button",
-            name: "Button",
-            description: "A button's label and state, in its light's colour.",
+            id: "button".into(),
+            name: "Button".into(),
+            description: "A button's label and state, in its light's colour.".into(),
+            plugin: None,
             default_size: (1, 1),
             min_size: (1, 1),
             shows: Some("button"),
@@ -97,9 +108,10 @@ pub fn card_types() -> Vec<CardType> {
             settings: vec![],
         },
         CardType {
-            id: "value",
-            name: "Value",
-            description: "A value as text with its label, such as a scene name or a stream's time.",
+            id: "value".into(),
+            name: "Value".into(),
+            description: "A value as text with its label, such as a scene name or a stream's time.".into(),
+            plugin: None,
             default_size: (2, 1),
             min_size: (1, 1),
             shows: None,
@@ -108,9 +120,10 @@ pub fn card_types() -> Vec<CardType> {
             settings: vec![label_field()],
         },
         CardType {
-            id: "meter",
-            name: "Meter",
-            description: "A number as a ring or a bar, such as CPU use or a level.",
+            id: "meter".into(),
+            name: "Meter".into(),
+            description: "A number as a ring or a bar, such as CPU use or a level.".into(),
+            plugin: None,
             default_size: (2, 2),
             min_size: (1, 1),
             shows: None,
@@ -125,9 +138,10 @@ pub fn card_types() -> Vec<CardType> {
             ],
         },
         CardType {
-            id: "status",
-            name: "Status",
-            description: "On or off, in a colour of your choice, such as LIVE or REC.",
+            id: "status".into(),
+            name: "Status".into(),
+            description: "On or off, in a colour of your choice, such as LIVE or REC.".into(),
+            plugin: None,
             default_size: (1, 1),
             min_size: (1, 1),
             shows: None,
@@ -142,9 +156,10 @@ pub fn card_types() -> Vec<CardType> {
             ],
         },
         CardType {
-            id: "media",
-            name: "Media",
-            description: "A picture or animated GIF, a video (needs ffmpeg) or a YouTube link (needs yt-dlp and ffmpeg), looping.",
+            id: "media".into(),
+            name: "Media".into(),
+            description: "A picture or animated GIF, a video (needs ffmpeg) or a YouTube link (needs yt-dlp and ffmpeg), looping.".into(),
+            plugin: None,
             default_size: (2, 2),
             min_size: (1, 1),
             shows: None,
@@ -160,9 +175,10 @@ pub fn card_types() -> Vec<CardType> {
             ],
         },
         CardType {
-            id: "text",
-            name: "Text",
-            description: "Text you type, such as a label or a note.",
+            id: "text".into(),
+            name: "Text".into(),
+            description: "Text you type, such as a label or a note.".into(),
+            plugin: None,
             default_size: (2, 1),
             min_size: (1, 1),
             shows: None,
@@ -178,9 +194,10 @@ pub fn card_types() -> Vec<CardType> {
             ],
         },
         CardType {
-            id: "clock",
-            name: "Clock",
-            description: "The time, and optionally the date.",
+            id: "clock".into(),
+            name: "Clock".into(),
+            description: "The time, and optionally the date.".into(),
+            plugin: None,
             default_size: (2, 1),
             min_size: (2, 1),
             shows: None,
@@ -208,6 +225,22 @@ pub fn media_key(source: &str) -> String {
 
 pub fn card_type(id: &str) -> Option<CardType> {
     card_types().into_iter().find(|t| t.id == id)
+}
+
+/// The card types a plugin adds.
+pub fn plugin_card_types(m: &ModuleManifest) -> impl Iterator<Item = CardType> {
+    m.cards.iter().map(|c| CardType {
+        id: format!("{}.{}", m.id, c.id).into(),
+        name: c.name.clone().into(),
+        description: c.description.clone().into(),
+        plugin: Some(m.name.clone()),
+        default_size: c.default_size,
+        min_size: c.min_size,
+        shows: None,
+        picks: Picks::Nothing,
+        internal: false,
+        settings: c.settings.clone(),
+    })
 }
 
 /// A clock card's text for `now`: (time, AM/PM or empty, date).

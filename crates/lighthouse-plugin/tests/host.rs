@@ -72,6 +72,7 @@ impl Plugin for Counter {
 
 fn manifest() -> ModuleManifest {
     ModuleManifest {
+        cards: vec![],
         data: vec![serde_json::from_value(json!({ "key": "turns", "label": "Turns", "type": "number" })).unwrap()],
         id: "counter".into(),
         name: "Counter".into(),

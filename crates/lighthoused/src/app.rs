@@ -17,6 +17,7 @@ use lighthouse_actions::manifest::ModuleManifest;
 use lighthouse_actions::plugin::{self, PluginHandle, PluginSpec, PluginState};
 use lighthouse_actions::{ActionModule, Host, ModuleEvent};
 use lighthouse_core::frame::Frame;
+use lighthouse_core::plugin_cards::PluginCards;
 use lighthouse_system::SystemModule;
 use lighthouse_system::macros::MacroModule;
 use serde::Serialize;
@@ -138,6 +139,8 @@ pub struct MackieState {
 pub struct Plugins {
     /// The running plugins.
     pub handles: Vec<PluginHandle>,
+    /// What was found in the running plugins' folders, including their cards.
+    pub specs: Vec<PluginSpec>,
     /// Installed but switched off (the config's `disabled_plugins`): listed, not started.
     pub disabled: Vec<PluginSpec>,
     /// Where plugins from the catalog are installed: the user's plugins folder.
@@ -169,13 +172,18 @@ pub struct Shared {
     pub mackie: Mutex<Option<lighthouse_mackie::Link>>,
     /// The media cards' players, and their current frames for the renderer.
     pub media: Arc<crate::media::Media>,
+    /// Every image the screen can show: those frames, and plugins' pictures.
+    pub pictures: Arc<crate::pictures::Pictures>,
     /// Set by the Lighthouse app: brings up its settings window (`POST /api/show-window`,
     /// which a second copy of the app sends instead of starting).
     pub show_window: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
     /// Set by the Lighthouse app: passes `POST /api/update` requests to its updater.
     pub updater: Mutex<Option<Box<dyn Fn(UpdateRequest) + Send + Sync>>>,
-    /// The screen's theme, which the display loop draws with (switched by config saves).
+    /// The screen's theme with the plugins' cards, which the display loop draws with (switched
+    /// by config saves).
     pub theme: RwLock<Arc<lighthouse_core::theme::Theme>>,
+    /// What `theme` was made from: the theme itself, and the cards added to it.
+    look: Mutex<(Arc<lighthouse_core::theme::Theme>, Vec<PluginCards>)>,
     /// Where themes are found, and which one is loaded.
     pub themes: Mutex<crate::themes::Picker>,
     /// The settings API's key, new each time Lighthouse starts: every API request must carry
@@ -186,6 +194,8 @@ pub struct Shared {
 
 impl Default for Shared {
     fn default() -> Self {
+        let media = Arc::new(crate::media::Media::default());
+        let theme = Arc::new(lighthouse_core::theme::Theme::from_html(""));
         Shared {
             status: Default::default(),
             config: Default::default(),
@@ -195,10 +205,12 @@ impl Default for Shared {
             screen_on: AtomicBool::new(true),
             plugins: Default::default(),
             mackie: Default::default(),
-            media: Default::default(),
+            pictures: Arc::new(crate::pictures::Pictures::new(media.clone())),
+            media,
             show_window: Default::default(),
             updater: Default::default(),
-            theme: RwLock::new(Arc::new(lighthouse_core::theme::Theme::from_html(""))),
+            theme: RwLock::new(theme.clone()),
+            look: Mutex::new((theme, Vec::new())),
             themes: Mutex::new(crate::themes::Picker::new(Vec::new(), None)),
             key: new_key(),
         }
@@ -223,9 +235,29 @@ impl Shared {
     /// stays (and the problem is logged).
     pub fn apply_theme(&self, config: &Config) {
         match self.themes.lock().unwrap().pick(config) {
-            Ok(Some(theme)) => *self.theme.write().unwrap() = theme,
+            Ok(Some(theme)) => self.set_theme(theme),
             Ok(None) => {}
             Err(e) => warn!("{e:#}"),
+        }
+        self.apply_plugin_cards();
+    }
+
+    pub fn set_theme(&self, theme: Arc<lighthouse_core::theme::Theme>) {
+        let mut look = self.look.lock().unwrap();
+        *self.theme.write().unwrap() = Arc::new(theme.with_plugins(&look.1));
+        look.0 = theme;
+    }
+
+    /// Draw with the running plugins' cards, if they changed (which redraws the screen), and
+    /// look for pictures in their folders.
+    fn apply_plugin_cards(&self) {
+        let specs = self.plugins.read().unwrap().specs.clone();
+        self.pictures.set_plugins(specs.iter().map(|s| (s.manifest.id.clone(), s.dir.clone())).collect());
+        let cards: Vec<PluginCards> = specs.into_iter().filter_map(|s| s.cards).collect();
+        let mut look = self.look.lock().unwrap();
+        if look.1 != cards {
+            *self.theme.write().unwrap() = Arc::new(look.0.with_plugins(&cards));
+            look.1 = cards;
         }
     }
 }
@@ -259,6 +291,7 @@ impl App {
         for spec in plan_plugins(&config, &shared).start {
             launch_plugin(&config, &spec, &shared);
         }
+        shared.apply_plugin_cards();
         let (running, modules) = running_config(&config, &shared);
         let (host, events) = Host::start(&running, modules)?;
         shared.status.write().unwrap().model = remembered_model(&config_path).id().into();
@@ -555,7 +588,7 @@ struct PluginPlan {
 }
 
 /// Find the plugins in their folders and compare with what's running: new and re-enabled
-/// plugins start; removed and disabled ones stop; ones whose folder or version changed
+/// plugins start; removed and disabled ones stop; ones whose folder or `plugin.json` changed
 /// restart; the rest keep running. Updates the disabled list and the problems.
 fn plan_plugins(config: &Config, shared: &Shared) -> PluginPlan {
     let mut p = shared.plugins.write().unwrap();
@@ -563,6 +596,7 @@ fn plan_plugins(config: &Config, shared: &Shared) -> PluginPlan {
     let mut keep = Vec::new();
     let mut start = Vec::new();
     let mut disabled = Vec::new();
+    let mut running = Vec::new();
     for spec in specs {
         let id = spec.manifest.id.clone();
         if RESERVED_IDS.contains(&id.as_str()) {
@@ -573,8 +607,9 @@ fn plan_plugins(config: &Config, shared: &Shared) -> PluginPlan {
             disabled.push(spec);
             continue;
         }
+        running.push(spec.clone());
         match p.handles.iter().find(|h| h.id() == id) {
-            Some(h) if h.dir() == Some(spec.dir.as_path()) && h.manifest().version == spec.manifest.version => keep.push(h.clone()),
+            Some(h) if h.dir() == Some(spec.dir.as_path()) && *h.manifest() == spec.manifest => keep.push(h.clone()),
             _ => start.push(spec),
         }
     }
@@ -586,6 +621,7 @@ fn plan_plugins(config: &Config, shared: &Shared) -> PluginPlan {
         warn!("{problem}");
     }
     p.handles = keep;
+    p.specs = running;
     p.disabled = disabled;
     p.problems = problems;
     PluginPlan { start, stop }

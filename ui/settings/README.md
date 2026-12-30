@@ -65,6 +65,7 @@ keeps it for the tab, so reloading works, but a new run needs the new link. Open
   a key can't be pressed again before it's released. Keys are recorded only while the panel is
   recording: it reads the page's own key events, so nothing typed in other apps is seen. The
   **Play macro** action's `"options": "macros"` select lists the config's macros.
+- **Plugins' cards** are listed after Lighthouse's own in the layout editor, under the plugin's name.
 - **Live screen.** The device's screen updates about three times a second (`/api/frame.jpg`).
 - **Saving.** Every change is saved as you make it: the page sends the config to the daemon
   half a second after you stop changing things, and the daemon writes it to the config file

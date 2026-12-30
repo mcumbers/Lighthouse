@@ -948,7 +948,7 @@
         const w = Math.min(card.w, across - ax);
         const cells = [];
         for (let x = ax; x < ax + w; x++) for (let yy = y; yy < y + card.h; yy++) cells.push(x * 8 + yy);
-        const skipped = !cardType(card.type) ? "unknown type" : cells.some((c) => taken.has(c)) ? "overlaps another card" : null;
+        const skipped = !cardType(card.type) ? (card.type.includes(".") ? "its plugin is off or not installed" : "unknown type") : cells.some((c) => taken.has(c)) ? "overlaps another card" : null;
         if (!skipped) cells.forEach((c) => taken.add(c));
         out.push({ col, k, card, ax, y, w, h: card.h, skipped });
       }),
@@ -1255,12 +1255,25 @@
     toast(`There's no room on screen for a ${t.name.toLowerCase()} card (${t.min_size[0]}×${t.min_size[1]} slots). Make some, or scroll to other columns.`, true);
   }
 
+  /** The card types to choose from: [plugin name, types] for each plugin, after Lighthouse's own
+   *  (whose name is ""). */
+  function cardGroups(also) {
+    const groups = new Map([["", []]]);
+    for (const t of state.cardTypes) {
+      if (t.internal && t.id !== also) continue;
+      const plugin = t.plugin || "";
+      if (!groups.has(plugin)) groups.set(plugin, []);
+      groups.get(plugin).push(t);
+    }
+    return [...groups];
+  }
+
   function renderPalette() {
     const host = $("#card-palette");
+    const add = (t) =>
+      el("button", { type: "button", class: "ghost small", title: `${t.description} (${t.default_size[0]}×${t.default_size[1]} slots)`, textContent: `+ ${t.name}`, onclick: () => addCard(t.id) });
     host.replaceChildren(
-      ...state.cardTypes.filter((t) => !t.internal).map((t) =>
-        el("button", { type: "button", class: "ghost small", title: `${t.description} (${t.default_size[0]}×${t.default_size[1]} slots)`, textContent: `+ ${t.name}`, onclick: () => addCard(t.id) }),
-      ),
+      ...cardGroups().flatMap(([plugin, types]) => [plugin && el("span", { class: "palette-plugin", textContent: plugin }), ...types.map(add)].filter(Boolean)),
     );
   }
 
@@ -1286,7 +1299,10 @@
     );
 
     // Type: keeps the position, growing the card to the new type's smallest size if needed.
-    const typeSelect = el("select", {}, ...state.cardTypes.filter((t) => !t.internal || t.id === card.type).map((t) => el("option", { value: t.id, textContent: t.name })));
+    const typeSelect = el("select", {}, ...cardGroups(card.type).flatMap(([plugin, types]) => {
+      const options = types.map((t) => el("option", { value: t.id, textContent: t.name }));
+      return plugin ? [el("optgroup", { label: plugin }, ...options)] : options;
+    }));
     typeSelect.value = card.type;
     typeSelect.addEventListener("change", () => {
       const next = cardType(typeSelect.value);
@@ -1330,9 +1346,10 @@
       // Values modules publish (OBS's scene, timers, stats...), for the cards that take them.
       if (type.picks === "anything") {
         for (const m of state.manifests) {
-          if (!m.data?.length) continue;
+          const values = (m.data || []).filter((d) => d.type !== "list"); // lists are for the plugin's own cards
+          if (!values.length) continue;
           const group = el("optgroup", { label: m.name });
-          for (const d of m.data) group.append(el("option", { value: `data:${m.id}.${d.key}`, textContent: d.label }));
+          for (const d of values) group.append(el("option", { value: `data:${m.id}.${d.key}`, textContent: d.label }));
           select.append(group);
         }
         // A value from a module that isn't loaded: keep it selectable.
@@ -1865,10 +1882,11 @@
     await drawPlugins();
   }
 
-  /** The action catalogue changes when plugins come and go. */
+  /** The actions and card types change when plugins come and go. */
   async function reloadActions() {
     try {
-      state.manifests = await api("/api/actions");
+      [state.manifests, state.cardTypes] = await Promise.all([api("/api/actions"), api("/api/cards")]);
+      renderPalette();
       renderAll();
     } catch {
       /* the next load will catch up */

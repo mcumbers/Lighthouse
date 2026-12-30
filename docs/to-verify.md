@@ -90,3 +90,16 @@ the idle and playing cards.
 - [ ] macOS: recording Cmd shortcuts (macOS doesn't report other keys' release while Cmd is
       down, so they end with it), and playing after allowing Accessibility.
 - [ ] Linux: playing on Wayland and on X11.
+
+## Plugins' own cards, and the weather plugin
+
+Checked without the device: tests of the loading, the class names, the styles' order and the
+pictures; live renders in both themes with real weather; restyling from a theme; the layout editor
+and switching the plugin off and on in a browser.
+- [ ] Try the weather plugin from its repo (its README says how): set a place in the Plugins
+      panel, add Current weather and Forecast cards, and check them on the device's screen.
+- [ ] In a copy of a theme, add `.weather-temp { color: red; }` to its styles, choose it, and the
+      temperature turns red.
+- [ ] Turn the network off and on: the weather stays for up to two hours, then the card says "No
+      connection". It comes back by itself, also after the computer has slept.
+- [ ] After the plugin's first release: install it from the catalog on Windows, macOS and Linux.

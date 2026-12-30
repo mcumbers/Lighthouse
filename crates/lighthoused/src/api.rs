@@ -321,9 +321,12 @@ async fn midi_ports() -> Response {
         .into_response()
 }
 
-/// The card types the screen can show, with their sizes and settings forms.
-async fn cards() -> Response {
-    Json(lighthouse_actions::cards::card_types()).into_response()
+/// The card types the screen can show (Lighthouse's own, then plugins'), with their sizes and settings forms.
+async fn cards(State(api): State<Api>) -> Response {
+    use lighthouse_actions::cards::{card_types, plugin_card_types};
+    let mut types = card_types();
+    types.extend(api.shared.manifests.read().unwrap().iter().flat_map(plugin_card_types));
+    Json(types).into_response()
 }
 
 async fn actions(State(api): State<Api>) -> Response {
