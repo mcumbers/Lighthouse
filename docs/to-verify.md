@@ -63,8 +63,9 @@ and the OBS plugin against a stand-in OBS server.
 
 Checked without the device: tests of selecting, taking over, the timeout and the hold, and
 renders of both themes.
-- [ ] Bind a whole knob to Lighthouse → Select cards: turning moves the outline between the
-      cards on screen, skipping ones with nothing to operate (text, clock, media, values).
+- [ ] Bind a whole knob to Lighthouse → Select cards: turning moves the outline between all
+      the cards on screen. Pressing on one with nothing to operate (text, clock, media, values)
+      does nothing.
 - [ ] Pressing on a button's card does its press, and holding the knob holds it.
 - [ ] Pressing on a knob's card turns the violet outline orange; turning and short presses then work
       that card's control. The outline is easy to see, and the two colours easy to tell apart.

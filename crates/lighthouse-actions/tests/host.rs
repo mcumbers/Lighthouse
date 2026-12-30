@@ -876,8 +876,8 @@ async fn lists_scroll_in_the_host_and_send_the_picked_item() {
 
 // ---------- selecting cards (lighthouse.card_select) ----------
 
-/// Column 1: the selecting knob (its own card can't be selected) and a clock. Column 2: a
-/// dimmer above its button. Column 3: a knob that only presses. Column 5 is on the next page.
+/// Column 1: the selecting knob's own card and a clock, with nothing to operate. Column 2: a
+/// dimmer above its button. Column 3: a knob that only presses. Column 4: unbound. Column 5 is on the next page.
 fn card_select_config(alt: bool) -> Config {
     let select = r#"{ "knob": { "action": "lighthouse.card_select", "settings": { "timeout": 5 } } }"#;
     let dial = if alt { format!(r#"{{ "alt": {select} }}"#) } else { select.to_string() };
@@ -931,11 +931,22 @@ async fn a_knob_selects_cards_and_controls_the_one_it_picks() {
     settle(&mut host, &mut rx).await;
     let turn = |delta| InputEvent::DialTurned { dial: d(1), delta };
 
-    // Top to bottom, then the next column, and round again; what can't be operated is skipped.
-    assert_eq!(marked(&host), "2:knob");
-    let around: Vec<String> = (0..3).map(|_| { assert!(host.input(turn(1))); marked(&host) }).collect();
-    assert_eq!(around, ["2:button", "3:ring", "2:knob"]);
-    host.input(turn(-2));
+    // Top to bottom, then the next column, and round again, through every card.
+    assert_eq!(marked(&host), "1:ring");
+    let around: Vec<String> = (0..6).map(|_| { assert!(host.input(turn(1))); marked(&host) }).collect();
+    assert_eq!(around, ["1:clock", "2:knob", "2:button", "3:ring", "4:ring", "1:ring"]);
+
+    // Pressing on a card with nothing to operate does nothing, and turning goes on selecting.
+    for (card, name) in [("1:ring", "Select cards"), ("1:clock", "Clock")] {
+        assert_eq!((marked(&host).as_str(), &host.theme_state()["dial1.text"]), (card, &Value::from(name)));
+        host.input(knob(true));
+        assert_eq!((marked(&host).as_str(), host.deadline()), (card, None));
+        host.input(knob(false));
+        host.input(turn(1));
+    }
+    settle(&mut host, &mut rx).await;
+    assert_eq!(sent(&log), Vec::<String>::new());
+    host.input(turn(1));
     assert_eq!(marked(&host), "2:button");
     assert_eq!(host.theme_state()["dial1.text"], Value::from("Go"));
 
@@ -1003,7 +1014,7 @@ async fn cards_are_highlighted_only_while_a_knob_can_select_them() {
     settle(&mut host, &mut rx).await;
     assert_eq!(marked(&host), "");
     host.input(InputEvent::ButtonDown(Button::Mix));
-    assert_eq!(marked(&host), "2:knob", "it's this knob's alternate action");
+    assert_eq!(marked(&host), "1:ring", "it's this knob's alternate action");
     host.input(InputEvent::ButtonUp(Button::Mix));
     assert_eq!(marked(&host), "");
     host.shutdown().await;

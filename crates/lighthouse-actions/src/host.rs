@@ -39,9 +39,9 @@
 //! the knob gets the highlighted item as its text.
 //!
 //! **Selecting cards.** `lighthouse.card_select` (whole knob) turns one knob into a control for
-//! everything on screen. Turning it moves a highlight over the visible cards that show a bound
-//! control; cards with nothing to operate are skipped. Pressing it on a card that only has
-//! something to press does that press. On a card with something to turn, the knob takes over
+//! everything on screen. Turning it moves a highlight over the visible cards. Pressing it on a
+//! card that only has something to press does that press, and on one with nothing to operate (a
+//! clock, or this knob's own) does nothing. On a card with something to turn, the knob takes over
 //! that card's control: turns and short presses go there until [`CARD_EXIT_HOLD`] of holding it
 //! down, the binding's timeout without input, or the card or knob leaving the screen. So that holding to
 //! leave doesn't also press the control, a press there is passed on when the knob is let go.
@@ -80,6 +80,9 @@ pub const HIGHLIGHT_HOLDS: Duration = Duration::from_secs(10);
 pub const CARD_EXIT_HOLD: Duration = Duration::from_secs(3);
 /// How long a selected card stays controlled without input, unless the binding says otherwise.
 const CARD_TIMEOUT_SECS: u64 = 10;
+/// Whether selecting passes over cards with nothing to operate. Not a setting yet, but each
+/// binding carries its own value, so it can become one.
+const CARD_SKIP_INERT: bool = false;
 
 /// Id of the actions the host implements itself.
 pub const HOST_MODULE: &str = "lighthouse";
@@ -188,7 +191,7 @@ enum Target {
     /// `lighthouse.scroll_columns`.
     ScrollColumns,
     /// `lighthouse.card_select`.
-    CardSelect { timeout: Duration },
+    CardSelect { timeout: Duration, skip_inert: bool },
 }
 
 /// Where a `lighthouse.card_select` binding is.
@@ -574,16 +577,18 @@ impl Host {
         matches!(self.bindings.get(binding), Some(Target::CardSelect { .. }))
     }
 
-    /// The cards on screen that can be selected: column by column, each from the top.
-    fn selectable_cards(&self) -> Vec<usize> {
-        let mut cards: Vec<(usize, &PlacedCard)> = self.visible_cards().filter(|(_, c)| self.card_use(c).is_some()).collect();
+    /// The cards on screen that a selector can be on: column by column, each from the top.
+    fn selectable_cards(&self, selector: &BindingId) -> Vec<usize> {
+        let skip = matches!(self.bindings.get(selector), Some(Target::CardSelect { skip_inert: true, .. }));
+        let mut cards: Vec<(usize, &PlacedCard)> =
+            self.visible_cards().filter(|(_, c)| !skip || self.card_use(c).is_some()).collect();
         cards.sort_by_key(|(_, c)| (c.x / SLOT_COLUMNS as usize, c.y, c.x));
         cards.into_iter().map(|(i, _)| i).collect()
     }
 
     /// The card a selector is on, and whether it's controlling it.
     fn selected_card(&self, selector: &BindingId) -> Option<(usize, bool)> {
-        let cards = self.selectable_cards();
+        let cards = self.selectable_cards(selector);
         let state = self.selectors.get(selector);
         match state.and_then(|s| s.cursor).filter(|c| cards.contains(c)) {
             Some(c) => Some((c, state.is_some_and(|s| s.control.is_some()))),
@@ -618,7 +623,7 @@ impl Host {
             };
         }
         // Round and round: past the last card is the first.
-        let cards = self.selectable_cards();
+        let cards = self.selectable_cards(selector);
         let i = cards.iter().position(|c| *c == at).unwrap_or(0) as i64;
         let next = cards[(i + delta as i64).rem_euclid(cards.len() as i64) as usize];
         self.selectors.entry(selector.clone()).or_default().cursor = Some(next);
@@ -634,9 +639,9 @@ impl Host {
             return self.press(control, Some(target.clone()));
         }
         self.held.insert(control.clone(), None);
-        let Some((at, controlled)) = selected else { return false };
+        let (Some((at, controlled)), Some(_)) = (selected, action) else { return false };
         let timeout = match self.bindings.get(selector) {
-            Some(Target::CardSelect { timeout }) => *timeout,
+            Some(Target::CardSelect { timeout, .. }) => *timeout,
             _ => return false,
         };
         let state = self.selectors.entry(selector.clone()).or_default();
@@ -738,6 +743,7 @@ impl Host {
                             timeout: Duration::from_secs(
                                 b.settings.get("timeout").and_then(|v| v.as_u64()).unwrap_or(CARD_TIMEOUT_SECS).clamp(1, 300),
                             ),
+                            skip_inert: CARD_SKIP_INERT,
                         },
                         _ => Target::Screen,
                     },
@@ -1494,21 +1500,22 @@ impl Host {
         s.insert("cards.count".into(), Value::from(count));
     }
 
-    /// What a card that can be selected is called.
+    /// What a card is called: its label, what it shows, or else its type.
     fn card_name(&self, card: &PlacedCard) -> String {
         let own = card.settings.get("label").and_then(|l| l.as_str()).filter(|l| !l.trim().is_empty());
-        let label = match &card.shows {
-            CardShows::Column { index, button } => {
-                self.columns.get(*index).and_then(|c| if *button { c.button.label.as_ref() } else { c.dial.label.as_ref() })
-            }
-            CardShows::Global(id) => self.global.get(id).and_then(|l| l.label.as_ref()),
-            _ => None,
+        if let Some(own) = own {
+            return own.into();
+        }
+        let layout = match &card.shows {
+            CardShows::Column { index, button } => self.columns.get(*index).map(|c| if *button { &c.button } else { &c.dial }),
+            CardShows::Global(id) => self.global.get(id),
+            CardShows::Nothing | CardShows::Data(..) => None,
         };
-        let binding = match self.card_use(card) {
-            Some(CardUse::Press(b) | CardUse::Knob { turn: b, .. }) => Some(b),
-            None => None,
-        };
-        own.map(String::from).unwrap_or_else(|| self.describe(label, binding.as_ref()))
+        let name = layout.map(|l| self.describe(l.label.as_ref(), l.turn_target().or(l.press.as_ref()))).unwrap_or_default();
+        if !name.is_empty() {
+            return name;
+        }
+        cards::card_type(&card.kind).map(|t| t.name.to_string()).unwrap_or_default()
     }
 
     /// A list card's rows, where its highlight is, and what to say when there are none.
