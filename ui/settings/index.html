@@ -211,7 +211,7 @@
         <div id="editor-sections"><!-- one section per slot --></div>
 
         <div class="pin-row" id="editor-pin-row" hidden>
-          <label class="field check"><input type="checkbox" id="editor-pin"> <span id="editor-pin-text">Pin to this knob, whichever column is there</span></label>
+          <label class="field check"><input type="checkbox" class="pin" id="editor-pin"> <span id="editor-pin-text">Pin to this knob, whichever column is there</span></label>
           <p class="field-note">It stays put as you page and scroll, instead of the columns' own alternate actions here.</p>
         </div>
       </div>
@@ -242,7 +242,7 @@
           <datalist id="group-names"></datalist>
         </label>
         <div class="pin-row">
-          <label class="field check"><input type="checkbox" id="column-pin"> <span>Pin column</span></label>
+          <label class="field check"><input type="checkbox" class="pin" id="column-pin"> <span>Pin column</span></label>
           <p class="field-note" id="column-pin-note"></p>
         </div>
         <div class="column-actions">
@@ -305,7 +305,7 @@
           <small class="field-note">The first touch after that only wakes the screen; it doesn't change anything.</small>
         </label>
         <label class="field check">
-          <input type="checkbox" id="device-lights-off">
+          <input type="checkbox" role="switch" id="device-lights-off">
           <span>Turn the button lights off with the screen</span>
         </label>
         <label class="field">
@@ -378,7 +378,7 @@
         </section>
         <p class="field-note" id="updates-cant" hidden></p>
         <label class="field check">
-          <input type="checkbox" id="updates-auto">
+          <input type="checkbox" role="switch" id="updates-auto">
           <span>Check for updates automatically</span>
         </label>
         <p class="section-note">Lighthouse checks its GitHub releases once a day, and only

@@ -78,7 +78,7 @@ it's genuine, and restarts with it, with no installer to run or app to replace. 
 signed, and Lighthouse only installs ones signed by its developer. On Linux, the AppImage
 updates itself this way; for the `.deb`, install the new one.
 
-To stop the daily check, untick **Check for updates automatically** in that Updates dialog.
+To stop the daily check, turn off **Check for updates automatically** in that Updates dialog.
 
 To build it yourself, see [`docs/building.md`](docs/building.md).
 
@@ -96,8 +96,8 @@ You have as many **columns** of knobs and buttons as you like, and the page butt
 through them. Groups give columns a shared heading. Bind a button as **Alternate (hold)** to
 give every other control a second action while you hold it.
 
-Click a column's header and tick **Pin column** to keep it in place while the others page and
-scroll past (up to three). Alternate actions can be pinned too: tick **Pin to knob 1**, for
+Click a column's header, then the push pin by **Pin column**, to keep it in place while the others page and
+scroll past (up to three). Alternate actions can be pinned too: click **Pin to knob 1**, for
 example, when choosing one, and that knob does the same with Alternate held on every page.
 
 ### Keyboard macros

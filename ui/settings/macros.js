@@ -375,7 +375,7 @@ const LighthouseMacros = (() => {
       const range = el("input", { type: "range", min: 0, max: 100, step: 1, "aria-label": "Zoom" });
       const box = el("div", { class: "tl" }, scroll,
         el("div", { class: "tl-tools" },
-          el("label", { class: "check" }, el("input", { type: "checkbox", checked: ripple, onchange: (e) => (ripple = e.target.checked) }),
+          el("label", { class: "check" }, el("input", { type: "checkbox", role: "switch", checked: ripple, onchange: (e) => (ripple = e.target.checked) }),
             el("span", { textContent: "Move everything after it too" })),
           el("span", { class: "spacer" }),
           el("span", { textContent: `${m.keys.length} key${m.keys.length === 1 ? "" : "s"} · ${ms(lengthOf(m.keys))}` }),

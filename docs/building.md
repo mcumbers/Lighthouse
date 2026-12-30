@@ -183,7 +183,7 @@ The app updates itself from GitHub releases (`crates/lighthouse-app/src/updates.
 - About 30 seconds after starting, and then once a day, it fetches
   `https://github.com/mcumbers/Lighthouse/releases/latest/download/latest.json`: the newest
   published release's version, notes, and an update file and signature for each platform.
-  The config's `check_for_updates: false` (a checkbox in the settings window's Updates dialog)
+  The config's `check_for_updates: false` (a switch in the settings window's Updates dialog)
   turns the automatic checks off; checking from the tray menu or the dialog still works.
 - A newer version shows in the tray menu ("Update to Lighthouse 1.2.0"), as a banner in the
   settings window, and in its Updates dialog (from the version next to the logo), with the

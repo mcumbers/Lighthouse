@@ -108,11 +108,17 @@ and switching the plugin off and on in a browser.
 
 Checked without the device: tests of the scrolling, card fitting and routing; the settings window
 in a browser, with its live picture of the screen.
-- [ ] Click a column's header, tick **Pin column**, and page with the device's buttons: it stays,
+- [ ] Click a column's header, click **Pin column**, and page with the device's buttons: it stays,
       with its knob, button and cards, while the others move past in threes.
 - [ ] Next column and Scroll columns move the others by one around it.
 - [ ] A card across two columns narrows to one while the pinned column is between them, and goes
       back to full width when they're side by side.
-- [ ] On the Alternate layer, open a knob and tick **Pin to knob N**: holding Alternate gives the same
+- [ ] On the Alternate layer, open a knob and click **Pin to knob N**: holding Alternate gives the same
       action on every page, and the panel on the screen shows it. The same for a button and its light.
 - [ ] Unpinning brings each column's own alternate back.
+
+## Switches and push pins in the settings window
+
+Checked in a Chromium browser only.
+- [ ] In the app's own window on macOS and Linux (WebKit), yes/no settings show as switches, and
+      **Pin column** as a push pin: an outline when off, filled when on.

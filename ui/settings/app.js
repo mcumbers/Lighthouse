@@ -857,7 +857,7 @@
           }
           break;
         case "checkbox":
-          input = el("input", { type: "checkbox" });
+          input = el("input", { type: "checkbox", role: "switch" });
           input.checked = value ?? f.default ?? false;
           wrap.classList.add("check");
           wrap.append(input);
@@ -2105,7 +2105,7 @@
       stateNode.classList.add("off");
       stateNode.lastChild.textContent = "Switched off: not running";
     }
-    const toggle = el("input", { type: "checkbox", checked: p.enabled, "aria-label": `${p.name} on` });
+    const toggle = el("input", { type: "checkbox", role: "switch", checked: p.enabled, "aria-label": `${p.name} on` });
     toggle.addEventListener("change", () => {
       toggle.disabled = true;
       setPluginEnabled(p, toggle.checked);

@@ -16,6 +16,8 @@
   --knob-face: #3a3f49;
 
   --radius: 10px;
+  --pin-empty: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 3.5h6M10 3.5v6L6.5 13v1.5h11V13L14 9.5v-6M12 14.5V21'/%3E%3C/svg%3E");
+  --pin-filled: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23000' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 3.5h6M10 3.5v6L6.5 13v1.5h11V13L14 9.5v-6M12 14.5V21'/%3E%3C/svg%3E");
   --font: "Segoe UI", system-ui, -apple-system, sans-serif;
   --mono: "Cascadia Mono", "SF Mono", Consolas, monospace;
 }
@@ -437,10 +439,12 @@ body.offline-mode .layout { opacity: 0.45; pointer-events: none; }
 }
 .slot-head .slot-name { color: var(--muted); white-space: nowrap; }
 .slot-head .slot-group { color: var(--accent); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.slot-head.pinned { border-color: var(--accent); }
-.slot-head.pinned .slot-name::before {
-  content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%;
-  background: var(--accent); vertical-align: 1px;
+/* The pin sticks out of the corner, so the group's name keeps its room. */
+.slot-head.pinned { position: relative; border-color: var(--accent); }
+.slot-head.pinned::before {
+  content: ""; position: absolute; right: -8px; top: -11px; width: 18px; height: 18px; transform: rotate(25deg);
+  background: var(--accent);
+  -webkit-mask: var(--pin-filled) center / contain no-repeat; mask: var(--pin-filled) center / contain no-repeat;
 }
 .pin-row { margin: 4px 0 14px; }
 .pin-row .field-note { margin: 4px 0 0; }
@@ -532,7 +536,34 @@ body.alt-layer .device { outline: 2px dashed rgba(255, 140, 26, 0.45); outline-o
 .dynamic-row select { flex: 1; min-width: 0; }
 .module-note { margin: 0; font-size: 12px; color: var(--danger); }
 .field.check { flex-direction: row; align-items: center; gap: 8px; }
-.field.check input { width: auto; }
+.field.check > input { order: -1; }
+/* Every checkbox is drawn as a switch, or as a push pin with class "pin". */
+input[type="checkbox"] {
+  -webkit-appearance: none; appearance: none; flex: none; position: relative; margin: 0; padding: 0;
+  width: 36px; height: 20px; border: 2px solid var(--muted); border-radius: 10px;
+  background: var(--surface-2); cursor: pointer; transition: background 0.15s, border-color 0.15s;
+}
+input[type="checkbox"]::before {
+  content: ""; position: absolute; left: 3px; top: 3px; width: 10px; height: 10px; border-radius: 50%;
+  background: var(--muted); transition: transform 0.15s, background 0.15s;
+}
+input[type="checkbox"]:hover { border-color: var(--text); }
+input[type="checkbox"]:checked { background: var(--accent); border-color: var(--accent); }
+input[type="checkbox"]:checked::before { background: #fff; transform: translateX(16px) scale(1.4); }
+input[type="checkbox"]:disabled { opacity: 0.5; cursor: not-allowed; }
+input[type="checkbox"].pin { width: 26px; height: 26px; border: 0; border-radius: 6px; background: transparent; }
+input[type="checkbox"].pin:hover { background: var(--surface-2); }
+input[type="checkbox"].pin::before {
+  left: 2px; top: 2px; width: 22px; height: 22px; border-radius: 0; transform: rotate(35deg);
+  -webkit-mask: var(--pin-empty) center / contain no-repeat; mask: var(--pin-empty) center / contain no-repeat;
+}
+input[type="checkbox"].pin:checked::before {
+  background: var(--accent); transform: none;
+  -webkit-mask-image: var(--pin-filled); mask-image: var(--pin-filled);
+}
+@media (prefers-reduced-motion: reduce) {
+  input[type="checkbox"], input[type="checkbox"]::before { transition: none; }
+}
 .colour-row { display: flex; align-items: center; gap: 8px; }
 .colour-row input[type="color"] { width: 48px; height: 30px; padding: 2px; }
 
