@@ -55,11 +55,11 @@
     <section class="device-area" aria-label="Device preview">
       <div class="toolbar">
         <div class="nav" role="group" aria-label="Columns shown">
-          <button type="button" class="ghost small" id="nav-page-prev" title="Previous four columns" aria-label="Previous four columns">&#9664;&#9664;</button>
+          <button type="button" class="ghost small" id="nav-page-prev" title="Previous page of columns" aria-label="Previous page of columns">&#9664;&#9664;</button>
           <button type="button" class="ghost small" id="nav-col-prev" title="Previous column" aria-label="Previous column">&#9664;</button>
           <span class="nav-text" id="nav-text">Columns</span>
           <button type="button" class="ghost small" id="nav-col-next" title="Next column" aria-label="Next column">&#9654;</button>
-          <button type="button" class="ghost small" id="nav-page-next" title="Next four columns" aria-label="Next four columns">&#9654;&#9654;</button>
+          <button type="button" class="ghost small" id="nav-page-next" title="Next page of columns" aria-label="Next page of columns">&#9654;&#9654;</button>
           <button type="button" class="ghost small" id="add-column">+ Column</button>
         </div>
         <div class="layer-control">
@@ -208,6 +208,11 @@
         </div>
 
         <div id="editor-sections"><!-- one section per slot --></div>
+
+        <div class="pin-row" id="editor-pin-row" hidden>
+          <label class="field check"><input type="checkbox" id="editor-pin"> <span id="editor-pin-text">Pin to this knob, whichever column is there</span></label>
+          <p class="field-note">It stays put as you page and scroll, instead of the columns' own alternate actions here.</p>
+        </div>
       </div>
 
       <footer class="dialog-foot">
@@ -235,6 +240,10 @@
           <input type="text" id="column-group" maxlength="24" list="group-names" placeholder="e.g. Desk">
           <datalist id="group-names"></datalist>
         </label>
+        <div class="pin-row">
+          <label class="field check"><input type="checkbox" id="column-pin"> <span>Pin column</span></label>
+          <p class="field-note" id="column-pin-note"></p>
+        </div>
         <div class="column-actions">
           <button type="button" class="ghost" id="column-move-left">&#9664; Move left</button>
           <button type="button" class="ghost" id="column-move-right">Move right &#9654;</button>

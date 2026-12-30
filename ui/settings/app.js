@@ -9,7 +9,7 @@
 //   GET /api/cards      card types for the screen: sizes, what they show, settings form
 //   GET /api/midi-ports MIDI inputs and outputs, for Mackie Control mode
 //   GET /api/config     the bindings config (version 3: columns + global buttons, alt layers)
-//   PUT /api/view       scroll the device: { offset }
+//   PUT /api/view       scroll the device: { offset }, counting only columns that aren't pinned
 //   PUT /api/config     save and apply; returns { problems }
 //   GET /api/frame.jpg  the latest screen image
 //   GET /api/plugins    plugins: settings forms, saved values, which secrets are set, state
@@ -67,7 +67,7 @@
     saved: "", // JSON of the config the daemon has
     status: null,
     online: false,
-    offset: 0, // leftmost visible column (follows the device)
+    offset: 0, // how far the columns that aren't pinned are scrolled (follows the device)
     layer: "normal", // "normal" or "alt"
     editing: null, // control id open in the editor
     cardTypes: [], // from /api/cards
@@ -266,13 +266,53 @@
   const WINDOW = 4;
   const GLOBAL = ["mix", "page_left", "page_right"];
   const columns = () => (state.config.columns ??= []);
-  const maxOffset = () => Math.max(1, Math.ceil(columns().length / WINDOW)) * WINDOW - WINDOW;
 
-  /** Column index shown in a slot: dial3/mute3 -> offset + 2. Null for global controls. */
+  /** Which columns are pinned and how the rest scroll, as the daemon works it out: `pins` is each
+   *  column's pinned place (0-3) or null, `scrolling` the other columns, `free` the places they
+   *  scroll through (always at least one). */
+  function strip() {
+    const free = [0, 1, 2, 3];
+    const pins = columns().map((c) => {
+      const at = free.indexOf(c.pin - 1);
+      return at < 0 || free.length === 1 ? null : free.splice(at, 1)[0];
+    });
+    return { pins, free, scrolling: pins.flatMap((p, i) => (p === null ? [i] : [])) };
+  }
+  const isPinned = (i) => (strip().pins[i] ?? null) !== null;
+  const pageSize = () => strip().free.length;
+  const maxOffset = () => {
+    const { free, scrolling } = strip();
+    return (Math.max(1, Math.ceil(scrolling.length / free.length)) - 1) * free.length;
+  };
+
+  /** The column in each of the four places. An empty place has the index a new column would get. */
+  function places() {
+    const { pins, free, scrolling } = strip();
+    const out = [];
+    pins.forEach((p, i) => p !== null && (out[p] = i));
+    free.forEach((p, k) => {
+      const at = state.offset + k;
+      out[p] = scrolling[at] ?? columns().length + at - scrolling.length;
+    });
+    return out;
+  }
+
+  /** Whether a column and the next are always side by side when both show, so a card can cover both. */
+  function joined(i) {
+    const { pins } = strip();
+    if (i + 1 >= pins.length) return false;
+    return pins[i] === null ? pins[i + 1] === null : pins[i + 1] === pins[i] + 1;
+  }
+
+  /** Column index shown in a control's place (dial3/mute3: the third). Null for global controls. */
   function columnIndex(control) {
     const m = /^(dial|mute)(\d)$/.exec(control);
-    return m ? state.offset + Number(m[2]) - 1 : null;
+    return m ? places()[Number(m[2]) - 1] : null;
   }
+
+  /** A knob or button's name in `pinned_alt`. Null for global controls, which never move. */
+  const pinKey = (control) => (columnIndex(control) === null ? null : control.replace("mute", "button"));
+  const pinnedAlt = (control) => state.config.pinned_alt?.[pinKey(control)];
 
   /** The config object holding a control's bindings (created on demand when `create`). */
   function home(control, create = false) {
@@ -293,7 +333,8 @@
   /** The control's config in the current layer (may be undefined). */
   function controlCfg(control, layer = state.layer) {
     const base = home(control);
-    return layer === "alt" ? base?.alt : base;
+    if (layer !== "alt") return base;
+    return isAltButton(base) ? undefined : pinnedAlt(control) ?? base?.alt;
   }
 
   function effective(control, layer = state.layer) {
@@ -403,6 +444,14 @@
   // ---------- columns: navigation and the column strip ----------
 
   /** Scroll the editor and the device to `offset` (clamped). */
+  /** Scroll as little as possible to show column `i`: not at all, or to the page it's on. */
+  function showColumn(i) {
+    const { free, scrolling } = strip();
+    const at = scrolling.indexOf(i);
+    const showing = at < 0 || (at >= state.offset && at < state.offset + free.length);
+    scrollTo(showing ? state.offset : at - (at % free.length));
+  }
+
   async function scrollTo(offset) {
     const next = Math.max(0, Math.min(offset, maxOffset()));
     state.offset = next;
@@ -419,14 +468,15 @@
   function renderTabs() {
     if (!state.config) return;
     const n = columns().length;
-    const first = n ? state.offset + 1 : 0;
-    const last = Math.min(state.offset + WINDOW, n);
-    $("#nav-text").textContent = n ? `Columns ${first}–${Math.max(first, last)} of ${n}` : "No columns yet";
+    const pinned = n - strip().scrolling.length;
+    const showing = strip().scrolling.slice(state.offset, state.offset + pageSize());
+    const range = showing.length ? `${showing.length > 1 ? `Columns ${showing[0] + 1}–${showing.at(-1) + 1}` : `Column ${showing[0] + 1}`} of ${n}` : `${n} columns`;
+    $("#nav-text").textContent = n ? range + (pinned ? ` · ${pinned} pinned` : "") : "No columns yet";
     $("#nav-page-prev").disabled = $("#nav-col-prev").disabled = state.offset === 0;
     $("#nav-page-next").disabled = $("#nav-col-next").disabled = state.offset >= maxOffset();
 
-    const strip = $("#column-strip");
-    if (needsDrawing(strip, state.offset)) drawStrip(strip);
+    const heads = $("#column-strip");
+    if (needsDrawing(heads, state.offset)) drawStrip(heads);
 
     document.querySelectorAll(".layer").forEach((b) => {
       const on = b.dataset.layer === state.layer;
@@ -444,15 +494,15 @@
     document.body.classList.toggle("alt-layer", state.layer === "alt");
   }
 
-  function drawStrip(strip) {
-    strip.innerHTML = "";
+  function drawStrip(heads) {
+    heads.innerHTML = "";
     const slots = el("div", { class: "slots" });
-    for (let s = 0; s < WINDOW; s++) {
-      const i = state.offset + s;
+    for (const i of places()) {
       const col = columns()[i];
       if (col) {
+        const pinned = isPinned(i);
         slots.append(
-          el("button", { type: "button", class: "slot-head", title: "Edit column", onclick: () => openColumn(i) },
+          el("button", { type: "button", class: `slot-head${pinned ? " pinned" : ""}`, title: pinned ? "Edit column (pinned here)" : "Edit column", onclick: () => openColumn(i) },
             el("span", { class: "slot-name", textContent: `Column ${i + 1}` }),
             el("span", { class: "slot-group", textContent: col.group || "" })),
         );
@@ -460,12 +510,12 @@
         slots.append(el("button", { type: "button", class: "slot-head empty", textContent: "+ Add column", onclick: () => addColumn() }));
       }
     }
-    strip.append(slots, el("span", { class: "spacer-cell" }));
+    heads.append(slots, el("span", { class: "spacer-cell" }));
   }
 
   function addColumn() {
     columns().push({});
-    scrollTo(Math.floor((columns().length - 1) / WINDOW) * WINDOW);
+    showColumn(columns().length - 1);
   }
 
   // Column editor: group, move, insert, delete.
@@ -477,20 +527,48 @@
     $("#column-group").value = columns()[i].group || "";
     const groups = [...new Set(columns().map((c) => c.group).filter(Boolean))];
     $("#group-names").replaceChildren(...groups.map((g) => el("option", { value: g })));
-    $("#column-move-left").disabled = i === 0;
-    $("#column-move-right").disabled = i >= columns().length - 1;
+    drawColumnActions(i);
     columnDialog.showModal();
   }
+
+  function drawColumnActions(i) {
+    const { pins, free, scrolling } = strip();
+    const pinned = pins[i] !== null;
+    const at = scrolling.indexOf(i);
+    $("#column-pin").checked = pinned;
+    $("#column-pin").disabled = !pinned && free.length === 1;
+    $("#column-pin-note").textContent = pinned
+      ? `Always in place ${pins[i] + 1}. The other columns page and scroll through the places left.`
+      : free.length === 1
+        ? "Three columns are pinned already. One place has to be left for the others."
+        : "It stays in this place while the other columns page and scroll.";
+    $("#column-move-left").disabled = pinned ? pins[i] === 0 : at === 0;
+    $("#column-move-right").disabled = pinned ? pins[i] === WINDOW - 1 : at === scrolling.length - 1;
+    // Next to a pinned column on the device isn't next to it in the order.
+    $("#column-insert-before").disabled = $("#column-insert-after").disabled = pinned;
+  }
+
+  $("#column-pin").addEventListener("change", (e) => {
+    const i = Number(columnDialog.dataset.index);
+    const place = places().indexOf(i);
+    if (e.target.checked) {
+      if (place < 0) return;
+      columns()[i].pin = place + 1;
+      // The others stay where they are.
+      scrollTo(state.offset);
+    } else {
+      delete columns()[i].pin;
+      showColumn(i);
+    }
+    drawColumnActions(i);
+  });
 
   function columnChange(fn) {
     const i = Number(columnDialog.dataset.index);
     const next = fn(i);
     columnDialog.close();
-    if (next !== undefined && (next < state.offset || next >= state.offset + WINDOW)) {
-      scrollTo(Math.max(0, next - (next % WINDOW)));
-    } else {
-      renderAll();
-    }
+    if (next !== undefined) showColumn(next);
+    else renderAll();
   }
 
   $("#column-group").addEventListener("input", () => {
@@ -500,22 +578,24 @@
     else delete col.group;
     renderAll();
   });
-  $("#column-move-left").addEventListener("click", () =>
-    columnChange((i) => {
-      const c = columns();
-      [c[i - 1], c[i]] = [c[i], c[i - 1]];
-      remapCardColumns((j) => (j === i ? i - 1 : j === i - 1 ? i : j));
-      return i - 1;
-    }),
-  );
-  $("#column-move-right").addEventListener("click", () =>
-    columnChange((i) => {
-      const c = columns();
-      [c[i + 1], c[i]] = [c[i], c[i + 1]];
-      remapCardColumns((j) => (j === i ? i + 1 : j === i + 1 ? i : j));
-      return i + 1;
-    }),
-  );
+  /** Move column `i` one place: a pinned one on the device, any other among those that scroll. */
+  function moveColumn(i, by) {
+    const c = columns();
+    const { pins, scrolling } = strip();
+    if (pins[i] !== null) {
+      const place = pins[i] + by;
+      const other = pins.indexOf(place);
+      if (other >= 0) c[other].pin = pins[i] + 1;
+      c[i].pin = place + 1;
+      return i;
+    }
+    const to = scrolling[scrolling.indexOf(i) + by];
+    [c[to], c[i]] = [c[i], c[to]];
+    remapCardColumns((j) => (j === i ? to : j === to ? i : j));
+    return to;
+  }
+  $("#column-move-left").addEventListener("click", () => columnChange((i) => moveColumn(i, -1)));
+  $("#column-move-right").addEventListener("click", () => columnChange((i) => moveColumn(i, 1)));
   $("#column-insert-before").addEventListener("click", () =>
     columnChange((i) => {
       columns().splice(i, 0, { ...(columns()[i].group ? { group: columns()[i].group } : {}) });
@@ -546,8 +626,8 @@
     if (e.target === columnDialog) columnDialog.close();
   });
 
-  $("#nav-page-prev").addEventListener("click", () => scrollTo(state.offset - WINDOW));
-  $("#nav-page-next").addEventListener("click", () => scrollTo(state.offset + WINDOW));
+  $("#nav-page-prev").addEventListener("click", () => scrollTo(state.offset - pageSize()));
+  $("#nav-page-next").addEventListener("click", () => scrollTo(state.offset + pageSize()));
   $("#nav-col-prev").addEventListener("click", () => scrollTo(state.offset - 1));
   $("#nav-col-next").addEventListener("click", () => scrollTo(state.offset + 1));
   $("#add-column").addEventListener("click", addColumn);
@@ -605,6 +685,7 @@
       if (isHoldOnAltLayer(control.id)) detail.append(el("div", { class: "m-inherited", textContent: "Alternate (hold) button: no alternate actions" }));
       else if (!rows.length) detail.append(el("div", { textContent: state.layer === "alt" ? "No alternate" : "Not mapped" }));
       if (inherited && rows.length) detail.append(el("div", { class: "m-inherited", textContent: "From All pages" }));
+      if (state.layer === "alt" && cfg && cfg === pinnedAlt(control.id)) detail.append(el("div", { class: "m-inherited", textContent: "Pinned: the same in every column" }));
       const spoken = `${control.name}: ${rows.map(([s, b]) => `${s} ${summary(b)}`).join("; ") || "not mapped"}`;
       list.append(
         el("li", {},
@@ -619,6 +700,10 @@
     // Card problems already read as words: "column 1, card 3" -> "Column 1 · card 3".
     const card = /^column (\d+), card (\d+)$/.exec(id);
     if (card) return `Column ${card[1]} · card ${card[2]}`;
+    if (/^column \d+$/.test(id)) return id.replace("c", "C");
+    // "p1.button.alt.press": pinned to the second button.
+    const pin = /^p(\d)\.(dial|button)\.alt\.(\w+)$/.exec(id);
+    if (pin) return `${pin[2] === "dial" ? "Knob" : "Button"} ${Number(pin[1]) + 1} · pinned alternate ${pin[3]}`;
     if (!/^(c\d+|g)\./.test(id)) return id;
     const [scope, control, ...rest] = id.split(".");
     const slot = rest.join(" ").replace("alt", "alternate");
@@ -646,30 +731,53 @@
 
   function openEditor(control) {
     if (!state.config) return;
-    state.editing = control;
+    state.editing = editor.dataset.control = control;
     const c = controlById[control];
     const { cfg, inherited } = effective(control);
     const own = controlCfg(control);
     const i = columnIndex(control);
 
     $("#editor-kind").textContent = `${c.kind === "knob" ? "Knob" : "Button"}${state.layer === "alt" ? " · alternate" : ""}`;
-    $("#editor-title").textContent =
-      i === null ? c.name : `Column ${i + 1}${columns()[i]?.group ? ` · ${columns()[i].group}` : ""} · ${c.kind === "knob" ? "knob" : "button"}`;
+    // Alternate actions can stay on a knob or button. (A pinned column's stay there anyway.)
+    const pinned = state.layer === "alt" && i !== null && !!pinnedAlt(control);
+    $("#editor-pin").checked = pinned;
+    $("#editor-pin-row").hidden = state.layer !== "alt" || i === null || (isPinned(i) && !pinned);
+    $("#editor-pin-text").textContent = `Pin to ${c.name.toLowerCase()}, whichever column is there`;
+    drawEditorTitle();
     const note = $("#editor-inherited");
     note.hidden = !(inherited && !own);
     if (!note.hidden) {
       const what = bindings(cfg, control).map(([, b]) => summary(b)).join(", ");
       note.textContent = `This page currently uses the All pages binding (${what}). Setting it here overrides that on this page only.`;
     }
-    const working = structuredClone(own || {});
-    $("#editor-label").value = working.label || "";
     $("#knob-mode").hidden = c.kind !== "knob";
-    $(`#knob-mode input[value="${working.knob ? "knob" : "separate"}"]`).checked = true;
-    editor.dataset.control = control;
-    drawSections(working);
+    fillEditor(own || {});
     renderDevice();
     editor.showModal();
   }
+
+  function fillEditor(cfg) {
+    const working = structuredClone(cfg);
+    $("#editor-label").value = working.label || "";
+    $(`#knob-mode input[value="${working.knob ? "knob" : "separate"}"]`).checked = true;
+    drawSections(working);
+  }
+
+  function drawEditorTitle() {
+    const c = controlById[editor.dataset.control];
+    const i = columnIndex(c.id);
+    $("#editor-title").textContent =
+      i === null || $("#editor-pin").checked
+        ? c.name
+        : `Column ${i + 1}${columns()[i]?.group ? ` · ${columns()[i].group}` : ""} · ${c.kind === "knob" ? "knob" : "button"}`;
+  }
+
+  $("#editor-pin").addEventListener("change", (e) => {
+    drawEditorTitle();
+    // Unpinned: this column's own alternate comes back, if it has one. If not, it gets this one.
+    const own = home(editor.dataset.control)?.alt;
+    if (!e.target.checked && own && pinnedAlt(editor.dataset.control)) fillEditor(own);
+  });
 
   function drawSections(working) {
     const c = controlById[editor.dataset.control];
@@ -885,6 +993,20 @@
 
   function commitEditor(value) {
     const control = editor.dataset.control;
+    if (state.layer === "alt" && pinKey(control)) {
+      const pins = (state.config.pinned_alt ??= {});
+      const pin = $("#editor-pin").checked;
+      const was = pins[pinKey(control)];
+      if (pin && Object.keys(value).length) pins[pinKey(control)] = value;
+      else delete pins[pinKey(control)];
+      if (!Object.keys(pins).length) delete state.config.pinned_alt;
+      if (pin) {
+        // Newly pinned, it moves there from this column. Other columns' own are only covered.
+        const own = home(control);
+        if (own && !was) delete own.alt;
+        return tidy(control);
+      }
+    }
     const base = home(control, true);
     if (state.layer === "alt") {
       if (Object.keys(value).length) base.alt = value;
@@ -962,7 +1084,10 @@
       cardsOf(col).forEach((card, k) => {
         const ax = col * SLOTS_ACROSS + (card.x || 0);
         const y = card.y || 0;
-        const w = Math.min(card.w, across - ax);
+        // Columns that can be apart on the device can't share a card.
+        let last = col;
+        while (joined(last)) last++;
+        const w = Math.min(card.w, across - ax, (last + 1) * SLOTS_ACROSS - ax);
         const cells = [];
         for (let x = ax; x < ax + w; x++) for (let yy = y; yy < y + card.h; yy++) cells.push(x * 8 + yy);
         const skipped = !cardType(card.type) ? (card.type.includes(".") ? "its plugin is off or not installed" : "unknown type") : cells.some((c) => taken.has(c)) ? "overlaps another card" : null;
@@ -975,6 +1100,7 @@
 
   function isFree(placed, ax, y, w, h, ignore) {
     if (ax < 0 || y < 0 || ax + w > columns().length * SLOTS_ACROSS || y + h > SLOTS_DOWN) return false;
+    for (let c = Math.floor(ax / SLOTS_ACROSS); c < Math.floor((ax + w - 1) / SLOTS_ACROSS); c++) if (!joined(c)) return false;
     return !placed.some(
       (p) => !p.skipped && !(ignore && p.col === ignore.col && p.k === ignore.k) &&
         p.ax < ax + w && ax < p.ax + p.w && p.y < y + h && y < p.y + p.h,
@@ -984,14 +1110,37 @@
   /** The free position nearest (ax, y) that's at least partly on screen, or null. */
   function nearestFree(placed, ax, y, w, h, ignore) {
     if (isFree(placed, ax, y, w, h, ignore)) return { ax, y };
-    const left = state.offset * SLOTS_ACROSS;
+    const want = onScreen(ax, w)?.x ?? 0;
     let best = null;
     let bestD = Infinity;
-    for (let x = Math.max(0, left - w + 1); x < left + WINDOW * SLOTS_ACROSS; x++) {
+    for (let x = 0; x + w <= columns().length * SLOTS_ACROSS; x++) {
+      const at = onScreen(x, w);
+      if (!at) continue;
       for (let yy = 0; yy + h <= SLOTS_DOWN; yy++) {
-        const d = Math.abs(x - ax) + Math.abs(yy - y);
+        const d = Math.abs(at.x - want) + Math.abs(yy - y);
         if (d < bestD && isFree(placed, x, yy, w, h, ignore)) [best, bestD] = [{ ax: x, y: yy }, d];
       }
+    }
+    return best;
+  }
+
+  /** Where a card at `ax` shows, as the daemon works it out: `x` in slots from the screen's left
+   *  edge and its width there, or null. It can run off the screen's edges but not under a pinned column: one
+   *  that would split it leaves the widest part. `from` is the card's slot at `x`. */
+  function onScreen(ax, w) {
+    const at = places();
+    const [first, last] = [Math.floor(ax / SLOTS_ACROSS), Math.floor((ax + w - 1) / SLOTS_ACROSS)];
+    const covers = (c) => c >= first && c <= last;
+    let best = null;
+    for (let s = 0; s < WINDOW; s++) {
+      if (!covers(at[s])) continue;
+      const start = s;
+      while (s + 1 < WINDOW && at[s + 1] === at[s] + 1 && covers(at[s + 1])) s++;
+      const from = start === 0 ? ax : Math.max(ax, at[start] * SLOTS_ACROSS);
+      const to = s === WINDOW - 1 ? ax + w : Math.min(ax + w, (at[s] + 1) * SLOTS_ACROSS);
+      const part = { x: start * SLOTS_ACROSS + from - at[start] * SLOTS_ACROSS, w: to - from, from };
+      part.shown = Math.min(part.x + part.w, WINDOW * SLOTS_ACROSS) - Math.max(0, part.x);
+      if (part.shown > 0 && part.shown > (best?.shown ?? 0)) best = part;
     }
     return best;
   }
@@ -1018,7 +1167,8 @@
   }
   const placeStyle = (r) => `left:${r.left / 8}%;top:${r.top / 4.8}%;width:${r.width / 8}%;height:${r.height / 4.8}%`;
 
-  /** The slot (relative to the window) under a pointer event. */
+  /** The slot under a pointer event: `relX` from the screen's left edge, and `ax` among all the
+   *  columns'. */
   function slotAt(e) {
     const box = $("#card-layout").getBoundingClientRect();
     const px = ((e.clientX - box.left) / box.width) * 800;
@@ -1026,10 +1176,14 @@
     const c = Math.floor((px - GRID.left) / GRID.col);
     const within = px - GRID.left - c * GRID.col;
     const relX = c * SLOTS_ACROSS + (within >= GRID.slot + GRID.gap / 2 ? 1 : 0);
-    const top = groupOf(state.offset + c) ? GRID.top : GRID.tallTop;
+    const near = Math.max(0, Math.min(WINDOW - 1, c));
+    const col = places()[near];
+    const past = relX - near * SLOTS_ACROSS;
+    const ax = col * SLOTS_ACROSS + (isPinned(col) ? Math.max(0, Math.min(SLOTS_ACROSS - 1, past)) : past);
+    const top = groupOf(col) ? GRID.top : GRID.tallTop;
     const row = (GRID.bottom - top - (SLOTS_DOWN - 1) * GRID.gap) / SLOTS_DOWN;
     const y = Math.max(0, Math.min(SLOTS_DOWN - 1, Math.floor((py - top) / (row + GRID.gap))));
-    return { relX, y };
+    return { relX, ax, y };
   }
 
   /** What a card shows: { control, column (index, for dial/button), own } or null. */
@@ -1105,8 +1259,7 @@
   function drawGrid(grid) {
     if (dragging || !needsDrawing(grid, state.offset, state.selectedCard)) return;
     grid.replaceChildren();
-    for (let s = 0; s < WINDOW; s++) {
-      const i = state.offset + s;
+    for (const [s, i] of places().entries()) {
       if (i >= columns().length) continue;
       const tall = !groupOf(i);
       if (!tall) {
@@ -1117,16 +1270,16 @@
       }
     }
 
-    const left = state.offset * SLOTS_ACROSS;
     const sel = selectedCard();
     for (const p of placedCards()) {
-      if (p.ax + p.w <= left || p.ax >= left + WINDOW * SLOTS_ACROSS) continue;
+      const at = onScreen(p.ax, p.w);
+      if (!at) continue;
       const type = cardType(p.card.type);
       const shows = describeShows(cardShows(p.col, p.card));
       const selected = sel && sel.col === p.col && sel.k === p.k;
       const node = el("div", {
         class: `lay-card${selected ? " selected" : ""}${p.skipped ? " skipped" : ""}`,
-        style: placeStyle(cardRect(p.ax - left, p.y, p.w, p.h, isTall(p.ax, p.w))),
+        style: placeStyle(cardRect(at.x, p.y, at.w, p.h, isTall(p.ax, p.w))),
         tabIndex: 0,
         role: "button",
         "aria-label": `${type?.name || p.card.type} card, ${p.w} by ${p.h} slots${shows ? `, shows ${shows}` : ""}${p.skipped ? `, not shown: ${p.skipped}` : ""}`,
@@ -1163,28 +1316,32 @@
     const resizing = e.target.classList.contains("resize");
     const sel = { col: p.col, k: p.k };
     const placed = placedCards();
-    const left = state.offset * SLOTS_ACROSS;
+    const at = onScreen(p.ax, p.w);
+    // Resizing stops at the last place that stays next to the card.
+    let end = Math.floor(Math.max(0, at.x) / SLOTS_ACROSS);
+    while (end + 1 < WINDOW && places()[end + 1] === places()[end] + 1 && joined(places()[end])) end++;
     const type = cardType(p.card.type);
     const [minW, minH] = type?.min_size || [1, 1];
     const start = slotAt(e);
-    const grab = { dx: start.relX - (p.ax - left), dy: start.y - p.y };
+    const grab = { dx: start.ax - p.ax, dy: start.y - p.y };
     let target = { ax: p.ax, y: p.y, w: p.w, h: p.h };
     let moved = false;
 
     const show = (t, ok) => {
-      node.style.cssText = placeStyle(cardRect(t.ax - left, t.y, t.w, t.h, isTall(t.ax, t.w)));
+      const at = onScreen(t.ax, t.w);
+      if (at) node.style.cssText = placeStyle(cardRect(at.x, t.y, at.w, t.h, isTall(t.ax, t.w)));
       node.classList.toggle("invalid", !ok);
     };
     const onMove = (ev) => {
-      const at = slotAt(ev);
+      const to = slotAt(ev);
       if (resizing) {
         const maxW = Math.min(SLOTS_ACROSS * WINDOW, columns().length * SLOTS_ACROSS - p.ax);
-        const w = Math.max(minW, Math.min(maxW, at.relX - (p.ax - left) + 1));
-        const h = Math.max(minH, Math.min(SLOTS_DOWN - p.y, at.y - p.y + 1));
+        const w = Math.max(minW, Math.min(maxW, Math.min(to.relX, end * SLOTS_ACROSS + SLOTS_ACROSS - 1) - at.x + 1 + at.from - p.ax));
+        const h = Math.max(minH, Math.min(SLOTS_DOWN - p.y, to.y - p.y + 1));
         if (isFree(placed, p.ax, p.y, w, h, sel)) target = { ax: p.ax, y: p.y, w, h };
       } else {
-        const ax = Math.max(0, Math.min(columns().length * SLOTS_ACROSS - p.w, left + at.relX - grab.dx));
-        const y = Math.max(0, Math.min(SLOTS_DOWN - p.h, at.y - grab.dy));
+        const ax = Math.max(0, Math.min(columns().length * SLOTS_ACROSS - p.w, to.ax - grab.dx));
+        const y = Math.max(0, Math.min(SLOTS_DOWN - p.h, to.y - grab.dy));
         const spot = nearestFree(placed, ax, y, p.w, p.h, sel);
         if (spot) target = { ...spot, w: p.w, h: p.h };
       }
@@ -1235,17 +1392,36 @@
     e.preventDefault();
     const placed = placedCards();
     const [minW, minH] = cardType(p.card.type)?.min_size || [1, 1];
-    const t = e.shiftKey
-      ? { ax: p.ax, y: p.y, w: Math.max(minW, p.w + d[0]), h: Math.max(minH, p.h + d[1]) }
-      : { ax: p.ax + d[0], y: p.y + d[1], w: p.w, h: p.h };
-    if (t.w > SLOTS_ACROSS * WINDOW || !isFree(placed, t.ax, t.y, t.w, t.h, sel)) return;
+    const tries = e.shiftKey
+      ? [{ ax: p.ax, y: p.y, w: Math.max(minW, p.w + d[0]), h: Math.max(minH, p.h + d[1]) }]
+      : steps(p, d[0]).map((ax) => ({ ax, y: p.y + d[1], w: p.w, h: p.h }));
+    const t = tries.find((t) => t.w <= SLOTS_ACROSS * WINDOW && isFree(placed, t.ax, t.y, t.w, t.h, sel));
+    if (!t) return;
     placeCard(sel, t.ax, t.y, t.w, t.h);
     // Follow a card moved off screen.
-    const left = state.offset * SLOTS_ACROSS;
-    if (t.ax < left) scrollTo(state.offset - 1);
-    else if (t.ax >= left + WINDOW * SLOTS_ACROSS) scrollTo(state.offset + 1);
-    else renderAll();
+    const { pins, scrolling } = strip();
+    const col = Math.floor(t.ax / SLOTS_ACROSS);
+    if (pins[col] !== null || places().includes(col)) renderAll();
+    else scrollTo(state.offset + (scrolling.indexOf(col) < state.offset ? -1 : 1));
     $("#card-layout .lay-card.selected")?.focus();
+  }
+
+  /** Where a card's left edge goes for a step left (-1) or right (1): the next slot on the device, or
+   *  if the card can't be across those two columns, the same slot of the next column. */
+  function steps(p, by) {
+    const col = Math.floor(p.ax / SLOTS_ACROSS);
+    const half = p.ax % SLOTS_ACROSS;
+    const place = places().indexOf(col);
+    const { scrolling, pins } = strip();
+    const beside = places()[place + by];
+    // Off the edge of the screen is the next column that scrolls. Nothing's past a pinned one.
+    const next = place < 0 || pins[col] === null && beside === undefined ? scrolling[scrolling.indexOf(col) + by] : beside;
+    if (!by || (half + by >= 0 && half + by < SLOTS_ACROSS)) {
+      const spans = p.w > SLOTS_ACROSS - (half + by) && by;
+      return [p.ax + by, ...(spans && next !== undefined && !joined(col) ? [next * SLOTS_ACROSS] : [])];
+    }
+    if (next === undefined) return [];
+    return [next * SLOTS_ACROSS + (by > 0 ? 0 : SLOTS_ACROSS - 1), next * SLOTS_ACROSS];
   }
 
   function deleteCard(sel) {
@@ -1258,10 +1434,10 @@
   function addCard(typeId) {
     const t = cardType(typeId);
     const placed = placedCards();
-    const left = state.offset * SLOTS_ACROSS;
-    const right = Math.min(left + WINDOW * SLOTS_ACROSS, columns().length * SLOTS_ACROSS);
+    const slots = places().flatMap((c) => (c < columns().length ? [c * SLOTS_ACROSS, c * SLOTS_ACROSS + 1] : []));
     for (const [w, h] of [t.default_size, t.min_size]) {
-      for (let ax = left; ax + w <= right; ax++) {
+      for (const ax of slots) {
+        if (onScreen(ax, w)?.shown !== w) continue;
         for (let y = 0; y + h <= SLOTS_DOWN; y++) {
           if (!isFree(placed, ax, y, w, h)) continue;
           const col = Math.floor(ax / SLOTS_ACROSS);

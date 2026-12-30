@@ -6,7 +6,7 @@
 //! | `GET /api/actions` | every module's manifest (the action catalogue) |
 //! | `GET /api/config` | the bindings config |
 //! | `PUT /api/config` | save and apply a new config; returns `{ "problems": [...] }` |
-//! | `PUT /api/view` | scroll the device: `{ "offset": 4 }` (leftmost visible column, 0-based) |
+//! | `PUT /api/view` | scroll the device: `{ "offset": 4 }` (how far to scroll, counting only columns that aren't pinned) |
 //! | `GET /api/plugins` | each plugin: settings form, saved values, which secrets are set, state |
 //! | `PUT /api/plugins/{id}/settings` | save a plugin's settings and restart it: `{ "values": {...} }` |
 //! | `GET /api/catalog` | the plugin catalog (signature checked), with what's installed: [`crate::catalog`] |

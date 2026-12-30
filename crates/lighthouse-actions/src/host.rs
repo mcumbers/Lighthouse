@@ -19,6 +19,10 @@
 //! never leaves a key stuck down. Themes get `alt.held` and `<control>.alt.*` to show what
 //! the alternates are.
 //!
+//! **Pinning.** A pinned column keeps its place on the device while the rest scroll through the
+//! places left ([`config::Strip`]). Alternate bindings can be pinned to a knob or button instead:
+//! those run whichever column is there, before its own.
+//!
 //! **Cards.** Each column's slots (two across, four down) hold cards from the config. The
 //! host places them on one grid across all the columns, skipping any that overlap or use an
 //! unknown type, and gives the theme `cards.count` and `cardN.*` for each card at least
@@ -55,7 +59,7 @@
 //! queue [`DeviceCommand`]s that the daemon collects with [`Host::take_device_commands`].
 
 use crate::cards;
-use crate::config::{self, Config, ControlConfig, SLOT_COLUMNS, SLOT_ROWS, WINDOW};
+use crate::config::{self, Config, ControlConfig, Strip, SLOT_COLUMNS, SLOT_ROWS, WINDOW};
 use crate::feedback::{Feedback, List};
 use crate::manifest::{ActionManifest, DataKind, FeedbackSpec, ModuleManifest, Slot, ValueSpec};
 use crate::module::{self, ActionModule, BindingId, HostMsg, ModuleEvent, Running};
@@ -299,6 +303,14 @@ struct PlacedCard {
     tall: bool,
 }
 
+/// A card on screen: its position in slots from the screen's left edge, and its width there.
+struct VisibleCard<'a> {
+    index: usize,
+    card: &'a PlacedCard,
+    x: i64,
+    w: i64,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 struct Status {
     connected: bool,
@@ -312,6 +324,10 @@ pub struct Host {
     columns: Vec<ColumnLayout>,
     /// `mix`, `page_left`, `page_right`.
     global: HashMap<String, ControlLayout>,
+    /// Alternate layers that stay on a knob or button (`dial1`, `mute1`...).
+    pinned_alt: HashMap<String, ControlLayout>,
+    /// Which columns are pinned, and how the others scroll.
+    strip: Strip,
     bindings: HashMap<BindingId, Target>,
     feedback: HashMap<BindingId, Feedback>,
     /// Where each list was last scrolled to (an item's value), and when.
@@ -323,7 +339,7 @@ pub struct Host {
     data: BTreeMap<String, BTreeMap<String, serde_json::Value>>,
     /// Column bindings currently shown: the window's columns and what visible cards show.
     on_screen: HashSet<BindingId>,
-    /// Index of the leftmost visible column.
+    /// How far the columns that aren't pinned are scrolled.
     offset: usize,
     pressed: [bool; 4],
     /// For each control currently held down, the binding that got the press (if any).
@@ -359,7 +375,10 @@ impl Host {
             running.insert(id, r);
         }
 
+        let (strip, pin_problems) = Strip::new(&config.columns);
         let mut host = Host {
+            pinned_alt: HashMap::new(),
+            strip,
             modules: running,
             tx: tx.clone(),
             columns: Vec::new(),
@@ -381,7 +400,7 @@ impl Host {
             device_commands: Vec::new(),
             wake_requested: false,
             keep_awake: Default::default(),
-            problems: Vec::new(),
+            problems: pin_problems,
         };
 
         for (id, cfg) in &config.global {
@@ -395,14 +414,21 @@ impl Host {
             let group = col.group.clone().filter(|g| !g.trim().is_empty());
             host.columns.push(ColumnLayout { group, dial, button });
         }
+        for (id, cfg) in &config.pinned_alt {
+            let Some((part, place)) = config::pinned_control(id) else { continue };
+            // "alt." because that's what it is: it can't hold the alternate layer itself.
+            let layout = host.register_layer(&format!("p{place}"), part, "alt.", cfg);
+            let control = if part == "dial" { "dial" } else { "mute" };
+            host.pinned_alt.insert(format!("{control}{}", place + 1), layout);
+        }
         host.place_cards(config);
         for p in &host.problems {
             warn!("config: {p}");
         }
         host.refresh_screen_feedback();
 
-        // Globals are always on screen; then the first four columns.
-        let globals: Vec<BindingId> = host.bindings.keys().filter(|b| b.starts_with("g.")).cloned().collect();
+        // Globals and pinned alternates are always on screen; then the first four columns.
+        let globals: Vec<BindingId> = host.bindings.keys().filter(|b| stays(b)).cloned().collect();
         for b in globals {
             host.send(&b, HostMsg::Visible { binding: b.clone() });
         }
@@ -440,6 +466,16 @@ impl Host {
                 if x + w > across {
                     self.problems.push(format!("{where_}: runs past the last column; cut to fit"));
                     w = across - x;
+                }
+                // Columns that can be apart on the device can't share a card.
+                let mut last = i;
+                while (last + 1) * (SLOT_COLUMNS as usize) < x + w && self.strip.joined(last) {
+                    last += 1;
+                }
+                let room = (last + 1) * SLOT_COLUMNS as usize - x;
+                if w > room {
+                    self.problems.push(format!("{where_}: runs on past a pinned column; cut to fit"));
+                    w = room;
                 }
                 let cells = || (x..x + w).flat_map(|cx| (card.y..card.y + card.h).map(move |cy| cy as usize * across + cx));
                 if cells().any(|c| taken[c]) {
@@ -526,11 +562,23 @@ impl Host {
         out
     }
 
-    /// Cards at least partly inside the window, with their indices.
-    fn visible_cards(&self) -> impl Iterator<Item = (usize, &PlacedCard)> {
-        let left = self.offset * SLOT_COLUMNS as usize;
-        let right = left + WINDOW * SLOT_COLUMNS as usize;
-        self.cards.iter().enumerate().filter(move |(_, c)| c.x < right && c.x + c.w > left)
+    /// The column in each of the four places.
+    fn places(&self) -> [Option<usize>; WINDOW] {
+        self.strip.places(self.offset)
+    }
+
+    /// Where a column is on the device, if it's showing.
+    fn place_of(&self, column: usize) -> Option<usize> {
+        self.places().iter().position(|c| *c == Some(column))
+    }
+
+    /// Cards at least partly on screen.
+    fn visible_cards(&self) -> impl Iterator<Item = VisibleCard<'_>> {
+        let places = self.places();
+        self.cards.iter().enumerate().filter_map(move |(index, card)| {
+            let (x, w) = on_screen(card, &places)?;
+            Some(VisibleCard { index, card, x, w })
+        })
     }
 
     /// Column bindings on screen now: the window's columns and whatever visible cards show.
@@ -539,7 +587,7 @@ impl Host {
         for col in self.window() {
             out.extend(col.dial.all().chain(col.button.all()).cloned());
         }
-        for (_, card) in self.visible_cards() {
+        for VisibleCard { card, .. } in self.visible_cards() {
             if let CardShows::Column { index, button } = card.shows
                 && let Some(col) = self.columns.get(index)
             {
@@ -561,8 +609,9 @@ impl Host {
         }
         self.on_screen = next;
         // Controlling a card ends when it, or the knob doing it, leaves the screen.
-        let visible: HashSet<usize> = self.visible_cards().map(|(i, _)| i).collect();
-        let knobs: HashSet<BindingId> = self.window().iter().flat_map(|c| c.dial.all()).cloned().collect();
+        let visible: HashSet<usize> = self.visible_cards().map(|c| c.index).collect();
+        let pinned = self.pinned_alt.values().flat_map(|l| l.own());
+        let knobs: HashSet<BindingId> = self.window().flat_map(|c| c.dial.all()).chain(pinned).cloned().collect();
         for (id, s) in &mut self.selectors {
             if !knobs.contains(id) || s.cursor.is_none_or(|c| !visible.contains(&c)) {
                 s.control = None;
@@ -594,10 +643,9 @@ impl Host {
     /// The cards on screen that a selector can be on: column by column, each from the top.
     fn selectable_cards(&self, selector: &BindingId) -> Vec<usize> {
         let skip = matches!(self.bindings.get(selector), Some(Target::CardSelect { skip_inert: true, .. }));
-        let mut cards: Vec<(usize, &PlacedCard)> =
-            self.visible_cards().filter(|(_, c)| !skip || self.card_use(c).is_some()).collect();
-        cards.sort_by_key(|(_, c)| (c.x / SLOT_COLUMNS as usize, c.y, c.x));
-        cards.into_iter().map(|(i, _)| i).collect()
+        let mut cards: Vec<VisibleCard> = self.visible_cards().filter(|c| !skip || self.card_use(c.card).is_some()).collect();
+        cards.sort_by_key(|c| (c.x.div_euclid(SLOT_COLUMNS as i64), c.card.y, c.x));
+        cards.into_iter().map(|c| c.index).collect()
     }
 
     /// The card a selector is on, and whether it's controlling it.
@@ -823,7 +871,7 @@ impl Host {
         m
     }
 
-    /// Index of the leftmost visible column.
+    /// How far the columns that aren't pinned are scrolled: the first showing, counting only them.
     pub fn offset(&self) -> usize {
         self.offset
     }
@@ -832,9 +880,9 @@ impl Host {
         self.columns.len()
     }
 
-    /// Show the window starting at `offset` (clamped). Returns whether it moved.
+    /// Scroll the columns that aren't pinned to `offset` (clamped). Returns whether it moved.
     pub fn scroll_to(&mut self, offset: usize) -> bool {
-        let offset = offset.min(Config::max_offset(self.columns.len()));
+        let offset = offset.min(self.strip.max_offset());
         if offset == self.offset {
             return false;
         }
@@ -844,20 +892,18 @@ impl Host {
     }
 
     fn navigate(&mut self, nav: Nav) -> bool {
-        let o = self.offset;
+        let (o, page) = (self.offset, self.strip.page());
         self.scroll_to(match nav {
-            Nav::PagePrev => o.saturating_sub(WINDOW),
-            Nav::PageNext => o + WINDOW,
+            Nav::PagePrev => o.saturating_sub(page),
+            Nav::PageNext => o + page,
             Nav::ColumnPrev => o.saturating_sub(1),
             Nav::ColumnNext => o + 1,
         })
     }
 
     /// The columns currently on screen.
-    fn window(&self) -> &[ColumnLayout] {
-        let start = self.offset.min(self.columns.len());
-        let end = (self.offset + WINDOW).min(self.columns.len());
-        &self.columns[start..end]
+    fn window(&self) -> impl Iterator<Item = &ColumnLayout> {
+        self.places().into_iter().flatten().map(|i| &self.columns[i])
     }
 
     pub fn alt_held(&self) -> bool {
@@ -874,18 +920,27 @@ impl Host {
 
     /// The control's layout in the active layer (alt while held).
     fn active(&self, control: &str) -> Option<&ControlLayout> {
-        let layout = self.normal(control)?;
-        if self.alt_held > 0 { layout.alt.as_deref() } else { Some(layout) }
+        if self.alt_held > 0 { self.alt(control) } else { self.normal(control) }
+    }
+
+    /// A control's alternate layer: the one pinned there, or else its column's. The Alternate
+    /// (hold) button has none, even where one is pinned.
+    fn alt(&self, control: &str) -> Option<&ControlLayout> {
+        let holds = self.normal(control).and_then(|l| l.press.as_ref()).is_some_and(|p| matches!(self.bindings.get(p), Some(Target::Alt)));
+        if holds {
+            return None;
+        }
+        self.pinned_alt.get(control).or_else(|| self.normal(control)?.alt.as_deref())
     }
 
     /// `dialN`/`muteN`: the Nth visible column's knob/button; otherwise a global button.
     fn normal(&self, control: &str) -> Option<&ControlLayout> {
-        let slot = |n: &str| n.parse::<usize>().ok().filter(|n| (1..=WINDOW).contains(n)).map(|n| self.offset + n - 1);
+        let slot = |n: &str| n.parse::<usize>().ok().filter(|n| (1..=WINDOW).contains(n)).map(|n| self.places()[n - 1]);
         if let Some(i) = control.strip_prefix("dial").and_then(slot) {
-            return self.columns.get(i).map(|c| &c.dial);
+            return Some(&self.columns[i?].dial);
         }
         if let Some(i) = control.strip_prefix("mute").and_then(slot) {
-            return self.columns.get(i).map(|c| &c.button);
+            return Some(&self.columns[i?].button);
         }
         self.global.get(control)
     }
@@ -1167,7 +1222,7 @@ impl Host {
     }
 
     fn is_on_screen(&self, binding: &BindingId) -> bool {
-        binding.starts_with("g.") || self.on_screen.contains(binding)
+        stays(binding) || self.on_screen.contains(binding)
     }
 
     fn fb(&self, binding: Option<&BindingId>) -> Option<&Feedback> {
@@ -1205,32 +1260,37 @@ impl Host {
         let n = self.columns.len();
         s.insert("view.offset".into(), Value::from(self.offset as u32));
         s.insert("view.count".into(), Value::from(n as u32));
-        s.insert("view.first".into(), Value::from(if n == 0 { 0 } else { self.offset as u32 + 1 }));
-        s.insert("view.last".into(), Value::from((self.offset + WINDOW).min(n) as u32));
-        s.insert("view.page".into(), Value::from((self.offset / WINDOW + 1) as u32));
-        s.insert("view.pages".into(), Value::from(n.div_ceil(WINDOW).max(1) as u32));
-        // Where the window sits within all the columns, as percentages, for a position bar.
-        let pct = |x: usize| if n == 0 { 0.0 } else { (x as f64 / n as f64 * 100.0).min(100.0) };
+        // The rest is about the columns that scroll: all of them, unless some are pinned.
+        let places = self.places();
+        let (page, scrolling) = (self.strip.page(), self.strip.len());
+        let mut showing = places.iter().flatten().filter(|c| !self.strip.is_pinned(**c)).map(|c| *c as u32 + 1);
+        let first = showing.next().unwrap_or(0);
+        s.insert("view.first".into(), Value::from(first));
+        s.insert("view.last".into(), Value::from(showing.last().unwrap_or(first)));
+        s.insert("view.page".into(), Value::from((self.offset / page + 1) as u32));
+        s.insert("view.pages".into(), Value::from(scrolling.div_ceil(page).max(1) as u32));
+        // Where the window sits within them, as percentages, for a position bar.
+        let pct = |x: usize| if scrolling == 0 { 0.0 } else { (x as f64 / scrolling as f64 * 100.0).min(100.0) };
         s.insert("view.start".into(), Value::from(pct(self.offset).round()));
-        s.insert("view.size".into(), Value::from(pct(WINDOW.min(n.saturating_sub(self.offset))).round()));
-        s.insert("view.scrollable".into(), Value::from(n > WINDOW));
+        s.insert("view.size".into(), Value::from(pct(page.min(scrolling.saturating_sub(self.offset))).round()));
+        s.insert("view.scrollable".into(), Value::from(scrolling > page));
         s.insert("alt.held".into(), Value::from(self.alt_held > 0));
 
         // Per visible column: whether it exists and its group, with where each run of the same
         // group starts and ends so themes can draw one heading across neighbouring columns.
         for slot in 0..WINDOW {
-            let i = self.offset + slot;
-            let group = |i: usize| self.columns.get(i).and_then(|c| c.group.clone());
-            let g = group(i);
+            let group = |slot: usize| places[slot].and_then(|i| self.columns[i].group.clone());
+            let g = group(slot);
             let k = |field: &str| format!("col{}.{field}", slot + 1);
-            s.insert(k("exists"), Value::from(i < n));
-            s.insert(k("index"), Value::from(i as u32 + 1));
+            s.insert(k("exists"), Value::from(places[slot].is_some()));
+            s.insert(k("index"), Value::from(places[slot].map_or(0, |i| i as u32 + 1)));
+            s.insert(k("pinned"), Value::from(places[slot].is_some_and(|i| self.strip.is_pinned(i))));
             // A colour slot (1-4) that stays with the column as the window scrolls.
-            s.insert(k("tone"), Value::from((i % WINDOW) as u32 + 1));
+            s.insert(k("tone"), Value::from(places[slot].map_or(slot, |i| self.strip.tone(i)) as u32 + 1));
             s.insert(k("group"), Value::from(g.clone().unwrap_or_default()));
             s.insert(k("grouped"), Value::from(g.is_some()));
-            let start = g.is_some() && (slot == 0 || group(i - 1) != g);
-            let end = g.is_some() && (slot == WINDOW - 1 || group(i + 1) != g);
+            let start = g.is_some() && (slot == 0 || group(slot - 1) != g);
+            let end = g.is_some() && (slot == WINDOW - 1 || group(slot + 1) != g);
             s.insert(k("group_start"), Value::from(start));
             s.insert(k("group_end"), Value::from(end));
         }
@@ -1247,7 +1307,7 @@ impl Host {
             }
 
             // What the alternate layer does with this control.
-            let alt = layout.alt.as_deref();
+            let alt = self.alt(control);
             let (alt_main, alt_press) = match alt {
                 Some(a) if knob => (a.turn_target(), a.press.as_ref().filter(|_| a.knob.is_none())),
                 Some(a) => (a.press.as_ref(), None),
@@ -1346,23 +1406,21 @@ impl Host {
 
     /// `cards.count` and `cardN.*` for each card at least partly on screen.
     fn cards_state<T: chrono::Datelike + chrono::Timelike>(&self, s: &mut State, now: &T) {
-        let left = (self.offset * SLOT_COLUMNS as usize) as i64;
         let per_col = SLOT_COLUMNS as i64;
         let empty = ControlLayout::default();
         let mut count = 0u32;
         let marks = self.card_marks();
-        for (index, card) in self.visible_cards() {
+        for VisibleCard { index, card, x, w } in self.visible_cards() {
             count += 1;
             let p = format!("card{count}");
             let k = |field: &str| format!("{p}.{field}");
             // Position in slots, relative to the window's left edge.
-            let x = card.x as i64 - left;
-            let end = x + card.w as i64 - 1;
+            let end = x + w - 1;
             s.insert(k("type"), Value::from(card.kind.as_str()));
             for (field, v) in [
                 ("x", x),
                 ("y", card.y as i64),
-                ("w", card.w as i64),
+                ("w", w),
                 ("h", card.h as i64),
                 ("col0", x.div_euclid(per_col)),
                 ("half0", x.rem_euclid(per_col)),
@@ -1381,14 +1439,14 @@ impl Host {
                 CardShows::Column { index, .. } => index,
                 _ => card.column,
             };
-            s.insert(k("tone"), Value::from((tone_column % WINDOW) as u32 + 1));
+            s.insert(k("tone"), Value::from(self.strip.tone(tone_column) as u32 + 1));
 
             // The control it shows.
             let (layout, knob, default_label, pressed, column_button) = match &card.shows {
                 CardShows::Nothing => (None, false, String::new(), false, None),
                 CardShows::Column { index, button } => {
                     let col = self.columns.get(*index);
-                    let slot = index.checked_sub(self.offset).filter(|s| *s < WINDOW);
+                    let slot = self.place_of(*index);
                     let name = match (button, slot) {
                         (false, Some(s)) => format!("Knob {}", s + 1),
                         (true, Some(s)) => format!("Button {}", s + 1),
@@ -1597,7 +1655,7 @@ impl Host {
         out.push((Light::Mix, button_light("mix")));
         for (light, control, can_go) in [
             (Light::PageLeft, "page_left", self.offset > 0),
-            (Light::PageRight, "page_right", self.offset < Config::max_offset(self.columns.len())),
+            (Light::PageRight, "page_right", self.offset < self.strip.max_offset()),
         ] {
             let bound = self.active(control).is_some_and(|l| l.press.is_some())
                 || self.normal(control).and_then(|l| l.press.as_ref()).is_some_and(|p| matches!(self.bindings.get(p), Some(Target::Alt)));
@@ -1624,6 +1682,43 @@ impl Host {
             }
         }
     }
+}
+
+/// Bindings that no scrolling takes off the device: the global buttons' and pinned alternates'.
+fn stays(binding: &BindingId) -> bool {
+    binding.starts_with("g.") || binding.starts_with('p')
+}
+
+/// A card's position across the four places (in slots) and how much of it shows, if any does.
+/// It can run off the screen's edges, but not under a pinned column: a card the pinned column would
+/// split shows in its widest part.
+fn on_screen(card: &PlacedCard, places: &[Option<usize>; WINDOW]) -> Option<(i64, i64)> {
+    let per_col = SLOT_COLUMNS as usize;
+    let covers = card.x / per_col..=(card.x + card.w - 1) / per_col;
+    let mut best: Option<(i64, i64)> = None;
+    let mut slot = 0;
+    while slot < WINDOW {
+        let Some(first) = places[slot].filter(|c| covers.contains(c)) else {
+            slot += 1;
+            continue;
+        };
+        let start = slot;
+        while slot + 1 < WINDOW && places[slot + 1] == Some(first + slot + 1 - start) && covers.contains(&(first + slot + 1 - start)) {
+            slot += 1;
+        }
+        let last = first + slot - start;
+        let from = if start == 0 { card.x } else { card.x.max(first * per_col) };
+        let to = if slot == WINDOW - 1 { card.x + card.w } else { (card.x + card.w).min((last + 1) * per_col) };
+        let x = (start * per_col) as i64 + from as i64 - (first * per_col) as i64;
+        // Only what's inside the screen counts towards the widest part.
+        let shown = |(x, w): (i64, i64)| (x + w).min((WINDOW * per_col) as i64) - x.max(0);
+        let part = (x, (to - from) as i64);
+        if shown(part) > 0 && best.is_none_or(|b| shown(part) > shown(b)) {
+            best = Some(part);
+        }
+        slot += 1;
+    }
+    best
 }
 
 /// Characters on the longer line when `text` is split between words onto at most two lines,

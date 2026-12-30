@@ -24,6 +24,11 @@
 //! with the same shape, minus a nested `alt`: those bindings replace the normal ones while a
 //! button bound to `lighthouse.alt` is held.
 //!
+//! **Pinning.** A column with a `pin` (1-4) always sits in that place, and the others page and
+//! scroll through the places left (see [`Strip`]). `pinned_alt` holds alternate bindings that
+//! stay on one of the device's knobs or buttons (`dial1`-`dial4`, `button1`-`button4`) whichever
+//! column is there, instead of that column's own `alt`.
+//!
 //! **Cards.** The screen area above each column is a grid of slots, two wide and four high,
 //! and a column's `cards` place widgets on it: `x` (0-1) and `y` (0-3) are the top-left slot,
 //! `w` and `h` the size in slots. A card can be wider than its column and run on into the
@@ -81,6 +86,10 @@ pub struct Config {
     pub global: BTreeMap<String, ControlConfig>,
     #[serde(default)]
     pub columns: Vec<Column>,
+    /// Alternate bindings that stay put while the columns scroll, by place: `dial1`-`dial4` and
+    /// `button1`-`button4`. They come before the column's own.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pinned_alt: BTreeMap<String, ControlConfig>,
     /// Recorded keyboard macros.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub macros: Vec<Macro>,
@@ -155,6 +164,9 @@ pub struct Column {
     /// Heading shared with neighbouring columns of the same group. None: no heading.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
+    /// The place (1-4) this column stays in while the others scroll.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pin: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dial: Option<ControlConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -365,12 +377,6 @@ impl Config {
         Ok(config)
     }
 
-    /// The highest window offset: windows start at multiples of four, so the last one may be
-    /// partly empty.
-    pub fn max_offset(column_count: usize) -> usize {
-        column_count.div_ceil(WINDOW).max(1) * WINDOW - WINDOW
-    }
-
     /// Structural checks that don't need modules: version, known controls, no conflicting slots.
     pub fn check(&self) -> anyhow::Result<()> {
         anyhow::ensure!(self.version == VERSION, "config version {} is not supported (expected {VERSION})", self.version);
@@ -397,6 +403,11 @@ impl Config {
             anyhow::ensure!(GLOBAL_CONTROLS.contains(&id.as_str()), "global: unknown control {id:?} (columns hold the knobs and their buttons)");
             check_with_alt("global", id, c)?;
         }
+        for (id, c) in &self.pinned_alt {
+            let part = pinned_control(id).ok_or_else(|| anyhow::anyhow!("pinned_alt: unknown control {id:?} (expected dial1-4 or button1-4)"))?.0;
+            anyhow::ensure!(c.alt.is_none(), "pinned_alt: {id}: these are alternate actions, so they can't have their own alt");
+            check_control("pinned_alt", part, c)?;
+        }
         for (i, col) in self.columns.iter().enumerate() {
             let where_ = format!("column {}", i + 1);
             if let Some(dial) = &col.dial {
@@ -410,6 +421,103 @@ impl Config {
             }
         }
         Ok(())
+    }
+}
+
+/// A `pinned_alt` key as the part of a column (`dial` or `button`) and the place (0-3).
+pub fn pinned_control(id: &str) -> Option<(&'static str, usize)> {
+    let (part, n) = ["dial", "button"].into_iter().find_map(|p| Some((p, id.strip_prefix(p)?)))?;
+    let place = ["1", "2", "3", "4"].iter().position(|x| *x == n)?;
+    Some((part, place))
+}
+
+/// Which columns go where. Pinned columns keep their places, and the rest, in order, are a
+/// strip that scrolls through the places left. Offsets count along that strip.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Strip {
+    /// Each column's pinned place (0-3), if it has one.
+    pins: Vec<Option<usize>>,
+    /// The columns that scroll.
+    scrolling: Vec<usize>,
+    /// The places they scroll through; there's always at least one.
+    free: Vec<usize>,
+}
+
+impl Strip {
+    /// Also returns what's wrong with any pins, which are then ignored.
+    pub fn new(columns: &[Column]) -> (Self, Vec<String>) {
+        let mut problems = Vec::new();
+        let mut free: Vec<usize> = (0..WINDOW).collect();
+        let mut pins = vec![None; columns.len()];
+        for (i, pin) in columns.iter().enumerate().filter_map(|(i, c)| Some((i, c.pin? as usize))) {
+            let problem = if !(1..=WINDOW).contains(&pin) {
+                format!("can't be pinned to place {pin} (there are {WINDOW})")
+            } else if !free.contains(&(pin - 1)) {
+                format!("another column is already pinned to place {pin}; not pinned")
+            } else if free.len() == 1 {
+                "one place has to be left for the other columns; not pinned".to_string()
+            } else {
+                free.retain(|s| *s != pin - 1);
+                pins[i] = Some(pin - 1);
+                continue;
+            };
+            problems.push(format!("column {}: {problem}", i + 1));
+        }
+        let scrolling = (0..columns.len()).filter(|i| pins[*i].is_none()).collect();
+        (Strip { pins, scrolling, free }, problems)
+    }
+
+    /// The column in each place when scrolled to `offset`.
+    pub fn places(&self, offset: usize) -> [Option<usize>; WINDOW] {
+        let mut out = [None; WINDOW];
+        for (col, place) in self.pins.iter().enumerate().filter_map(|(c, p)| Some((c, (*p)?))) {
+            out[place] = Some(col);
+        }
+        for (k, place) in self.free.iter().enumerate() {
+            out[*place] = self.scrolling.get(offset + k).copied();
+        }
+        out
+    }
+
+    /// How many columns scroll.
+    pub fn len(&self) -> usize {
+        self.scrolling.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.scrolling.is_empty()
+    }
+
+    /// How many of them show at once, which is how far a page moves.
+    pub fn page(&self) -> usize {
+        self.free.len()
+    }
+
+    /// The highest offset: pages start at multiples of their size, so the last may be partly empty.
+    pub fn max_offset(&self) -> usize {
+        (self.len().div_ceil(self.page()).max(1) - 1) * self.page()
+    }
+
+    pub fn is_pinned(&self, column: usize) -> bool {
+        self.pins.get(column).is_some_and(|p| p.is_some())
+    }
+
+    /// Whether a column and the next are always side by side when both show, so a card can cover both.
+    pub fn joined(&self, column: usize) -> bool {
+        match (self.pins.get(column), self.pins.get(column + 1)) {
+            (Some(None), Some(None)) => true,
+            (Some(Some(a)), Some(Some(b))) => *b == a + 1,
+            _ => false,
+        }
+    }
+
+    /// A colour slot (0-3) that stays with the column as it scrolls, and that no other column on
+    /// screen has.
+    pub fn tone(&self, column: usize) -> usize {
+        match self.pins.get(column) {
+            Some(Some(place)) => *place,
+            _ => self.scrolling.iter().position(|c| *c == column).map_or(column % WINDOW, |k| self.free[k % self.page()]),
+        }
     }
 }
 
@@ -498,6 +606,7 @@ fn upgrade_v2(v2: V2) -> Config {
         })
         .map(|(page, group, n)| Column {
             group,
+            pin: None,
             dial: pick(page, &format!("dial{n}")),
             button: pick(page, &format!("mute{n}")),
             cards: None,
@@ -522,6 +631,7 @@ fn upgrade_v2(v2: V2) -> Config {
         disabled_plugins: Default::default(),
         global,
         columns,
+        pinned_alt: BTreeMap::new(),
         macros: Vec::new(),
         modules: BTreeMap::new(),
     }
@@ -560,12 +670,58 @@ mod tests {
         assert_eq!(c.columns[2], Column::default(), "empty columns are allowed");
     }
 
+    fn strip(pins: &[u8], count: usize) -> (Strip, Vec<String>) {
+        // A pin of 0: not pinned.
+        let columns: Vec<Column> =
+            (0..count).map(|i| Column { pin: pins.get(i).copied().filter(|p| *p > 0), ..Default::default() }).collect();
+        Strip::new(&columns)
+    }
+
     #[test]
-    fn window_offsets_align_to_fours() {
-        assert_eq!(Config::max_offset(0), 0);
-        assert_eq!(Config::max_offset(4), 0);
-        assert_eq!(Config::max_offset(5), 4);
-        assert_eq!(Config::max_offset(12), 8);
+    fn pages_align_to_fours() {
+        for (count, max) in [(0, 0), (4, 0), (5, 4), (12, 8)] {
+            assert_eq!(strip(&[], count).0.max_offset(), max);
+        }
+        let s = strip(&[], 6).0;
+        assert_eq!(s.places(4), [Some(4), Some(5), None, None]);
+        assert_eq!((s.tone(1), s.tone(5)), (1, 1));
+    }
+
+    #[test]
+    fn columns_scroll_around_pinned_ones() {
+        // Columns 1-8, with column 6 pinned to the second place.
+        let (s, problems) = strip(&[0, 0, 0, 0, 0, 2], 8);
+        assert!(problems.is_empty());
+        assert_eq!(s.places(0), [Some(0), Some(5), Some(1), Some(2)]);
+        assert_eq!(s.places(3), [Some(3), Some(5), Some(4), Some(6)]);
+        assert_eq!((s.len(), s.page(), s.max_offset()), (7, 3, 6));
+        assert!(s.joined(0) && !s.joined(4) && !s.joined(5) && !s.joined(7));
+        // Whatever the offset, no two columns on screen share a colour.
+        for offset in 0..=4 {
+            let mut tones: Vec<usize> = s.places(offset).into_iter().flatten().map(|c| s.tone(c)).collect();
+            tones.sort();
+            assert_eq!(tones, [0, 1, 2, 3], "offset {offset}");
+        }
+    }
+
+    #[test]
+    fn bad_pins_are_ignored() {
+        let (s, problems) = strip(&[1, 1, 9, 2, 3, 4], 7);
+        assert_eq!(problems.len(), 3, "{problems:?}");
+        assert_eq!(s.places(0), [Some(0), Some(3), Some(4), Some(1)]);
+        assert!(strip(&[1, 2, 3], 3).0.places(0) == [Some(0), Some(1), Some(2), None]);
+        // Side by side for good.
+        assert!(strip(&[1, 2], 4).0.joined(0) && !strip(&[2, 1], 4).0.joined(0));
+    }
+
+    #[test]
+    fn pinned_alternates_are_checked() {
+        let parse = |json: &str| Config::parse(&format!(r#"{{ "version": 3, "pinned_alt": {json} }}"#));
+        assert!(parse(r#"{ "dial2": { "turn": { "action": "system.volume" } }, "button4": { "press": { "action": "system.mute" } } }"#).is_ok());
+        assert!(parse(r#"{ "dial5": {} }"#).is_err());
+        assert!(parse(r#"{ "mix": {} }"#).is_err());
+        assert!(parse(r#"{ "button1": { "turn": { "action": "system.volume" } } }"#).is_err());
+        assert!(parse(r#"{ "dial1": { "alt": {} } }"#).is_err());
     }
 
     #[test]

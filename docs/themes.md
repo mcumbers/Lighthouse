@@ -74,16 +74,18 @@ Controls are `dial1`-`dial4` (the knobs), `mute1`-`mute4` (the buttons under the
 
 ### The window onto the columns
 
-The screen shows four columns at a time, out of however many the layout has.
+The screen shows four columns at a time, out of however many the layout has. The user can pin up
+to three of them in place; the others then scroll through the places left.
 
 | Key | |
 |---|---|
-| `view.first`, `view.last`, `view.count` | The columns showing (1-based) and how many there are |
-| `view.page`, `view.pages` | Which group of four is showing, and how many groups there are |
-| `view.start`, `view.size` | The window's position and width as percentages, for a scrollbar |
-| `view.scrollable` | More than four columns |
+| `view.first`, `view.last`, `view.count` | The first and last columns showing (1-based), leaving out pinned ones, and how many there are in all |
+| `view.page`, `view.pages` | Which page is showing, and how many there are. A page is four columns, less any pinned |
+| `view.start`, `view.size` | The window's position and width as percentages of the columns that scroll, for a scrollbar |
+| `view.scrollable` | There are more columns than fit |
 | `colN.exists` | A column is in place N (1-4); the last window can be partly empty |
-| `colN.index` | That column's number (1-based) |
+| `colN.index` | That column's number (1-based; 0 when there's none) |
+| `colN.pinned` | It's pinned there |
 | `colN.tone` | A colour slot, 1-4, that stays with the column as it scrolls |
 | `colN.group`, `colN.grouped` | The column's group heading, if it has one |
 | `colN.group_start`, `colN.group_end` | A run of columns in the same group starts or ends at place N |
@@ -166,7 +168,7 @@ margins, gaps and heading space.
 | `card.col0`, `card.half0` | The column (0-3) and half (0-1) its left edge is in. Can be negative for a card that starts off the left edge of the screen |
 | `card.col1`, `card.half1` | The same for its right edge |
 | `card.y`, `card.h` | Its first row (0-3) and height in rows |
-| `card.x`, `card.w` | Its position and width in slots, relative to the window |
+| `card.x`, `card.w` | Its position and width in slots, relative to the window. A card that a pinned column would split is only as wide as its widest part |
 | `card.tall` | Every column it covers has no group heading, so it can use the heading's space too |
 
 The default theme places cards like this (columns 180.5px wide with 14px gaps, slots 86.25px

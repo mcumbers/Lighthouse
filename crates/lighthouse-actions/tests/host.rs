@@ -563,6 +563,119 @@ async fn columns_scroll_by_page_or_by_one_and_report_groups() {
     host.shutdown().await;
 }
 
+/// The labels in the four places.
+fn labels(host: &Host) -> [String; 4] {
+    let s = host.theme_state();
+    [1, 2, 3, 4].map(|n| s[&format!("dial{n}.label")].display())
+}
+
+fn click(host: &mut Host, b: Button) {
+    host.input(InputEvent::ButtonDown(b));
+    host.input(InputEvent::ButtonUp(b));
+}
+
+#[tokio::test]
+async fn a_pinned_column_stays_while_the_others_scroll() {
+    let cfg = config(
+        r#"{ "version": 3, "columns": [
+            { "group": "X", "dial": { "label": "A" } }, { "dial": { "label": "B" } }, { "dial": { "label": "C" } },
+            { "dial": { "label": "D" } }, { "dial": { "label": "E" } },
+            { "pin": 2, "group": "X", "dial": { "label": "P", "knob": { "action": "rec.dimmer" } } },
+            { "dial": { "label": "G" } } ] }"#,
+    );
+    let (rec, log) = recorder(Duration::ZERO);
+    let (mut host, mut rx) = Host::start(&cfg, vec![rec]).unwrap();
+    settle(&mut host, &mut rx).await;
+    assert!(host.problems().is_empty(), "{:?}", host.problems());
+    assert_eq!(labels(&host), ["A", "P", "B", "C"]);
+    let s = host.theme_state();
+    assert_eq!((&s["col1.pinned"], &s["col2.pinned"], &s["col2.index"]), (&Value::from(false), &Value::from(true), &Value::from(6)));
+    assert_eq!((&s["col1.group_start"], &s["col1.group_end"], &s["col2.group_end"]), (&Value::from(true), &Value::from(false), &Value::from(true)));
+    assert_eq!((&s["view.first"], &s["view.last"], &s["view.pages"]), (&Value::from(1), &Value::from(3), &Value::from(2)));
+
+    // A page is now three columns.
+    click(&mut host, Button::PageRight);
+    assert_eq!((host.offset(), labels(&host)), (3, ["D", "P", "E", "G"].map(String::from)));
+    assert_eq!(host.theme_state()["view.last"], Value::from(7));
+    assert!(host.lights().contains(&(Light::PageRight, Rgb::OFF)), "nothing further");
+    host.input(InputEvent::DialTurned { dial: d(2), delta: 3 });
+    settle(&mut host, &mut rx).await;
+    assert_eq!(turns_for(&log, "c5.dial.knob"), 3);
+    assert!(!log.lock().unwrap().iter().any(|m| matches!(m, HostMsg::Hidden { .. })), "it never left the screen");
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn cards_dont_run_under_a_pinned_column() {
+    let text = |w: u8| format!(r#"{{ "type": "text", "w": {w}, "h": 1 }}"#);
+    let cfg = config(&format!(
+        r#"{{ "version": 3, "columns": [
+            {{ "cards": [{}] }}, {{ "cards": [] }}, {{ "cards": [] }},
+            {{ "pin": 2, "cards": [{}] }}, {{ "cards": [] }}, {{ "cards": [] }} ] }}"#,
+        text(6),
+        text(4)
+    ));
+    let (mut host, _rx) = Host::start(&cfg, vec![]).unwrap();
+    assert_eq!(host.problems(), ["column 4, card 1: runs on past a pinned column; cut to fit"]);
+    let spans = |host: &Host| {
+        let s = host.theme_state();
+        let n = match s["cards.count"] { Value::Number(n) => n as usize, _ => 0 };
+        (1..=n).map(|i| (s[&format!("card{i}.x")].display(), s[&format!("card{i}.w")].display())).collect::<Vec<_>>()
+    };
+    let at = |x: &str, w: &str| (x.to_string(), w.to_string());
+    // Columns 1, pinned, 2, 3: the card shows over 2 and 3, its widest part.
+    assert_eq!(spans(&host), [at("4", "4"), at("2", "2")]);
+    // 2, pinned, 3, 5: one column on either side; it takes the first, and may start off the screen.
+    host.scroll_to(1);
+    assert_eq!(spans(&host), [at("-2", "4"), at("2", "2")]);
+    // 3, pinned, 5, 6.
+    host.scroll_to(2);
+    assert_eq!(spans(&host), [at("-4", "6"), at("2", "2")]);
+    host.scroll_to(3);
+    assert_eq!(spans(&host), [at("2", "2")]);
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn pinned_alternates_stay_on_their_control() {
+    let cfg = config(
+        r#"{ "version": 3,
+            "global": { "mix": { "press": { "action": "lighthouse.alt" } } },
+            "pinned_alt": { "dial1": { "label": "Same", "knob": { "action": "rec.dimmer" } }, "dial4": { "knob": { "action": "rec.dimmer" } },
+                            "button2": { "press": { "action": "rec.button" } } },
+            "columns": [
+              { "dial": { "alt": { "knob": { "action": "rec.dimmer" } } } },
+              { "button": { "press": { "action": "lighthouse.alt" } } }, {}, {},
+              { "dial": { "knob": { "action": "rec.dimmer" }, "alt": { "knob": { "action": "rec.dimmer" } } } },
+              { "dial": { "alt": { "knob": { "action": "rec.dimmer" } } } } ] }"#,
+    );
+    let (rec, log) = recorder(Duration::ZERO);
+    let (mut host, mut rx) = Host::start(&cfg, vec![rec]).unwrap();
+    settle(&mut host, &mut rx).await;
+    assert!(host.problems().is_empty(), "{:?}", host.problems());
+    assert_eq!(host.theme_state()["dial1.alt.label"], Value::from("Same"));
+    assert_eq!(host.theme_state()["mute2.alt.bound"], Value::from(false), "the hold button has no alternate");
+
+    host.input(InputEvent::DialTurned { dial: d(1), delta: 1 }); // column 1 has no normal binding
+    host.input(InputEvent::ButtonDown(Button::Mix));
+    host.input(InputEvent::DialTurned { dial: d(1), delta: 1 });
+    host.scroll_to(4);
+    host.input(InputEvent::DialTurned { dial: d(1), delta: 1 });
+    host.input(InputEvent::DialTurned { dial: d(2), delta: 5 }); // not pinned: the column's own
+    host.input(InputEvent::DialTurned { dial: d(4), delta: 7 }); // no column there at all
+    click(&mut host, Button::Mute(d(2)));
+    host.input(InputEvent::ButtonUp(Button::Mix));
+    host.input(InputEvent::DialTurned { dial: d(1), delta: 9 });
+    settle(&mut host, &mut rx).await;
+    assert_eq!(turns_for(&log, "p0.dial.alt.knob"), 2);
+    assert_eq!(turns_for(&log, "p3.dial.alt.knob"), 7);
+    assert_eq!(turns_for(&log, "c5.dial.alt.knob"), 5);
+    assert_eq!(turns_for(&log, "c4.dial.knob"), 9);
+    assert_eq!(turns_for(&log, "c0.dial.alt.knob") + turns_for(&log, "c4.dial.alt.knob"), 0, "covered by the pinned one");
+    assert!(log.lock().unwrap().contains(&HostMsg::Press { binding: "p1.button.alt.press".into() }));
+    host.shutdown().await;
+}
+
 // ---------- cards ----------
 
 #[tokio::test]

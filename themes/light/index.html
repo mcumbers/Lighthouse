@@ -15,12 +15,13 @@
   State available to themes (filled from the bound actions; see docs/actions-design.md and
   crates/lighthouse-actions/src/host.rs):
     view.first, .last, .count        visible column range (1-based) and total columns
-    view.page, .pages                which group of four, and how many
+    view.page, .pages                which page, and how many
     view.start, .size                window position and width as percentages, for a scrollbar
-    view.scrollable                  bool, more than four columns
+    view.scrollable                  bool, more columns than fit
     colN.exists                      bool, a column is in slot N (the last window can be partial)
     colN.index, colN.tone            the column's number (1-based), and a colour slot 1-4 that
                                      stays with the column while scrolling
+    colN.pinned                      bool, the user pinned that column there
     colN.group, .grouped             the column's group heading, if any
     colN.group_start, .group_end     bool, a run of same-group columns starts/ends at slot N
     <control>.label, .text           text; controls are dial1-4, mute1-4, mix, page_left, page_right

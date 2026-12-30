@@ -442,6 +442,13 @@ body.offline-mode .layout { opacity: 0.45; pointer-events: none; }
 }
 .slot-head .slot-name { color: var(--muted); white-space: nowrap; }
 .slot-head .slot-group { color: var(--accent); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.slot-head.pinned { border-color: var(--accent); }
+.slot-head.pinned .slot-name::before {
+  content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%;
+  background: var(--accent); vertical-align: 1px;
+}
+.pin-row { margin: 4px 0 14px; }
+.pin-row .field-note { margin: 4px 0 0; }
 .slot-head.empty { border-style: dashed; color: var(--muted); }
 .column-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .tab {

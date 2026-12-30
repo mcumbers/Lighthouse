@@ -584,7 +584,7 @@ mod tests {
         assert!(shipped.iter().any(|t| t.id == themes::DEFAULT) && shipped.len() >= 2, "{shipped:?}");
         for info in &shipped {
             let theme = Theme::load(&info.path).unwrap();
-            for offset in 0..=Config::max_offset(config.columns.len()) {
+            for offset in 0..=lighthouse_actions::config::Strip::new(&config.columns).0.max_offset() {
                 host.scroll_to(offset);
                 let bound = theme.bind(&host.theme_state());
                 assert!(bound.missing.is_empty(), "{}, offset {offset}: missing {:?}", info.id, bound.missing);

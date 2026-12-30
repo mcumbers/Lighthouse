@@ -70,6 +70,7 @@ pub fn mackie_config(base: &Config) -> Config {
     let global = |action: &str| ControlConfig { press: Some(BindingConfig { action: action.into(), settings: json!({}) }), ..Default::default() };
     let columns = (0..COLUMNS)
         .map(|i| Column {
+            pin: None,
             group: None,
             dial: Some(ControlConfig { turn: Some(binding("volume", i)), press: Some(binding("solo", i)), ..Default::default() }),
             button: Some(ControlConfig { press: Some(binding("mute", i)), ..Default::default() }),
@@ -77,6 +78,7 @@ pub fn mackie_config(base: &Config) -> Config {
         })
         .collect();
     Config {
+        pinned_alt: Default::default(),
         version: base.version,
         mode: base.mode,
         mackie: base.mackie.clone(),

@@ -26,11 +26,11 @@ keeps it for the tab, so reloading works, but a new run needs the new link. Open
   the layout editor and the Alternate layer are hidden and the controls can't be remapped;
   the side panel instead shows the DAW connection, the MIDI ports (`GET /api/midi-ports`)
   and setup steps for Reaper, Live and Logic.
-- **Columns.** The device shows four columns at a time. The navigation bar moves by four or
-  by one, and moves the device's own view too, so the live screen matches what you're
+- **Columns.** The device shows four columns at a time. The navigation bar moves by a
+  page (four, less any pinned) or by one, and moves the device's own view too, so the live screen matches what you're
   editing. Above the device, each visible column has a header. Click it to set the
   column's **group** (a heading shared with neighbouring columns of the same group; none
-  means no heading), move it, insert a column next to it, or delete it. **+ Column** adds
+  means no heading), pin it in its place (`pin` in the config), move it, insert a column next to it, or delete it. **+ Column** adds
   one at the end. Mix and the page buttons are global, the same whatever's shown.
 - **Screen layout.** **Edit Screen Layout** (shown while the pointer is over the screen
   preview) switches the preview to the screen's card grid, and the red &times; above its
@@ -43,7 +43,8 @@ keeps it for the tab, so reloading works, but a new run needs the new link. Open
   cards, a value a plugin publishes, listed under the plugin's name), and its settings. The device shows the new layout
   as you make it. Moving, inserting or deleting columns keeps cards showing the same columns.
 - **Normal / Alternate.** The Alternate layer edits each control's `alt` bindings, which are
-  used while a button bound to **Alternate (hold)** is held. That button is tagged **ALT**.
+  used while a button bound to **Alternate (hold)** is held. One can be pinned to its knob or
+  button (`pinned_alt` in the config), covering the columns' own there. That button is tagged **ALT**.
 - **Editor.** Click a control to choose its action:
   - Knobs can be bound as a **whole knob** (one action for turn, press and display) or as
     separate **Turn** and **Press** actions.

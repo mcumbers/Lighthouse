@@ -154,7 +154,7 @@ const LighthouseMacros = (() => {
     /** How many controls play a macro. */
     function uses(id) {
       const count = (c) => (!c ? 0 : (c.press?.action === "macro.play" && c.press.settings?.macro === id ? 1 : 0) + count(c.alt));
-      const controls = [...Object.values(config().global || {}), ...(config().columns || []).flatMap((c) => [c.dial, c.button])];
+      const controls = [...Object.values(config().global || {}), ...Object.values(config().pinned_alt || {}), ...(config().columns || []).flatMap((c) => [c.dial, c.button])];
       return controls.reduce((n, c) => n + count(c), 0);
     }
 
