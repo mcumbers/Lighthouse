@@ -51,6 +51,11 @@
 //! leave doesn't also press the control, a press there is passed on when the knob is let go.
 //! These need timers: see [`Host::deadline`] and [`Host::expire`].
 //!
+//! **Pressing knobs.** A knob bound to a whole-knob action can have something else for its press,
+//! or `lighthouse.nothing`. `lighthouse.knob_press` lets the button under a knob press it instead:
+//! it does the whole-knob action's own press (else whatever the knob's press is bound to), and
+//! shows that action's state. On the alternate layer it's the knob's alternate action.
+//!
 //! **Screen actions.** The host also provides `lighthouse.screen_brightness` (knob: turn to
 //! change the Mix Create's screen brightness; whole-knob press turns the screen on or off) and
 //! `lighthouse.screen` (button: screen on or off). Once off, the screen sleeps as it does
@@ -140,6 +145,21 @@ pub fn host_manifest() -> ModuleManifest {
                 })],
                 feedback: FeedbackSpec { label: true, text: true, active: true, ..Default::default() },
             },
+            ActionManifest {
+                id: "knob_press".into(),
+                name: "Press knob".into(),
+                controls: vec![Slot::Button],
+                settings: vec![],
+                feedback: FeedbackSpec { label: true, text: true, active: true, colour: true, ..Default::default() },
+            },
+            // In no menu of its own: only for the press of a knob with a whole-knob action.
+            ActionManifest {
+                id: "nothing".into(),
+                name: "Nothing".into(),
+                controls: vec![],
+                settings: vec![],
+                feedback: FeedbackSpec::default(),
+            },
             nav_action("page_prev", "Previous page (4 columns)"),
             nav_action("page_next", "Next page (4 columns)"),
             nav_action("column_prev", "Previous column"),
@@ -197,6 +217,21 @@ enum Target {
     ScrollColumns,
     /// `lighthouse.card_select`.
     CardSelect { timeout: Duration, skip_inert: bool },
+    /// `lighthouse.knob_press`.
+    PressKnob(KnobAbove),
+    /// `lighthouse.nothing`.
+    Nothing,
+}
+
+/// Which knob a `lighthouse.knob_press` button presses.
+#[derive(Debug, Clone, Copy)]
+enum KnobAbove {
+    /// This column's.
+    Column(usize),
+    /// This column's, on the alternate layer.
+    Alternate(usize),
+    /// The one in this place (0-3), on the alternate layer.
+    Place(usize),
 }
 
 /// Where a `lighthouse.card_select` binding is.
@@ -252,7 +287,7 @@ impl ControlLayout {
     }
     /// Binding that receives presses.
     fn press_target(&self) -> Option<&BindingId> {
-        self.knob.as_ref().or(self.press.as_ref())
+        self.press.as_ref().or(self.knob.as_ref())
     }
     fn own(&self) -> impl Iterator<Item = &BindingId> {
         self.knob.iter().chain(self.turn.iter()).chain(self.press.iter())
@@ -597,6 +632,8 @@ impl Host {
             {
                 let layout = if button { &col.button } else { &col.dial };
                 out.extend(layout.all().cloned());
+                // A button that presses its knob shows the knob's action.
+                out.extend(layout.all().filter_map(|b| self.resolve(b)).cloned());
             }
         }
         out
@@ -636,8 +673,39 @@ impl Host {
         match layout.turn_target().filter(|_| knob) {
             Some(turn) if self.is_card_select(turn) => None,
             Some(turn) => Some(CardUse::Knob { turn: turn.clone(), press: layout.press_target().cloned() }),
-            None => layout.press.clone().map(CardUse::Press),
+            // (A button that presses a card-selecting knob would only select itself.)
+            None => layout.press.as_ref().and_then(|b| self.resolve(b)).filter(|b| !self.is_card_select(b)).cloned().map(CardUse::Press),
         }
+    }
+
+    /// The knob a `lighthouse.knob_press` binding presses.
+    fn knob_above(&self, binding: &BindingId) -> Option<&ControlLayout> {
+        let Some(Target::PressKnob(knob)) = self.bindings.get(binding) else { return None };
+        let alt = |place: usize| self.alt(&format!("dial{}", place + 1));
+        match *knob {
+            KnobAbove::Column(i) => Some(&self.columns.get(i)?.dial),
+            KnobAbove::Alternate(i) => match self.place_of(i) {
+                Some(place) => alt(place),
+                None => self.columns.get(i)?.dial.alt.as_deref(),
+            },
+            KnobAbove::Place(place) => alt(place),
+        }
+    }
+
+    /// The binding that acts and reports for this one: itself, or for a button that presses a
+    /// knob, the knob's. None if that knob has nothing to press.
+    fn resolve<'a>(&'a self, binding: &'a BindingId) -> Option<&'a BindingId> {
+        match self.bindings.get(binding) {
+            Some(Target::PressKnob(_)) => {
+                let knob = self.knob_above(binding)?;
+                knob.knob.as_ref().or(knob.press.as_ref())
+            }
+            _ => Some(binding),
+        }
+    }
+
+    fn is_nothing(&self, binding: &BindingId) -> bool {
+        matches!(self.bindings.get(binding), Some(Target::Nothing))
     }
 
     fn is_card_select(&self, binding: &BindingId) -> bool {
@@ -795,7 +863,21 @@ impl Host {
                         self.problems.push(format!("{id}: lighthouse.alt can't be an alternate action itself"));
                         continue;
                     }
+                    Some(_) if action_id == "nothing" && slot == Slot::KnobPress => Target::Nothing,
+                    Some(_) if action_id == "knob_press" && scope == "g" => {
+                        self.problems.push(format!("{id}: there's no knob above this button to press"));
+                        continue;
+                    }
                     Some(a) if a.controls.contains(&slot) => match action_id {
+                        "knob_press" => {
+                            // Scopes are "c" and the column, or "p" and the place.
+                            let n = scope[1..].parse().unwrap_or(0);
+                            Target::PressKnob(match (scope.starts_with('p'), prefix.is_empty()) {
+                                (true, _) => KnobAbove::Place(n),
+                                (_, true) => KnobAbove::Column(n),
+                                _ => KnobAbove::Alternate(n),
+                            })
+                        }
                         "alt" => Target::Alt,
                         "screen_brightness" => Target::ScreenBrightness {
                             step: b.settings.get("step").and_then(|v| v.as_i64()).unwrap_or(5).clamp(1, 25) as i32,
@@ -858,6 +940,13 @@ impl Host {
                 "turn" => layout.turn = Some(id),
                 _ => layout.press = Some(id),
             }
+        }
+        // Something else was wanted for the press, but it can't be bound: better nothing than
+        // the whole-knob action's own.
+        if layout.knob.is_some() && layout.press.is_none() && cfg.press.is_some() {
+            let id = format!("{scope}.{control}.{prefix}press");
+            self.bindings.insert(id.clone(), Target::Nothing);
+            layout.press = Some(id);
         }
         layout
     }
@@ -952,6 +1041,7 @@ impl Host {
     /// Press `control`: route to its press target in the active layer and remember it, so the
     /// release goes to the same place. Returns whether the display changed.
     fn press(&mut self, control: String, target: Option<BindingId>) -> bool {
+        let target = target.and_then(|t| self.resolve(&t).cloned());
         let changed = match target.as_ref().and_then(|t| self.bindings.get(t)) {
             Some(Target::Alt) => {
                 self.alt_held += 1;
@@ -975,7 +1065,7 @@ impl Host {
                 self.navigate(nav)
             }
             Some(Target::CardSelect { .. }) => return self.press_selector(control, target.as_ref().expect("checked above")),
-            Some(Target::ScrollColumns) | None => false,
+            Some(Target::ScrollColumns | Target::Nothing | Target::PressKnob(_)) | None => false,
         };
         self.held.insert(control, target);
         changed
@@ -1055,7 +1145,7 @@ impl Host {
                 self.send(&target, HostMsg::Release { binding: target.clone() });
                 false
             }
-            Some(Target::Screen | Target::ScreenBrightness { .. } | Target::Nav(_) | Target::ScrollColumns | Target::CardSelect { .. }) | None => false,
+            Some(_) | None => false,
         }
     }
 
@@ -1108,7 +1198,8 @@ impl Host {
                     _ => false,
                 }
             }
-            InputEvent::ButtonUp(b) => self.release(&b.id()),
+            // (A button can press a card-selecting knob.)
+            InputEvent::ButtonUp(b) => self.release(&b.id()) | self.release_selector(&b.id()),
         }
     }
 
@@ -1231,7 +1322,7 @@ impl Host {
     }
 
     fn fb(&self, binding: Option<&BindingId>) -> Option<&Feedback> {
-        binding.and_then(|b| self.feedback.get(b))
+        self.feedback.get(self.resolve(binding?)?)
     }
 
     /// A short description of what a binding does, for the alternate-actions panel:
@@ -1241,6 +1332,9 @@ impl Host {
             return l.clone();
         }
         let Some(b) = binding else { return String::new() };
+        if let (Some(knob), Some(pressed)) = (self.knob_above(b), self.resolve(b)) {
+            return self.describe(knob.label.as_ref(), Some(pressed));
+        }
         if let Some(l) = self.feedback.get(b).and_then(|f| f.label.clone()) {
             return l;
         }
@@ -1255,6 +1349,8 @@ impl Host {
             Some(Target::Nav(Nav::ColumnNext)) => "Next column".into(),
             Some(Target::ScrollColumns) => "Scroll columns".into(),
             Some(Target::CardSelect { .. }) => "Select cards".into(),
+            Some(Target::PressKnob(_)) => "Press knob".into(),
+            Some(Target::Nothing) => String::new(),
             None => String::new(),
         }
     }
@@ -1314,7 +1410,7 @@ impl Host {
             // What the alternate layer does with this control.
             let alt = self.alt(control);
             let (alt_main, alt_press) = match alt {
-                Some(a) if knob => (a.turn_target(), a.press.as_ref().filter(|_| a.knob.is_none())),
+                Some(a) if knob => (a.turn_target(), a.press.as_ref().filter(|p| !self.is_nothing(p))),
                 Some(a) => (a.press.as_ref(), None),
                 None => (None, None),
             };
@@ -1355,12 +1451,16 @@ impl Host {
         let k = |field: &str| format!("{prefix}.{field}");
         let (main, press) =
             if knob { (layout.turn_target(), layout.press_target()) } else { (layout.press.as_ref(), layout.press.as_ref()) };
+        // A button that presses its knob shows the knob's action, under the knob's label.
+        let knob_label = main.and_then(|b| self.knob_above(b)).and_then(|l| l.label.clone());
+        let main = main.and_then(|b| self.resolve(b));
         let main_fb = self.fb(main);
         let press_fb = self.fb(press);
 
         let label = layout
             .label
             .clone()
+            .or(knob_label.clone())
             .or_else(|| main_fb.and_then(|f| f.label.clone()))
             .or_else(|| press_fb.and_then(|f| f.label.clone()))
             .unwrap_or(default_label);
@@ -1386,7 +1486,7 @@ impl Host {
 
         // A card-selecting knob shows which card it's on.
         if let Some(selector) = main.filter(|b| self.is_card_select(b)) {
-            if layout.label.is_none() {
+            if layout.label.is_none() && knob_label.is_none() {
                 s.insert(k("label"), Value::from("Cards"));
             }
             let selected = self.selected_card(selector);
@@ -1460,6 +1560,7 @@ impl Host {
                     };
                     let pressed = !button && slot.is_some_and(|s| self.pressed[s] && !self.pressed_alt[s]);
                     let layout = col.map(|c| if *button { &c.button } else { &c.dial });
+                    let pressed = pressed && !layout.and_then(|l| l.press_target()).is_some_and(|p| self.is_nothing(p));
                     // A knob's card also shows its column's button muting (e.g. volume + mute).
                     let column_button = if *button { None } else { col.map(|c| &c.button) };
                     (layout, !button, name, pressed, column_button)
@@ -1646,7 +1747,7 @@ impl Host {
             }
             let binding = self.active(control).and_then(|l| l.press.as_ref());
             let Some(binding) = binding else { return Rgb::OFF };
-            match self.feedback.get(binding) {
+            match self.fb(Some(binding)) {
                 Some(Feedback { colour: Some(c), .. }) => c.0,
                 Some(Feedback { active: Some(true), .. }) => ACCENT,
                 _ if alt => ALT_AVAILABLE,

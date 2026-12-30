@@ -1037,6 +1037,95 @@ async fn lists_scroll_in_the_host_and_send_the_picked_item() {
     host.shutdown().await;
 }
 
+// ---------- pressing knobs from their buttons (lighthouse.knob_press) ----------
+
+#[tokio::test(start_paused = true)]
+async fn a_button_can_press_its_knobs_action_instead_of_the_knob() {
+    let press_knob = r#""button": { "press": { "action": "lighthouse.knob_press" } }"#;
+    let cfg = config(&format!(
+        r#"{{ "version": 3, "columns": [
+             {{ "dial": {{ "label": "Pick", "knob": {{ "action": "scenes.list" }}, "press": {{ "action": "lighthouse.nothing" }} }}, {press_knob} }},
+             {{ "dial": {{ "knob": {{ "action": "rec.dimmer" }}, "press": {{ "action": "lighthouse.screen" }} }}, {press_knob} }},
+             {{ "dial": {{ "knob": {{ "action": "rec.dimmer" }}, "press": {{ "action": "gone.away" }} }}, {press_knob} }},
+             {{ {press_knob} }},
+             {{ }},
+             {{ "cards": [{{ "type": "button", "x": 0, "y": 0, "w": 2, "h": 1, "shows": {{ "control": "button", "column": 1 }} }}] }} ] }}"#
+    ));
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let (rec, rec_log) = recorder(Duration::ZERO);
+    let (mut host, mut rx) = Host::start(&cfg, vec![Box::new(Scenes { log: log.clone() }), rec]).unwrap();
+    assert_eq!(host.problems().len(), 1, "{:?}", host.problems());
+    settle(&mut host, &mut rx).await;
+    let text = |host: &Host, k: &str| host.theme_state()[k].display();
+    let picked = |log: &Arc<Mutex<Vec<HostMsg>>>| log.lock().unwrap().iter().filter(|m| matches!(m, HostMsg::Select { .. })).count();
+
+    // The knob only scrolls, and pressing it does nothing, so its card doesn't light up either.
+    host.input(InputEvent::DialTurned { dial: d(1), delta: 1 });
+    host.input(knob(true));
+    assert_eq!(text(&host, "card1.pressed"), "false");
+    host.input(knob(false));
+    settle(&mut host, &mut rx).await;
+    assert_eq!(picked(&log), 0);
+    // The button shows what it would pick, under the knob's label, and picks it.
+    assert_eq!((text(&host, "mute1.label"), text(&host, "mute1.text"), text(&host, "mute1.active")), ("Pick".into(), "Game".into(), "false".into()));
+    click(&mut host, Button::Mute(d(1)));
+    settle(&mut host, &mut rx).await;
+    assert_eq!((picked(&log), text(&host, "mute1.active")), (1, "true".into()));
+
+    // The knob has another press action; the button still does the whole-knob action's own.
+    sent(&rec_log);
+    click(&mut host, Button::Mute(d(2)));
+    settle(&mut host, &mut rx).await;
+    assert_eq!(sent(&rec_log), ["press c1.dial.knob", "release c1.dial.knob"]);
+    click(&mut host, Button::DialPress(d(2)));
+    assert!(!host.screen_on());
+    click(&mut host, Button::DialPress(d(2)));
+    assert!(host.screen_on(), "that press only woke it");
+
+    // A press action that can't be bound does nothing, rather than the whole-knob action's.
+    click(&mut host, Button::DialPress(d(3)));
+    // Nor does a button do anything under an unbound knob.
+    click(&mut host, Button::Mute(d(4)));
+    settle(&mut host, &mut rx).await;
+    assert_eq!(sent(&rec_log), Vec::<String>::new());
+
+    // A card showing the button elsewhere shows the knob's action too, and keeps it visible.
+    host.scroll_to(2);
+    settle(&mut host, &mut rx).await;
+    let hidden = |log: &Arc<Mutex<Vec<HostMsg>>>| log.lock().unwrap().iter().any(|m| matches!(m, HostMsg::Hidden { .. }));
+    assert!(!hidden(&log));
+    assert!((1..=4).any(|n| text(&host, &format!("card{n}.text")) == "Game"));
+    host.shutdown().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn pressing_the_knob_from_the_alternate_layer_uses_its_alternate_action() {
+    let press_knob = r#"{ "press": { "action": "lighthouse.knob_press" } }"#;
+    let cfg = config(&format!(
+        r#"{{ "version": 3,
+             "global": {{ "mix": {{ "press": {{ "action": "lighthouse.alt" }} }}, "page_left": {press_knob} }},
+             "pinned_alt": {{ "dial2": {{ "knob": {{ "action": "rec.dimmer" }} }}, "button2": {press_knob}, "dial3": {{ "knob": {{ "action": "rec.dimmer" }} }} }},
+             "columns": [
+               {{ "dial": {{ "knob": {{ "action": "rec.dimmer" }}, "alt": {{ "knob": {{ "action": "rec.dimmer" }} }} }}, "button": {{ "press": {{ "action": "lighthouse.knob_press" }}, "alt": {press_knob} }} }},
+               {{ }},
+               {{ "dial": {{ "alt": {{ "knob": {{ "action": "rec.dimmer" }} }} }}, "button": {{ "alt": {press_knob} }} }} ] }}"#
+    ));
+    let (rec, log) = recorder(Duration::ZERO);
+    let (mut host, mut rx) = Host::start(&cfg, vec![rec]).unwrap();
+    assert_eq!(host.problems(), ["g.page_left.press: there's no knob above this button to press"]);
+    settle(&mut host, &mut rx).await;
+    click(&mut host, Button::Mute(d(1)));
+    host.input(InputEvent::ButtonDown(Button::Mix));
+    for n in 1..=3 {
+        click(&mut host, Button::Mute(d(n)));
+    }
+    settle(&mut host, &mut rx).await;
+    let presses: Vec<String> = sent(&log).into_iter().filter(|m| m.starts_with("press")).collect();
+    let expected = ["press c0.dial.knob", "press c0.dial.alt.knob", "press p1.dial.alt.knob", "press p2.dial.alt.knob"];
+    assert_eq!(presses, expected, "a pinned alternate on the knob comes before its column's own");
+    host.shutdown().await;
+}
+
 // ---------- selecting cards (lighthouse.card_select) ----------
 
 /// Column 1: the selecting knob's own card and a clock, with nothing to operate. Column 2: a
@@ -1167,6 +1256,47 @@ async fn a_knob_selects_cards_and_controls_the_one_it_picks() {
     host.input(knob(false));
     host.scroll_to(1);
     assert_eq!((marked(&host).as_str(), host.deadline()), ("", None));
+    host.shutdown().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_button_can_press_the_knob_that_selects_cards() {
+    let cfg = config(
+        r#"{ "version": 3, "columns": [
+             { "dial": { "knob": { "action": "lighthouse.card_select" }, "press": { "action": "lighthouse.nothing" } },
+               "button": { "press": { "action": "lighthouse.knob_press" } },
+               "cards": [{ "type": "button", "x": 0, "y": 0, "w": 2, "h": 1 }] },
+             { "dial": { "knob": { "action": "rec.dimmer" } } } ] }"#,
+    );
+    let (rec, log) = recorder(Duration::ZERO);
+    let (mut host, mut rx) = Host::start(&cfg, vec![rec]).unwrap();
+    settle(&mut host, &mut rx).await;
+    let button = |down| if down { InputEvent::ButtonDown(Button::Mute(d(1))) } else { InputEvent::ButtonUp(Button::Mute(d(1))) };
+
+    // On its own button's card, there's nothing to do (it would press itself).
+    assert_eq!(marked(&host), "1:button");
+    click(&mut host, Button::Mute(d(1)));
+    assert_eq!(marked(&host), "1:button");
+
+    host.input(InputEvent::DialTurned { dial: d(1), delta: 1 });
+    host.input(knob(true));
+    host.input(knob(false));
+    assert_eq!(marked(&host), "2:ring", "the knob's own press does nothing");
+    click(&mut host, Button::Mute(d(1)));
+    assert_eq!(marked(&host), "2:ring!");
+    settle(&mut host, &mut rx).await;
+    sent(&log);
+    click(&mut host, Button::Mute(d(1)));
+    settle(&mut host, &mut rx).await;
+    assert_eq!(sent(&log), [format!("press {DIMMER}"), format!("release {DIMMER}")]);
+
+    // Holding the button leaves the card, as holding the knob would.
+    host.input(button(true));
+    tokio::time::advance(lighthouse_actions::host::CARD_EXIT_HOLD).await;
+    assert!(host.expire());
+    host.input(button(false));
+    settle(&mut host, &mut rx).await;
+    assert_eq!((marked(&host).as_str(), sent(&log)), ("2:ring", vec![]));
     host.shutdown().await;
 }
 

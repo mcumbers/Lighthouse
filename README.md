@@ -116,6 +116,13 @@ play it, bind a button or a knob press to **Play macro** and choose the macro an
   add their keys by hand with **Add Key**.
 - Macros are plain text in the config file, so don't record passwords.
 
+### Turning without pressing
+
+It's easy to turn a knob a little while pressing it. For an action that takes the whole knob, such
+as OBS's scene list, **Pressing the knob** can be set to do nothing, or something else. Bind the
+button below it to **Press knob** and that button does the pressing: scroll the scenes with the
+knob, then switch with the button.
+
 ### One knob for everything
 
 One knob can also work everything on screen. Bind a whole knob to **Select cards**: turn it to

@@ -123,3 +123,13 @@ in a browser, with its live picture of the screen.
 Checked in a Chromium browser only.
 - [ ] In the app's own window on macOS and Linux (WebKit), yes/no settings show as switches, and
       **Pin column** as a push pin: an outline when off, filled when on.
+
+## Press knob, and pressing whole knobs
+
+Checked without the device: tests with lists, Select cards, the Alternate layer and pinned
+alternates; the editor in a browser.
+- [ ] Scene list on a whole knob with **Pressing the knob** set to **Does nothing**, and **Press knob** on
+      the button below: the knob only scrolls, and the button switches to the highlighted scene.
+- [ ] A Button card for that button shows the highlighted scene.
+- [ ] The same with Select cards: the button picks a card, and holding it for a second leaves it.
+- [ ] With **Pressing the knob** left alone, both the knob and the button press it.

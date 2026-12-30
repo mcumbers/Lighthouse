@@ -42,6 +42,9 @@ keeps it for the tab, so reloading works, but a new run needs the new link. Open
   (any column's knob or button, Mix and the page buttons, or, for value, meter and status
   cards, a value a plugin publishes, listed under the plugin's name), and its settings. The device shows the new layout
   as you make it. Moving, inserting or deleting columns keeps cards showing the same columns.
+- **Whole knob.** An action for the whole knob does its own press unless **Pressing the knob** says
+  otherwise (`press` beside `knob` in the config; `lighthouse.nothing` for none). A column's button
+  bound to **Press knob** (`lighthouse.knob_press`) does the action's own press either way.
 - **Normal / Alternate.** The Alternate layer edits each control's `alt` bindings, which are
   used while a button bound to **Alternate (hold)** is held. One can be pinned to its knob or
   button (`pinned_alt` in the config), covering the columns' own there. That button is tagged **ALT**.

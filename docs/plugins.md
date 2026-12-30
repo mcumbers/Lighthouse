@@ -185,7 +185,7 @@ program runs without a console window.
 | `button` | Presses and releases of a button: the four mute buttons, Mix, page left and right |
 | `knob_turn` | Turns of a knob, while something else can be bound to its press |
 | `knob_press` | Presses and releases of a knob, while something else can be bound to its turn |
-| `knob` | The whole knob: turns and presses go to one binding, and its value drives the knob's card |
+| `knob` | The whole knob: turns and presses go to one binding, and its value drives the knob's card. The user can move the press to the button below, or turn it off; your plugin gets the same messages either way |
 
 **Feedback** lists what the action reports, so the settings window and cards know what to
 expect: `label`, `text`, `active`, `colour` and `list` ([below](#lists)) are `true` or `false`

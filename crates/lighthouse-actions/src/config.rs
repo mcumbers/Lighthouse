@@ -19,6 +19,9 @@
 //! }
 //! ```
 //!
+//! A dial's `knob` action takes turns and presses; a `press` beside it replaces its press. A dial
+//! can't have both `knob` and `turn`.
+//!
 //! `global` holds the controls outside the columns: `mix`, `page_left` and `page_right`.
 //! Any control (a column's dial or button, or a global one) can also have an `alt` section
 //! with the same shape, minus a nested `alt`: those bindings replace the normal ones while a
@@ -293,6 +296,8 @@ pub struct ControlConfig {
     pub knob: Option<BindingConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn: Option<BindingConfig>,
+    /// With a whole-knob action, this is done instead of that action's own press
+    /// (`lighthouse.nothing` to have pressing do nothing).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub press: Option<BindingConfig>,
     /// Alternate bindings, active while a `lighthouse.alt` button is held.
@@ -557,8 +562,8 @@ fn check_with_alt(where_: &str, id: &str, c: &ControlConfig) -> anyhow::Result<(
 fn check_control(where_: &str, id: &str, c: &ControlConfig) -> anyhow::Result<()> {
     if is_knob(id) {
         anyhow::ensure!(
-            c.knob.is_none() || (c.turn.is_none() && c.press.is_none()),
-            "{where_}: {id} binds a whole-knob action and also turn/press"
+            c.knob.is_none() || c.turn.is_none(),
+            "{where_}: {id} binds a whole-knob action and also turn"
         );
     } else {
         anyhow::ensure!(c.knob.is_none() && c.turn.is_none(), "{where_}: {id} is a button; only \"press\" can be bound");
@@ -741,6 +746,7 @@ mod tests {
         assert_eq!((dim("5"), dim("120"), dim("600")), (30, 120, 300));
         assert!(Config::parse(&device(r#"{ "jpeg_quality": 101 }"#)).is_err(), "quality > 100");
         assert!(Config::parse(&cols(r#"{ "dial": { "knob": { "action": "a.b" }, "turn": { "action": "a.c" } } }"#)).is_err(), "knob + turn");
+        assert!(Config::parse(&cols(r#"{ "dial": { "knob": { "action": "a.b" }, "press": { "action": "a.c" } } }"#)).is_ok(), "knob + press");
         assert!(Config::parse(&cols(r#"{ "button": { "turn": { "action": "a.b" } } }"#)).is_err(), "turn on a button");
         assert!(Config::parse(&cols(r#"{ "button": { "press": { "action": "nodot" } } }"#)).is_err(), "action without module");
         assert!(Config::parse(&cols(r#"{ "button": { "alt": { "alt": {} } } }"#)).is_err(), "nested alt");

@@ -783,7 +783,9 @@
     sectionsHost.innerHTML = "";
     if (c.kind === "knob") {
       if ($('#knob-mode input[value="knob"]').checked) {
-        sectionsHost.append(slotSection("knob", "Whole knob", SLOT.knob, working.knob, "Turning, pressing and what the screen shows all come from one action."));
+        sectionsHost.append(slotSection("knob", "Whole knob", SLOT.knob, working.knob, "Turning and what the screen shows come from one action. So does pressing, unless you choose something else below."));
+        sectionsHost.append(slotSection("press", "Pressing the knob", SLOT.knobPress, working.press,
+          "To press it with the button below instead, bind that button to “Press knob”.", KNOB_PRESS_CHOICES));
       } else {
         sectionsHost.append(slotSection("turn", "Turn", SLOT.turn, working.turn));
         sectionsHost.append(slotSection("press", "Press", SLOT.knobPress, working.press));
@@ -791,20 +793,26 @@
     } else {
       sectionsHost.append(slotSection("press", "Press", SLOT.button, working.press));
     }
+    // Mix and the page buttons have no knob above them.
+    if (pinKey(c.id) === null) sectionsHost.querySelectorAll('option[value="lighthouse.knob_press"]').forEach((o) => o.remove());
     // "Alternate (hold)" can't be an alternate action itself.
     if (state.layer === "alt") sectionsHost.querySelectorAll('option[value="lighthouse.alt"]').forEach((o) => o.remove());
   }
 
-  function slotSection(key, title, slot, binding, note) {
+  /** Besides the usual press actions, for a knob with a whole-knob action. */
+  const KNOB_PRESS_CHOICES = [["", "Does the action's own press"], ["lighthouse.nothing", "Does nothing"]];
+
+  function slotSection(key, title, slot, binding, note, first = [["", "Nothing"]]) {
     const sec = el("section", { class: "trigger-section", dataset: { key } }, el("h3", { textContent: title }));
     if (note) sec.append(el("p", { class: "section-note", textContent: note }));
-    const select = el("select", { class: "action-select", "aria-label": `${title} action` }, el("option", { value: "", textContent: "Nothing" }));
+    const select = el("select", { class: "action-select", "aria-label": `${title} action` }, ...first.map(([value, textContent]) => el("option", { value, textContent })));
     for (const group of actionsFor(slot)) {
       const og = el("optgroup", { label: group.module.name });
       for (const a of group.actions) og.append(el("option", { value: `${group.module.id}.${a.id}`, textContent: a.name }));
       select.append(og);
     }
     select.value = binding?.action && action(binding.action) ? binding.action : "";
+    if (select.selectedIndex < 0) select.value = "";
     sec.append(el("label", { class: "field" }, el("span", { textContent: "Action" }), select));
     const moduleNote = el("p", { class: "module-note" });
     const showModule = () => {
