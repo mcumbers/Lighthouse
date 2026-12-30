@@ -57,8 +57,9 @@ keeps it for the tab, so reloading works, but a new run needs the new link. Open
   OS keychain and are never shown again; **Forget** removes one. In the editor, a plugin
   action that isn't connected says so under the action picker, and `"options": "dynamic"`
   selects ask the plugin for their choices (e.g. OBS scenes), with **Reload** to ask again.
-- **Macros.** The **Macros** panel records keyboard macros and shows each as a timeline: a lane
-  per key and a bar per press. Drag a bar's ends to re-time the key going down or up, or its
+- **Macros.** The **Macros** panel records keyboard macros and shows each as a timeline with a
+  named bar for each key press: in order along the top row, with rows below it only for keys
+  pressed at the same time. A dropdown picks the macro or makes a new one. Drag a bar's ends to re-time the key going down or up, or its
   middle to move it; **Move everything after it too** shifts the rest along. The selected bar can
   also be moved with the arrow keys, or by typing times. Two events never share a millisecond, and
   a key can't be pressed again before it's released. Keys are recorded only while the panel is

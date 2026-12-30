@@ -120,6 +120,21 @@ const LighthouseMacros = (() => {
   /** Whether `code` could be the key pressed from `down` to `up` (ignoring key press `i`). */
   const keyIsFree = (keys, i, code, down, up) => !keys.some((k, j) => j !== i && k.key === code && k.down <= up && k.up >= down);
 
+  /** Which row each key press is drawn in: the first one that's free while it's down. So the top
+   *  row has them in order, and the others only what's pressed at the same time. */
+  function rowsFor(keys) {
+    const ends = [];
+    const rows = new Array(keys.length);
+    const order = keys.map((_, i) => i).sort((a, b) => keys[a].down - keys[b].down);
+    for (const i of order) {
+      let row = ends.findIndex((end) => end < keys[i].down);
+      if (row < 0) row = ends.length;
+      ends[row] = keys[i].up;
+      rows[i] = row;
+    }
+    return rows;
+  }
+
   // ---------- the panel ----------
 
   function init({ $, el, config, changed, toast, undo, redo }) {
@@ -128,6 +143,7 @@ const LighthouseMacros = (() => {
     let currentId = null;
     let selected = -1; // index into the macro's keys
     let recording = null; // { recording: Recording } while recording
+    let renaming = false;
     let ripple = false;
     let zoom = null; // pixels per millisecond; null: chosen for the macro
     let view = null; // the drawn timeline
@@ -150,51 +166,23 @@ const LighthouseMacros = (() => {
       changed();
     }
 
+    /** Show another macro (null: none). */
+    function show(id) {
+      [currentId, selected, zoom, renaming] = [id, -1, null, false];
+      draw();
+    }
+
     function draw() {
       if (!config()) return;
-      if (!current()) [currentId, selected, zoom] = [macros()[0]?.id ?? null, -1, null];
-      drawList();
-      drawEditor();
-    }
-
-    function drawList() {
-      $("#macro-list").replaceChildren(
-        ...macros().map((m) =>
-          el("li", {},
-            el("button", {
-              type: "button", class: m.id === currentId ? "active" : "", "aria-current": String(m.id === currentId), disabled: !!recording,
-              onclick: () => {
-                [currentId, selected, zoom] = [m.id, -1, null];
-                draw();
-              },
-            },
-            el("span", { textContent: m.name || "Unnamed" }),
-            el("small", { textContent: m.keys.length ? `${m.keys.length} key${m.keys.length === 1 ? "" : "s"} · ${ms(lengthOf(m.keys))}` : "Empty" })))),
-      );
-      $("#macro-new").disabled = !!recording;
-    }
-
-    function drawEditor() {
+      if (!current()) [currentId, selected, zoom, renaming] = [macros()[0]?.id ?? null, -1, null, false];
       const host = $("#macro-editor");
       const m = current();
       view = null;
+      host.replaceChildren(renaming ? renameRow(m) : pickRow(m));
       if (!m) {
-        host.replaceChildren(el("p", { class: "macro-empty", textContent: "Make a macro, record some keys, then bind a button (or a knob press) to “Play macro” to play it." }));
+        host.append(el("p", { class: "macro-empty", textContent: "Make a macro and record some keys, then bind a button (or a knob press) to “Play macro” to play it." }));
         return;
       }
-      const name = el("input", { type: "text", maxLength: 24, value: m.name || "", placeholder: "Name", "aria-label": "Macro name", disabled: !!recording });
-      name.addEventListener("input", () => {
-        m.name = name.value.trim();
-        drawList();
-        changed();
-      });
-      const record = el("button", { type: "button", class: `macro-record${recording ? " on" : ""}`, id: "macro-record" },
-        el("span", { class: "rec-dot", "aria-hidden": "true" }),
-        el("span", { textContent: recording ? "Stop" : m.keys.length ? "Record Again" : "Record" }));
-      record.addEventListener("click", () => (recording ? stop() : start()));
-      host.replaceChildren(
-        el("div", { class: "macro-head" }, name, record,
-          el("button", { type: "button", class: "ghost danger", textContent: "Delete", disabled: !!recording, onclick: () => remove(m) })));
       if (recording) {
         host.append(
           el("div", { class: "macro-live" },
@@ -212,6 +200,58 @@ const LighthouseMacros = (() => {
       layoutTimeline();
     }
 
+    const NEW = "+"; // the dropdown's "+ New Macro"; ids never look like this
+
+    /** The macros' dropdown, and what can be done with the chosen one. */
+    function pickRow(m) {
+      const pick = el("select", { id: "macro-pick", "aria-label": "Macro", disabled: !!recording },
+        ...(m ? [] : [el("option", { value: "", textContent: "No macros yet", disabled: true })]),
+        ...macros().map((x) => el("option", { value: x.id, textContent: x.name || "Unnamed" })),
+        el("option", { value: NEW, textContent: "+ New Macro" }));
+      pick.value = m?.id ?? "";
+      pick.addEventListener("change", () => {
+        if (pick.value === NEW) create();
+        else show(pick.value);
+        $("#macro-pick").focus();
+      });
+      if (!m) return el("div", { class: "macro-head" }, pick);
+      const record = el("button", { type: "button", class: `macro-record${recording ? " on" : ""}`, id: "macro-record", onclick: () => (recording ? stop() : start()) },
+        el("span", { class: "rec-dot", "aria-hidden": "true" }),
+        el("span", { textContent: recording ? "Stop" : m.keys.length ? "Record Again" : "Record" }));
+      return el("div", { class: "macro-head" }, pick, record,
+        el("button", { type: "button", class: "ghost", id: "macro-rename", textContent: "Rename", disabled: !!recording, onclick: () => rename(true) }),
+        el("button", { type: "button", class: "ghost danger", textContent: "Delete", disabled: !!recording, onclick: () => remove(m) }));
+    }
+
+    /** In its place while renaming: the name to edit. */
+    function renameRow(m) {
+      const name = el("input", { type: "text", id: "macro-name", maxLength: 24, value: m.name || "", placeholder: "Name", "aria-label": "Macro name" });
+      const save = () => {
+        const typed = name.value.trim();
+        if (typed && typed !== m.name) {
+          m.name = typed;
+          changed();
+        }
+        rename(false);
+      };
+      name.addEventListener("keydown", (e) => {
+        if (e.key !== "Enter" && e.key !== "Escape") return;
+        e.preventDefault(); // Escape would close the panel
+        if (e.key === "Enter") save();
+        else rename(false);
+      });
+      return el("div", { class: "macro-head" }, name,
+        el("button", { type: "button", class: "primary", textContent: "Save", onclick: save }),
+        el("button", { type: "button", class: "ghost", textContent: "Cancel", onclick: () => rename(false) }));
+    }
+
+    function rename(on) {
+      renaming = on;
+      draw();
+      if (on) $("#macro-name").select();
+      else $("#macro-rename").focus();
+    }
+
     function remove(m) {
       const n = uses(m.id);
       if (n && !confirm(`${n} control${n === 1 ? " plays" : "s play"} “${m.name || "Unnamed"}”. Delete it anyway?`)) return;
@@ -222,17 +262,15 @@ const LighthouseMacros = (() => {
       draw();
     }
 
-    $("#macro-new").addEventListener("click", () => {
+    function create() {
       const names = new Set(macros().map((m) => m.name));
       let n = macros().length + 1;
       while (names.has(`Macro ${n}`)) n++;
       const m = { id: `m${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, name: `Macro ${n}`, keys: [] };
       (config().macros ??= []).push(m);
-      [currentId, selected, zoom] = [m.id, -1, null];
       changed();
-      draw();
-      $("#macro-editor input")?.select();
-    });
+      show(m.id);
+    }
 
     // ---------- recording ----------
 
@@ -309,46 +347,58 @@ const LighthouseMacros = (() => {
 
     // ---------- the timeline ----------
 
-    const LABELS = 104; // the key names' column, in pixels
+    const PAD = 14; // before the start, so the first key's handle can be grabbed
+    const ROW = 34; // a row's height, in pixels
+
+    const textWidth = (() => {
+      const pen = document.createElement("canvas").getContext("2d");
+      return (text) => {
+        pen.font = `600 12px ${getComputedStyle(document.body).fontFamily}`;
+        return pen.measureText(text).width;
+      };
+    })();
 
     function timeline(m) {
       const ruler = el("div", { class: "tl-ruler" });
-      const lanes = el("div", { class: "tl-lanes" });
-      const scroll = el("div", { class: "tl-scroll", tabIndex: -1 }, el("div", { class: "tl-top" }, el("span", { class: "tl-name" }), ruler), lanes);
       const guide = el("div", { class: "tl-guide", hidden: true }, el("span"));
+      const bars = m.keys.map((k, i) => {
+        const bar = el("div", { class: "tl-bar", tabIndex: 0, role: "button" },
+          el("span", { class: "tl-label", textContent: keyName(k) }),
+          el("span", { class: "edge down", "aria-hidden": "true" }), el("span", { class: "edge up", "aria-hidden": "true" }));
+        bar.addEventListener("pointerdown", (e) => drag(e, i));
+        bar.addEventListener("keydown", (e) => barKey(e, i));
+        bar.addEventListener("focus", () => selected !== i && select(i));
+        return bar;
+      });
+      const rows = el("div", { class: "tl-rows", onpointerdown: (e) => e.target === e.currentTarget && select(-1) }, ...bars, guide);
+      const scroll = el("div", { class: "tl-scroll", tabIndex: -1 }, ruler, rows);
       const range = el("input", { type: "range", min: 0, max: 100, step: 1, "aria-label": "Zoom" });
       const box = el("div", { class: "tl" }, scroll,
         el("div", { class: "tl-tools" },
           el("label", { class: "check" }, el("input", { type: "checkbox", checked: ripple, onchange: (e) => (ripple = e.target.checked) }),
             el("span", { textContent: "Move everything after it too" })),
           el("span", { class: "spacer" }),
+          el("span", { textContent: `${m.keys.length} key${m.keys.length === 1 ? "" : "s"} · ${ms(lengthOf(m.keys))}` }),
           el("button", { type: "button", class: "ghost small", textContent: "Fit", onclick: () => setZoom(fit()) }),
           el("label", { class: "tl-zoom" }, el("span", { textContent: "Zoom" }), range)));
-      // One lane per key, in the order they're first pressed.
-      const rows = new Map();
-      const bars = m.keys.map((k, i) => {
-        if (!rows.has(k.key)) {
-          const track = el("div", { class: "tl-track", onpointerdown: (e) => e.target === e.currentTarget && select(-1) });
-          rows.set(k.key, track);
-          lanes.append(el("div", { class: "tl-lane" }, el("span", { class: "tl-name", textContent: keyName(k), title: KEYS[k.key] || k.key }), track));
-        }
-        const bar = el("div", { class: "tl-bar", tabIndex: 0, role: "button" },
-          el("span", { class: "edge down", "aria-hidden": "true" }), el("span", { class: "edge up", "aria-hidden": "true" }));
-        bar.addEventListener("pointerdown", (e) => drag(e, i));
-        bar.addEventListener("keydown", (e) => barKey(e, i));
-        bar.addEventListener("focus", () => selected !== i && select(i));
-        rows.get(k.key).append(bar);
-        return bar;
-      });
-      lanes.append(guide);
       range.addEventListener("input", () => setZoom(fit() * (maxZoom() / fit()) ** (range.value / 100), false));
       scroll.addEventListener("scroll", drawRuler);
-      view = { m, box, scroll, ruler, lanes, guide, range, bars };
+      const names = m.keys.map((k) => textWidth(keyName(k)));
+      view = { m, box, scroll, ruler, rows, guide, range, bars, names };
       return box;
     }
 
-    const room = () => Math.max(200, view.scroll.clientWidth - LABELS - 24);
-    const fit = () => Math.min(maxZoom(), room() / Math.max(50, lengthOf(view.m.keys)));
+    const room = () => Math.max(200, view.scroll.clientWidth - 2 * PAD);
+    /** Space the last bar's name needs after it, if it doesn't fit on it. */
+    function tail(keys, zoom) {
+      const i = keys.reduce((a, k, j) => (k.up > keys[a].up ? j : a), 0);
+      return (keys[i].up - keys[i].down) * zoom < view.names[i] + 8 ? view.names[i] + 6 : 0;
+    }
+    function fit() {
+      const length = Math.max(50, lengthOf(view.m.keys));
+      const px = room() / length;
+      return Math.min(maxZoom(), (room() - tail(view.m.keys, px)) / length);
+    }
     // Close enough to place single milliseconds, without making the page enormously wide.
     const maxZoom = () => Math.max(0.02, Math.min(10, 300000 / Math.max(1, lengthOf(view.m.keys))));
 
@@ -370,8 +420,8 @@ const LighthouseMacros = (() => {
     /** Size the timeline once it's on the page. */
     function layoutTimeline() {
       if (!view) return;
-      // At first, the whole macro if its keys are still wide enough to grab.
-      zoom = zoom === null ? Math.min(maxZoom(), Math.max(fit(), 0.35)) : Math.max(fit(), Math.min(zoom, maxZoom()));
+      // At first, the whole macro if its keys are still wide enough to read and grab.
+      zoom = zoom === null ? Math.min(maxZoom(), Math.max(fit(), 0.5)) : Math.max(fit(), Math.min(zoom, maxZoom()));
       placeSlider();
       place(view.m.keys);
       drawRuler();
@@ -379,15 +429,32 @@ const LighthouseMacros = (() => {
 
     /** Put the bars where `keys` says, which while dragging isn't saved yet. */
     function place(keys) {
-      const width = Math.max(room(), lengthOf(keys) * zoom + 20);
+      const width = Math.max(view.scroll.clientWidth, Math.floor(lengthOf(keys) * zoom + 2 * PAD + tail(keys, zoom)));
       view.scroll.style.setProperty("--tl-width", `${width}px`);
+      const rows = rowsFor(keys);
+      view.rows.style.height = `${Math.max(3, ...rows.map((r) => r + 1)) * ROW}px`;
+      // Where the next bar in the same row starts: a name can run on until there.
+      const next = new Array(keys.length).fill(Infinity);
+      const latest = [];
+      for (const i of keys.map((_, i) => i).sort((a, b) => keys[a].down - keys[b].down)) {
+        if (latest[rows[i]] !== undefined) next[latest[rows[i]]] = keys[i].down * zoom;
+        latest[rows[i]] = i;
+      }
       keys.forEach((k, i) => {
         const bar = view.bars[i];
         const w = Math.max(3, (k.up - k.down) * zoom);
-        bar.style.left = `${k.down * zoom}px`;
+        bar.style.left = `${PAD + k.down * zoom}px`;
+        bar.style.top = `${rows[i] * ROW + 5}px`;
         bar.style.width = `${w}px`;
         bar.classList.toggle("narrow", w < 22);
         bar.classList.toggle("selected", i === selected);
+        // The name goes on the bar, or just after it if the bar is too small and there's room.
+        const label = bar.firstChild;
+        const beside = w < view.names[i] + 8;
+        const space = next[i] - k.down * zoom - w - 12;
+        label.classList.toggle("beside", beside && space >= Math.min(view.names[i], 14));
+        label.hidden = w < 14 && !label.classList.contains("beside"); // its tooltip still has it
+        label.style.maxWidth = label.classList.contains("beside") ? `${Math.min(space, 200)}px` : "";
         bar.setAttribute("aria-label", `${keyName(k)}: pressed at ${k.down} ms, released at ${k.up} ms`);
         bar.title = `${keyName(k)} · down ${k.down} ms · up ${k.up} ms`;
       });
@@ -395,11 +462,11 @@ const LighthouseMacros = (() => {
 
     function drawRuler() {
       const step = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 60000].find((s) => s * zoom >= 64) || 120000;
-      const first = Math.floor(view.scroll.scrollLeft / zoom / step);
+      const first = Math.floor(Math.max(0, view.scroll.scrollLeft - PAD) / zoom / step);
       const count = Math.ceil(view.scroll.clientWidth / zoom / step) + 1;
       view.ruler.replaceChildren(
         ...Array.from({ length: count }, (_, i) => (first + i) * step).map((t) =>
-          el("span", { style: `left:${t * zoom}px`, textContent: step >= 1000 ? `${t / 1000} s` : t >= 1000 ? `${+(t / 1000).toFixed(3)} s` : `${t} ms` })));
+          el("span", { style: `left:${PAD + t * zoom}px`, textContent: step >= 1000 ? `${t / 1000} s` : t >= 1000 ? `${+(t / 1000).toFixed(3)} s` : `${t} ms` })));
     }
 
     function select(i) {
@@ -426,7 +493,7 @@ const LighthouseMacros = (() => {
         place(keys);
         const t = part === "up" ? keys[i].up : keys[i].down;
         view.guide.hidden = false;
-        view.guide.style.left = `${LABELS + t * zoom}px`;
+        view.guide.style.left = `${PAD + t * zoom}px`;
         view.guide.firstChild.textContent = part === "up" ? `Up ${t} ms` : `Down ${t} ms`;
         showTimes(keys[i]);
       };
@@ -526,6 +593,7 @@ const LighthouseMacros = (() => {
               const at = m.keys.length ? lengthOf(m.keys) + 100 : 0;
               if (at + 80 > MAX_MS) return toast("The macro is as long as it can be.", true);
               const added = { key: pick.value, down: at, up: at + 80 };
+              zoom = null; // so the others stay in view as it grows
               setKeys([...m.keys, added], added);
               draw();
               view.scroll.scrollLeft = view.scroll.scrollWidth;
@@ -542,7 +610,10 @@ const LighthouseMacros = (() => {
       draw();
     });
     dialog.addEventListener("cancel", (e) => recording && e.preventDefault());
-    dialog.addEventListener("close", stop);
+    dialog.addEventListener("close", () => {
+      renaming = false;
+      stop();
+    });
     dialog.addEventListener("click", (e) => {
       if (e.target === dialog && !recording) dialog.close();
     });
@@ -560,10 +631,11 @@ const LighthouseMacros = (() => {
       refresh() {
         if (!dialog.open || recording) return;
         selected = -1;
+        renaming = false;
         draw();
       },
     };
   }
 
-  return { init, KEYS, MAX_MS, Recording, retime };
+  return { init, KEYS, MAX_MS, Recording, retime, rowsFor };
 })();

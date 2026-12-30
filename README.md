@@ -98,10 +98,12 @@ give every other control a second action while you hold it.
 
 ### Keyboard macros
 
-Open **Macros** in the settings window, click **Record**, press some keys and click **Stop**.
-The macro appears as a timeline with a bar for each key: drag a bar's ends to change when the
-key goes down or up, or its middle to move it. To play it, bind a button or a knob press to
-**Play macro** and choose the macro and a speed, from 0.25x to 10x.
+Open **Macros** in the settings window and choose **+ New Macro** from the list. Click
+**Record**, press some keys and click **Stop**. The macro appears as a timeline with a named
+bar for each key press, in order along the top row; keys pressed at the same time go in rows
+below. Drag a bar's ends to change when the key goes down or up, or its middle to move it. To
+play it, bind a button or a knob press to **Play macro** and choose the macro and a speed, from
+0.25x to 10x.
 
 - The button's card and light show while it's playing, and how far along it is. Pressing the
   button again stops it. One macro plays at a time.

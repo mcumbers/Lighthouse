@@ -612,21 +612,13 @@ body.layout-mode .screen { border-color: #3a2a14; }
 
 /* ---------- macros ---------- */
 dialog.wide { width: min(1080px, calc(100vw - 32px)); }
-.macro-body { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 18px; min-height: 400px; }
-.macro-side { display: flex; flex-direction: column; gap: 8px; }
-.macro-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-.macro-list:empty { display: none; }
-.macro-list button {
-  width: 100%; display: flex; flex-direction: column; text-align: left; padding: 6px 10px;
-  border: 1px solid transparent; border-radius: 7px; background: transparent; overflow-wrap: anywhere;
-}
-.macro-list button:hover { background: var(--surface-2); }
-.macro-list button.active { background: var(--surface-2); border-color: var(--accent); }
-.macro-list small { color: var(--muted); }
-.macro-editor { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.macro-editor { min-height: 330px; }
 .macro-empty { margin: 0; color: var(--muted); }
 .macro-head { display: flex; gap: 8px; }
-.macro-head input { flex: 1; min-width: 0; padding: 7px 9px; border-radius: 7px; border: 1px solid var(--border); background: var(--bg); }
+.macro-head input, .macro-head select {
+  flex: 1; min-width: 0; padding: 7px 9px; border-radius: 7px; border: 1px solid var(--border); background: var(--bg);
+}
+.macro-head select { font-weight: 600; }
 .macro-record {
   display: flex; align-items: center; gap: 7px; padding: 6px 14px; border-radius: 7px; font-weight: 600;
   border: 1px solid var(--danger); background: transparent;
@@ -644,29 +636,35 @@ dialog.wide { width: min(1080px, calc(100vw - 32px)); }
 .tl { border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); overflow: hidden; }
 .tl { color-scheme: dark; accent-color: var(--accent); }
 .tl-scroll { overflow: auto; max-height: 330px; position: relative; }
-.tl-top, .tl-lane { display: flex; width: calc(104px + var(--tl-width)); }
-.tl-top { position: sticky; top: 0; z-index: 4; height: 24px; background: var(--surface-2); border-bottom: 1px solid var(--border); }
-.tl-name {
-  position: sticky; left: 0; z-index: 3; flex: none; width: 104px; padding: 0 10px; line-height: 30px;
-  background: var(--surface-2); border-right: 1px solid var(--border);
-  font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+.tl-ruler {
+  position: sticky; top: 0; z-index: 4; height: 24px; width: var(--tl-width); min-width: 100%; overflow: hidden;
+  background: var(--surface-2); border-bottom: 1px solid var(--border);
 }
-.tl-ruler { position: relative; flex: none; width: var(--tl-width); overflow: hidden; }
 .tl-ruler span {
   position: absolute; top: 0; height: 24px; padding: 4px 0 0 4px; border-left: 1px solid var(--border);
   font-size: 11px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums;
 }
-.tl-lanes { position: relative; width: calc(104px + var(--tl-width)); }
-.tl-lane { height: 30px; border-bottom: 1px solid var(--surface-2); }
-.tl-track { position: relative; flex: none; width: var(--tl-width); }
+/* The first row has the keys in order; the ones below, what's pressed at the same time. */
+.tl-rows {
+  position: relative; width: var(--tl-width); min-width: 100%;
+  background: repeating-linear-gradient(transparent 0 33px, var(--surface-2) 33px 34px);
+}
 .tl-bar {
-  position: absolute; top: 4px; height: 21px; border-radius: 4px; cursor: grab; touch-action: none; user-select: none;
+  position: absolute; height: 24px; border-radius: 4px; cursor: grab; transition: top 100ms; touch-action: none; user-select: none;
   background: #4a5a86; border: 1px solid #7a8fc9;
 }
 .tl-bar:hover { background: #586a9c; }
 .tl-bar.selected { background: var(--accent); border-color: #ffc48a; z-index: 1; }
 .tl-bar:focus-visible { outline-offset: 1px; }
 .tl-bar.dragging { cursor: grabbing; }
+.tl-label {
+  position: absolute; left: 0; right: 0; top: 0; line-height: 22px; text-align: center; pointer-events: none;
+  font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: clip;
+}
+.tl-bar.selected .tl-label { color: #1a0f00; }
+/* The bar is too small for its name: it goes after it. */
+.tl-label.beside { left: calc(100% + 4px); right: auto; }
+.tl-bar.selected .tl-label.beside { left: calc(100% + 12px); color: var(--accent); }
 .tl-bar .edge { position: absolute; top: -1px; bottom: -1px; width: 8px; cursor: ew-resize; }
 .tl-bar .edge.down { left: -2px; }
 .tl-bar .edge.up { right: -2px; }
@@ -690,6 +688,5 @@ dialog.wide { width: min(1080px, calc(100vw - 32px)); }
 .macro-inspector .field-note { margin: 0; color: var(--muted); font-size: 12px; }
 #macros-dialog .dialog-foot .field-note { color: var(--muted); font-size: 12px; }
 @media (max-width: 760px) {
-  .macro-body { grid-template-columns: 1fr; }
   .macro-fields { grid-template-columns: 1fr 1fr; }
 }
