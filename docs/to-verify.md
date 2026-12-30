@@ -70,9 +70,10 @@ renders of both themes.
 - [ ] Pressing on a knob's card turns the violet outline orange; turning and short presses then work
       that card's control. The outline is easy to see, and the two colours easy to tell apart.
 - [ ] It goes back to selecting after 10 seconds without input (or the time you set), and
-      after holding the knob in for 3 seconds, without the hold pressing anything.
+      after holding the knob in for a second, without the hold pressing anything.
 - [ ] Changing page: the outline goes with the knob; on a page without it, there's none.
 - [ ] As a knob's alternate action, the outline shows only while Alternate is held.
+- [ ] Pressing a knob with Alternate held doesn't light up the border of that column's own card.
 
 ## Keyboard macros
 

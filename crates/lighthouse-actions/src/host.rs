@@ -81,7 +81,7 @@ const ALT_AVAILABLE: Rgb = Rgb(120, 110, 160);
 pub const HIGHLIGHT_HOLDS: Duration = Duration::from_secs(10);
 
 /// How long to hold the knob down to stop controlling a card.
-pub const CARD_EXIT_HOLD: Duration = Duration::from_secs(3);
+pub const CARD_EXIT_HOLD: Duration = Duration::from_secs(1);
 /// How long a selected card stays controlled without input, unless the binding says otherwise.
 const CARD_TIMEOUT_SECS: u64 = 10;
 /// Whether selecting passes over cards with nothing to operate. Not a setting yet, but each
@@ -341,7 +341,10 @@ pub struct Host {
     on_screen: HashSet<BindingId>,
     /// How far the columns that aren't pinned are scrolled.
     offset: usize,
+    /// Knobs held down.
     pressed: [bool; 4],
+    /// Knobs whose press began on the alternate layer, so it isn't their normal control's.
+    pressed_alt: [bool; 4],
     /// For each control currently held down, the binding that got the press (if any).
     held: HashMap<String, Option<BindingId>>,
     /// How many `lighthouse.alt` buttons are held.
@@ -393,6 +396,7 @@ impl Host {
             on_screen: HashSet::new(),
             offset: 0,
             pressed: [false; 4],
+            pressed_alt: [false; 4],
             held: HashMap::new(),
             alt_held: 0,
             screen_brightness: config.device.brightness,
@@ -1076,6 +1080,7 @@ impl Host {
             InputEvent::ButtonDown(Button::DialPress(d)) => {
                 let control = control_id(d);
                 let target = self.active(&control).and_then(|l| l.press_target()).cloned();
+                self.pressed_alt[d.index()] = self.alt_held > 0;
                 let alt_changed = self.press(control, target);
                 let pressed_changed = !std::mem::replace(&mut self.pressed[d.index()], true);
                 alt_changed || pressed_changed
@@ -1453,7 +1458,7 @@ impl Host {
                         (false, None) => format!("Column {} knob", index + 1),
                         (true, None) => format!("Column {} button", index + 1),
                     };
-                    let pressed = !button && slot.is_some_and(|s| self.pressed[s]);
+                    let pressed = !button && slot.is_some_and(|s| self.pressed[s] && !self.pressed_alt[s]);
                     let layout = col.map(|c| if *button { &c.button } else { &c.dial });
                     // A knob's card also shows its column's button muting (e.g. volume + mute).
                     let column_button = if *button { None } else { col.map(|c| &c.button) };

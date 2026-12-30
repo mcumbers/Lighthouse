@@ -196,7 +196,7 @@ keeps them tidy.
 |---|---|
 | `card.type` | Its type |
 | `card.tone` | The colour slot (1-4) of the column it shows, or sits in |
-| `card.label`, `.text`, `.value`, `.active`, `.bound`, `.muted`, `.pressed`, `.data.<key>` | The control it shows, as for controls above. A knob's card is also muted when its column's button is |
+| `card.label`, `.text`, `.value`, `.active`, `.bound`, `.muted`, `.pressed`, `.data.<key>` | The control it shows, as for controls above. A knob's card is also muted when its column's button is, and isn't pressed by a press on the Alternate layer |
 | `card.highlighted`, `card.controlled` | A knob bound to **Select cards** is on this card; and that knob controls it for now. Show the two differently: the shipped themes outline the card in violet, and in orange while it's controlled |
 | `card.colour` | `"#rrggbb"`, the light colour of the button it shows |
 | `card.value` on a button card | How far along its action is, 0-100, if it takes a while (a macro playing). The shipped themes draw it as a bar along the bottom while the card is active |

@@ -1146,11 +1146,11 @@ async fn a_knob_selects_cards_and_controls_the_one_it_picks() {
     settle(&mut host, &mut rx).await;
     sent(&log);
 
-    // Holding the knob leaves it at three seconds, without pressing the control.
+    // Holding the knob leaves it after a second, without pressing the control.
     host.input(knob(true));
     host.input(knob(false));
     host.input(knob(true));
-    tokio::time::advance(Duration::from_millis(2900)).await;
+    tokio::time::advance(Duration::from_millis(900)).await;
     assert!(!host.expire());
     tokio::time::advance(Duration::from_millis(100)).await;
     assert!(host.expire());
@@ -1167,6 +1167,37 @@ async fn a_knob_selects_cards_and_controls_the_one_it_picks() {
     host.input(knob(false));
     host.scroll_to(1);
     assert_eq!((marked(&host).as_str(), host.deadline()), ("", None));
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_card_isnt_pressed_by_its_knobs_alternate_action() {
+    let (rec, _log) = recorder(Duration::ZERO);
+    let (mut host, mut rx) = Host::start(&card_select_config(true), vec![rec]).unwrap();
+    settle(&mut host, &mut rx).await;
+    // Whether each layer's press shows on the knob's card, and the knob itself.
+    let pressed = |host: &Host| {
+        let s = host.theme_state();
+        let is = |k: &str| s.get(k) == Some(&Value::from(true));
+        let cards = s.iter().filter(|(k, v)| k.starts_with("card") && k.ends_with(".pressed") && **v == Value::from(true)).count();
+        (cards, is("dial1.pressed"))
+    };
+    let alt = |down| if down { InputEvent::ButtonDown(Button::Mix) } else { InputEvent::ButtonUp(Button::Mix) };
+
+    host.input(knob(true));
+    assert_eq!(pressed(&host), (1, true));
+    host.input(alt(true));
+    assert_eq!(pressed(&host), (1, true), "the normal control still has the press");
+    host.input(knob(false));
+    assert_eq!(pressed(&host), (0, false));
+
+    host.input(knob(true));
+    assert_eq!(pressed(&host), (0, true));
+    host.input(alt(false));
+    assert_eq!(pressed(&host), (0, true), "the alternate action still has the press");
+    host.input(knob(false));
+    host.input(knob(true));
+    assert_eq!(pressed(&host), (1, true));
     host.shutdown().await;
 }
 

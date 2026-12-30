@@ -121,7 +121,7 @@ play it, bind a button or a knob press to **Play macro** and choose the macro an
 One knob can also work everything on screen. Bind a whole knob to **Select cards**: turn it to
 move a highlight between the cards, and press to use one. A button's card is pressed straight
 away. For a knob's card, the highlight turns orange and the knob controls it, until you hold it
-down for three seconds or leave it alone for a while (10 seconds, unless you change it). Cards
+down for a second or leave it alone for a while (10 seconds, unless you change it). Cards
 with nothing to operate, such as clocks, do nothing when pressed.
 
 ## Plugins
