@@ -1933,7 +1933,20 @@
     select.disabled = info.fixed;
     note.textContent = info.fixed
       ? "Lighthouse was started with --theme, which picks the theme instead."
-      : `Add your own: a folder with an index.html in ${info.user_folder || "the themes folder in Lighthouse's config folder"}.`;
+      : "A theme is a folder with an index.html. To add your own, put it in the themes folder, then reopen this panel.";
+    const open = $("#open-themes-folder");
+    open.hidden = info.fixed || !info.user_folder;
+    open.title = info.user_folder || "";
+  }
+  $("#open-themes-folder").addEventListener("click", () => openFolder("themes"));
+
+  /** Show the user's "plugins" or "themes" folder in the system's file manager. */
+  async function openFolder(folder) {
+    try {
+      await api("/api/open-folder", { method: "POST", body: JSON.stringify({ folder }) });
+    } catch (e) {
+      toast(`Couldn't open the ${folder} folder: ${e.message}`, true);
+    }
   }
 
   $("#device-theme").addEventListener("change", (e) => {
@@ -2251,17 +2264,10 @@
     if (data.problems.length) {
       body.append(el("div", { class: "problems" }, el("h3", { textContent: "Couldn't load" }), el("ul", {}, ...data.problems.map((t) => el("li", { textContent: t })))));
     }
-    const openFolder = async () => {
-      try {
-        await api("/api/open-plugins-folder", { method: "POST", body: "{}" });
-      } catch (e) {
-        toast(`Couldn't open the plugins folder: ${e.message}`, true);
-      }
-    };
     body.append(
-      el("div", { class: "plugin-by-hand" },
+      el("div", { class: "folder-note" },
         el("p", { class: "section-note", textContent: "A plugin is a folder with a plugin.json. To add one by hand, put it in the plugins folder, then switch any plugin off and on (or restart Lighthouse)." }),
-        data.folder ? el("button", { type: "button", class: "ghost small", title: data.folder, textContent: "Open plugins folder", onclick: openFolder }) : ""),
+        data.folder ? el("button", { type: "button", class: "ghost small", title: data.folder, textContent: "Open plugins folder", onclick: () => openFolder("plugins") }) : ""),
     );
     const catalog = el("div", { class: "catalog" });
     body.append(

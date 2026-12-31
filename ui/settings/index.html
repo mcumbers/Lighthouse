@@ -272,11 +272,16 @@
         <button type="button" class="icon-btn" id="device-close" aria-label="Close">&times;</button>
       </header>
       <div class="dialog-body">
-        <label class="field">
-          <span>Screen theme</span>
-          <select id="device-theme"></select>
-          <small class="field-note" id="theme-note"></small>
-        </label>
+        <div class="field">
+          <label class="field">
+            <span>Screen theme</span>
+            <select id="device-theme" aria-describedby="theme-note"></select>
+          </label>
+          <div class="folder-note">
+            <p class="section-note" id="theme-note"></p>
+            <button type="button" class="ghost small" id="open-themes-folder" hidden>Open themes folder</button>
+          </div>
+        </div>
         <label class="field">
           <span>Screen brightness <output id="brightness-out"></output></span>
           <input type="range" id="device-brightness" min="1" max="100" step="1">

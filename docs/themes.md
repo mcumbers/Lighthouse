@@ -12,7 +12,8 @@ on the screen, and where, is set in the settings window's layout editor.
 
 1. Copy `themes/default` into the `themes` folder in Lighthouse's config folder:
    `%APPDATA%\Lighthouse\themes` on Windows, `~/Library/Application
-   Support/Lighthouse/themes` on macOS. Name the copy something new, such as `my-theme`.
+   Support/Lighthouse/themes` on macOS. **Open themes folder**, in the settings window's
+   **Device** panel, shows it. Name the copy something new, such as `my-theme`.
 2. Change the `<title>` in its `index.html`: that's the name the settings window shows.
 3. In the settings window, open **Device** and pick it under **Screen theme**.
 4. Edit `index.html`. To see a change, pick another theme and then yours again, or restart

@@ -92,6 +92,7 @@ keeps it for the tab, so reloading works, but a new run needs the new link. Open
 | `GET /api/actions` | every module's manifest |
 | `GET /api/config` / `PUT /api/config` | read, or save and apply, the bindings config |
 | `GET /api/themes` | the screen themes (shipped and the user's), the one in use, whether `--theme` fixed it, and the user's themes folder; the Device panel's **Screen theme** list, saved as the config's `theme` |
+| `POST /api/open-folder` | show the user's plugins or themes folder in the system's file manager: `{ "folder": "plugins" }` or `"themes"` |
 | `GET /api/frame.jpg` | the latest screen image |
 | `GET /api/cards` | card types for the screen: default and smallest sizes, what they show, settings form |
 | `GET /api/midi-ports` | MIDI inputs and outputs, and the virtual port's name on macOS, for Mackie Control mode |

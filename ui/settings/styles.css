@@ -532,9 +532,9 @@ body.alt-layer .device { outline: 2px dashed rgba(255, 140, 26, 0.45); outline-o
 .catalog-entry .section-note { margin: 0; }
 .catalog-note { font-size: 12px; color: var(--muted); }
 .plugin-foot .spacer { flex: 1; }
-.plugin-by-hand { display: flex; align-items: center; gap: 12px; }
-.plugin-by-hand .section-note { flex: 1; }
-.plugin-by-hand button { flex: none; }
+.folder-note { display: flex; align-items: center; gap: 12px; }
+.folder-note .section-note { flex: 1; }
+.folder-note button { flex: none; }
 .dynamic-row { display: flex; gap: 6px; }
 .dynamic-row select { flex: 1; min-width: 0; }
 .module-note { margin: 0; font-size: 12px; color: var(--danger); }

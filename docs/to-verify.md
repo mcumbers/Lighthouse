@@ -33,7 +33,8 @@ doesn't match, and refusing a catalog edited after signing.
 - [ ] A release build lists it, installs a plugin, and runs it, on Windows, the Mac and Linux.
 - [ ] The On switches in the Plugins panel (only checked through the API so far).
 - [ ] A Rust plugin's download runs on the Mac (unsigned programs from a download).
-- [ ] **Open plugins folder** in the Plugins panel opens it on macOS and Linux (checked on Windows).
+- [ ] **Open plugins folder** (Plugins panel) and **Open themes folder** (Device panel) open them on
+      macOS and Linux (checked on Windows).
 
 ## Keyboard macros
 

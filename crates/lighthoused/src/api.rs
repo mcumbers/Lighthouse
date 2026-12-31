@@ -9,7 +9,7 @@
 //! | `PUT /api/view` | scroll the device: `{ "offset": 4 }` (how far to scroll, counting only columns that aren't pinned) |
 //! | `GET /api/plugins` | each plugin: settings form, saved values, which secrets are set, state |
 //! | `PUT /api/plugins/{id}/settings` | save a plugin's settings and restart it: `{ "values": {...} }` |
-//! | `POST /api/open-plugins-folder` | show the user's plugins folder in the system's file manager |
+//! | `POST /api/open-folder` | show one of the user's folders in the system's file manager: `{ "folder": "plugins" }` or `"themes"` |
 //! | `GET /api/catalog` | the plugin catalog (signature checked), with what's installed: [`crate::catalog`] |
 //! | `POST /api/plugins/{id}/install` | download a plugin from the catalog (or its update) and start it |
 //! | `DELETE /api/plugins/{id}` | remove a plugin installed from the catalog |
@@ -73,7 +73,7 @@ pub async fn serve(port: u16, ui_dir: PathBuf, shared: Arc<Shared>, commands: mp
         .route("/api/plugins/{id}/settings", axum::routing::put(put_plugin_settings))
         .route("/api/plugins/{id}/install", axum::routing::post(install_plugin))
         .route("/api/plugins/{id}", axum::routing::delete(remove_plugin))
-        .route("/api/open-plugins-folder", axum::routing::post(open_plugins_folder))
+        .route("/api/open-folder", axum::routing::post(open_folder))
         .route("/api/catalog", get(catalog))
         .route("/api/options", axum::routing::post(options))
         .route("/api/update", axum::routing::post(update))
@@ -210,10 +210,27 @@ async fn plugins(State(api): State<Api>) -> Response {
     Json(json!({ "plugins": list, "problems": p.problems, "folder": folder })).into_response()
 }
 
-/// Show the user's plugins folder in the system's file manager.
-async fn open_plugins_folder(State(api): State<Api>) -> Response {
-    let Some(dir) = api.shared.plugins.read().unwrap().install_dir.clone() else {
-        return (StatusCode::NOT_FOUND, Json(json!({ "error": "there's no plugins folder here" }))).into_response();
+/// The folders the settings page can open (never a path of its choosing).
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum UserFolder {
+    Plugins,
+    Themes,
+}
+
+#[derive(serde::Deserialize)]
+struct OpenFolder {
+    folder: UserFolder,
+}
+
+/// Show the user's plugins or themes folder in the system's file manager.
+async fn open_folder(State(api): State<Api>, Json(body): Json<OpenFolder>) -> Response {
+    let dir = match body.folder {
+        UserFolder::Plugins => api.shared.plugins.read().unwrap().install_dir.clone(),
+        UserFolder::Themes => api.shared.themes.lock().unwrap().user_folder().cloned(),
+    };
+    let Some(dir) = dir else {
+        return (StatusCode::NOT_FOUND, Json(json!({ "error": "there's no such folder here" }))).into_response();
     };
     let opened = tokio::task::spawn_blocking(move || {
         std::fs::create_dir_all(&dir)?; // it may have been deleted since the start
@@ -392,7 +409,7 @@ async fn put_view(State(api): State<Api>, Json(view): Json<View>) -> Response {
 async fn themes(State(api): State<Api>) -> Response {
     let picker = api.shared.themes.lock().unwrap();
     let list = crate::themes::discover(&picker.folders);
-    let user_folder = picker.folders.last().map(|p| p.display().to_string());
+    let user_folder = picker.user_folder().map(|p| p.display().to_string());
     Json(json!({
         "themes": list,
         "current": picker.current(),
