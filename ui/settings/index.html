@@ -4,7 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Lighthouse Settings</title>
-  <link rel="stylesheet" href="styles.css">
+  <!-- ?fresh: versions before 1.4.0 let the window cache these files; this gets past old copies -->
+  <link rel="stylesheet" href="styles.css?fresh">
 </head>
 <body>
   <header class="topbar">
@@ -393,7 +394,7 @@
     </form>
   </dialog>
 
-  <script src="macros.js"></script>
-  <script src="app.js"></script>
+  <script src="macros.js?fresh"></script>
+  <script src="app.js?fresh"></script>
 </body>
 </html>

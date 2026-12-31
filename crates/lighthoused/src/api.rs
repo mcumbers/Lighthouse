@@ -9,6 +9,7 @@
 //! | `PUT /api/view` | scroll the device: `{ "offset": 4 }` (how far to scroll, counting only columns that aren't pinned) |
 //! | `GET /api/plugins` | each plugin: settings form, saved values, which secrets are set, state |
 //! | `PUT /api/plugins/{id}/settings` | save a plugin's settings and restart it: `{ "values": {...} }` |
+//! | `POST /api/open-plugins-folder` | show the user's plugins folder in the system's file manager |
 //! | `GET /api/catalog` | the plugin catalog (signature checked), with what's installed: [`crate::catalog`] |
 //! | `POST /api/plugins/{id}/install` | download a plugin from the catalog (or its update) and start it |
 //! | `DELETE /api/plugins/{id}` | remove a plugin installed from the catalog |
@@ -136,6 +137,8 @@ async fn guard(State(api): State<Api>, req: Request, next: Next) -> Response {
     }
     let mut response = next.run(req).await;
     let h = response.headers_mut();
+    // Never cached: a page kept from another version may not work with this one.
+    h.insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
     h.insert(header::X_FRAME_OPTIONS, header::HeaderValue::from_static("DENY"));
     h.insert(header::CONTENT_SECURITY_POLICY, header::HeaderValue::from_static("frame-ancestors 'none'"));
     h.insert(header::REFERRER_POLICY, header::HeaderValue::from_static("no-referrer"));
@@ -439,7 +442,6 @@ async fn frame(State(api): State<Api>, _headers: HeaderMap) -> Response {
     match jpeg {
         Ok(Ok(bytes)) => Response::builder()
             .header(header::CONTENT_TYPE, "image/jpeg")
-            .header(header::CACHE_CONTROL, "no-store")
             .body(Body::from(bytes))
             .expect("valid response"),
         _ => (StatusCode::INTERNAL_SERVER_ERROR, "couldn't encode frame").into_response(),

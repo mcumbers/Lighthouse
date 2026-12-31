@@ -228,7 +228,8 @@ impl Shared {
     /// The settings page's address, with the key in the fragment (which browsers never send
     /// anywhere: the page reads it and sends it as a header).
     pub fn settings_url(&self, port: u16) -> String {
-        format!("http://127.0.0.1:{port}/#key={}", self.key)
+        // `?v`: past the page that versions before 1.4.0 let the window cache.
+        format!("http://127.0.0.1:{port}/?v={}#key={}", env!("CARGO_PKG_VERSION"), self.key)
     }
 
     /// Switch to the theme `config` names, if that's a change. On a problem the current theme

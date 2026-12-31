@@ -36,7 +36,7 @@ There are two ways to run it:
 | | Command | |
 |---|---|---|
 | The app | `cargo run --release -p lighthouse-app` | What users get: the tray icon, the settings window, and logs in a file. Debug builds (`cargo run -p lighthouse-app`) also keep a console window with the log |
-| The daemon | `cargo run --release -p lighthoused` | The same engine in a console, without the tray or window. Open the settings with the link it prints at startup (`settings UI: http://127.0.0.1:4747/#key=...`) |
+| The daemon | `cargo run --release -p lighthoused` | The same engine in a console, without the tray or window. Open the settings with the link it prints at startup (`settings UI: http://127.0.0.1:4747/?v=...#key=...`) |
 
 `cargo run -p <one>` only rebuilds that one, so run `cargo build --release` again after
 changing a plugin.
