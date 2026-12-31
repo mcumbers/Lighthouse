@@ -15,6 +15,7 @@ use lighthouse_core::render::Renderer;
 use lighthouse_core::theme::Theme;
 use lighthouse_render_blitz::BlitzRenderer;
 use lighthouse_system::SystemModule;
+use lighthouse_system::macros::MacroModule;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -50,7 +51,8 @@ async fn main() -> anyhow::Result<()> {
     }
 
     let config = Config::load(&config)?;
-    let modules: Vec<Box<dyn ActionModule>> = vec![Box::new(LocalModule::new()), Box::new(SystemModule::new())];
+    let modules: Vec<Box<dyn ActionModule>> =
+        vec![Box::new(LocalModule::new()), Box::new(SystemModule::new()), Box::new(MacroModule::new(config.macros.clone()))];
     let (mut host, mut rx) = Host::start(&config, modules)?;
     for p in host.problems() {
         eprintln!("config problem: {p}");

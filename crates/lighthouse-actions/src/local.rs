@@ -56,6 +56,7 @@ fn toggle_feedback(on: bool, settings: &Json) -> Feedback {
 impl ActionModule for LocalModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest {
+            cards: vec![],
             data: vec![],
             id: "local".into(),
             name: "Lighthouse (local state)".into(),
@@ -142,7 +143,7 @@ impl ActionModule for LocalModule {
                 }
                 None => {}
             },
-            HostMsg::Visible { .. } | HostMsg::Hidden { .. } | HostMsg::Release { .. } | HostMsg::Shutdown => {}
+            HostMsg::Visible { .. } | HostMsg::Hidden { .. } | HostMsg::Release { .. } | HostMsg::Select { .. } | HostMsg::Shutdown => {}
         }
         Ok(())
     }

@@ -8,9 +8,10 @@
 //! | host → plugin | `binding.removed`, `binding.visible`, `binding.hidden` | notification | `{ binding }` |
 //! | host → plugin | `press`, `release` | notification | `{ binding }` |
 //! | host → plugin | `turn` | request (the reply is the ack) | `{ binding, delta }` |
+//! | host → plugin | `select` | notification | `{ binding, value }` |
 //! | host → plugin | `options` | request | `{ action, field, settings }` → `[{ value, label }]` |
 //! | host → plugin | `shutdown` | request | `{}` |
-//! | plugin → host | `feedback` | notification | `{ binding, value?, label?, text?, active?, colour?, data? }` |
+//! | plugin → host | `feedback` | notification | `{ binding, value?, label?, text?, active?, colour?, list?, data? }` |
 //! | plugin → host | `status` | notification | `{ connected, message? }` |
 //! | plugin → host | `wake` | notification | `{}` |
 //! | plugin → host | `keep_awake` | notification | `{ reason, on }` |
@@ -33,6 +34,7 @@ pub mod method {
     pub const PRESS: &str = "press";
     pub const RELEASE: &str = "release";
     pub const TURN: &str = "turn";
+    pub const SELECT: &str = "select";
     pub const OPTIONS: &str = "options";
     pub const SHUTDOWN: &str = "shutdown";
 
@@ -138,6 +140,12 @@ pub struct TurnParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SelectParams {
+    pub binding: String,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OptionsParams {
     pub action: String,
     pub field: String,
@@ -146,7 +154,7 @@ pub struct OptionsParams {
     pub settings: Json,
 }
 
-/// One choice for a `"options": "dynamic"` select field.
+/// One choice: for a `"options": "dynamic"` select field, or in a list action's list.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OptionItem {
     pub value: String,

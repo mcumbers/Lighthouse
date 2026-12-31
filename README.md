@@ -78,7 +78,7 @@ it's genuine, and restarts with it, with no installer to run or app to replace. 
 signed, and Lighthouse only installs ones signed by its developer. On Linux, the AppImage
 updates itself this way; for the `.deb`, install the new one.
 
-To stop the daily check, untick **Check for updates automatically** in that Updates dialog.
+To stop the daily check, turn off **Check for updates automatically** in that Updates dialog.
 
 To build it yourself, see [`docs/building.md`](docs/building.md).
 
@@ -87,7 +87,7 @@ To build it yourself, see [`docs/building.md`](docs/building.md).
 Each knob can turn, press, or do both as one control. Bind them to:
 
 - system volume and mute, or a single app's volume (Windows and Linux);
-- keyboard shortcuts, scrolling and media keys;
+- keyboard shortcuts, recorded macros, scrolling and media keys;
 - launching programs and opening files or links;
 - MIDI notes;
 - the screen's brightness, or your monitor's (Windows and Linux; on macOS, the built-in screen).
@@ -95,6 +95,43 @@ Each knob can turn, press, or do both as one control. Bind them to:
 You have as many **columns** of knobs and buttons as you like, and the page buttons scroll
 through them. Groups give columns a shared heading. Bind a button as **Alternate (hold)** to
 give every other control a second action while you hold it.
+
+Click a column's header, then the push pin by **Pin column**, to keep it in place while the others page and
+scroll past (up to three). Alternate actions can be pinned too: click **Pin to knob 1**, for
+example, when choosing one, and that knob does the same with Alternate held on every page.
+
+### Keyboard macros
+
+Open **Macros** in the settings window and choose **+ New Macro** from the list. Click
+**Record**, press some keys and click **Stop**. The macro appears as a timeline with a named
+bar for each key press, in order along the top row; keys pressed at the same time go in rows
+below. Drag a bar's ends to change when the key goes down or up, or its middle to move it. To
+play it, bind a button or a knob press to **Play macro** and choose the macro and a speed, from
+0.25x to 10x.
+
+- The button's card and light show while it's playing, and how far along it is. Pressing the
+  button again stops it. One macro plays at a time.
+- At any speed, keys are sent in the recorded order and at least 1 ms apart.
+- Key combinations your system keeps for itself, such as Alt+Tab, can't be recorded, but you can
+  add their keys by hand with **Add Key**.
+- To choose from all your macros with one knob, bind the whole knob to **Macro list** and add a
+  **List** card: turn to highlight a macro, and press to play it. A dot marks the one playing.
+- Macros are plain text in the config file, so don't record passwords.
+
+### Turning without pressing
+
+It's easy to turn a knob a little while pressing it. For an action that takes the whole knob, such
+as OBS's scene list, **Pressing the knob** can be set to do nothing, or something else. Bind the
+button below it to **Press knob** and that button does the pressing: scroll the scenes with the
+knob, then switch with the button.
+
+### One knob for everything
+
+One knob can also work everything on screen. Bind a whole knob to **Select cards**: turn it to
+move a highlight between the cards, and press to use one. A button's card is pressed straight
+away. For a knob's card, the highlight turns orange and the knob controls it, until you hold it
+down for a second or leave it alone for a while (10 seconds, unless you change it). Cards
+with nothing to operate, such as clocks, do nothing when pressed.
 
 ## Plugins
 
@@ -117,6 +154,7 @@ include:
 
 - rings and compact knobs;
 - buttons and status lights;
+- lists to scroll through and pick from, such as OBS's scenes;
 - values and meters, including ones plugins publish;
 - text and a clock;
 - pictures, GIFs, videos and YouTube links (video needs ffmpeg, and YouTube also needs yt-dlp).

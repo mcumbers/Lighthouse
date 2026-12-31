@@ -68,6 +68,11 @@ impl Picker {
         Picker { folders, fixed, current: None }
     }
 
+    /// Where the user's own themes go: the last folder, after the shipped ones.
+    pub fn user_folder(&self) -> Option<&PathBuf> {
+        self.folders.last().filter(|_| self.folders.len() > 1)
+    }
+
     pub fn current(&self) -> Option<&str> {
         self.current.as_deref()
     }

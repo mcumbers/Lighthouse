@@ -30,6 +30,7 @@ mod display;
 mod media;
 mod power;
 mod secrets;
+pub mod pictures;
 pub mod themes;
 
 use anyhow::Context;
@@ -154,7 +155,7 @@ pub async fn daemon(args: Options, quit: impl Future<Output = ()> + Send + 'stat
     }
     *shared.themes.lock().unwrap() = themes::Picker::new(theme_folders, args.theme.clone());
     let theme = shared.themes.lock().unwrap().pick(&config)?.context("no theme")?;
-    *shared.theme.write().unwrap() = theme;
+    shared.set_theme(theme);
     let mut plugin_folders = vec![resource("plugins")];
     // The user's plugins: next to the config (with the default config, in the Lighthouse
     // config folder).
@@ -382,6 +383,8 @@ async fn run<C: Controller>(
 
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     let ended = loop {
+        // When a card taken over by a card-selecting knob is let go again.
+        let deadline = app.host.deadline();
         let changed = tokio::select! {
             _ = &mut *shutdown => break Ended::Shutdown,
             ev = events.recv() => match ev {
@@ -414,6 +417,7 @@ async fn run<C: Controller>(
                 state_tx.send_modify(|_| {});
                 true
             }
+            _ = tokio::time::sleep_until(deadline.unwrap_or_else(tokio::time::Instant::now)), if deadline.is_some() => app.host.expire(),
             _ = tick.tick() => {
                 if let Err(e) = dev.keep_alive().await {
                     warn!("keep-alive failed: {e:#}");
@@ -566,7 +570,7 @@ mod tests {
     #[tokio::test]
     async fn default_config_and_theme_fit_together() {
         let config = Config::load(&resource("config/default.json")).unwrap();
-        let mut modules = app::builtin_modules();
+        let mut modules = app::builtin_modules(&config);
         let (plugins, problems) = lighthouse_actions::plugin::discover(&[resource("plugins")]);
         assert!(problems.is_empty(), "{problems:?}");
         modules.extend(plugins.into_iter().map(|p| Box::new(PluginStandIn(p.manifest)) as Box<dyn lighthouse_actions::ActionModule>));
@@ -580,14 +584,14 @@ mod tests {
         assert!(shipped.iter().any(|t| t.id == themes::DEFAULT) && shipped.len() >= 2, "{shipped:?}");
         for info in &shipped {
             let theme = Theme::load(&info.path).unwrap();
-            for offset in 0..=Config::max_offset(config.columns.len()) {
+            for offset in 0..=lighthouse_actions::config::Strip::new(&config.columns).0.max_offset() {
                 host.scroll_to(offset);
                 let bound = theme.bind(&host.theme_state());
                 assert!(bound.missing.is_empty(), "{}, offset {offset}: missing {:?}", info.id, bound.missing);
             }
             let types: Vec<&str> = theme.card_types().collect();
             for t in lighthouse_actions::cards::card_types() {
-                assert!(types.contains(&t.id), "{}: no template for card type {}", info.id, t.id);
+                assert!(types.contains(&&*t.id), "{}: no template for card type {}", info.id, t.id);
             }
         }
         let _ = (Button::PageRight, InputEvent::ButtonDown(Button::PageRight));

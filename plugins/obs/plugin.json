@@ -1,7 +1,7 @@
 {
   "id": "obs",
   "name": "OBS Studio",
-  "version": "1.3.1",
+  "version": "1.4.0",
   "protocol": 1,
   "run": ["lighthouse-obs"],
   "settings": [
@@ -15,6 +15,12 @@
       "controls": ["button", "knob_press"],
       "settings": [{ "key": "scene", "label": "Scene", "type": "select", "options": "dynamic" }],
       "feedback": { "label": true, "text": true, "active": true }
+    },
+    {
+      "id": "scenes",
+      "name": "Scene list",
+      "controls": ["knob"],
+      "feedback": { "label": true, "text": true, "active": true, "list": true }
     },
     {
       "id": "record",

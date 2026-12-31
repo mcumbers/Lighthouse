@@ -13,12 +13,13 @@
   State available to themes (filled from the bound actions; see docs/actions-design.md and
   crates/lighthouse-actions/src/host.rs):
     view.first, .last, .count        visible column range (1-based) and total columns
-    view.page, .pages                which group of four, and how many
+    view.page, .pages                which page, and how many
     view.start, .size                window position and width as percentages, for a scrollbar
-    view.scrollable                  bool, more than four columns
+    view.scrollable                  bool, more columns than fit
     colN.exists                      bool, a column is in slot N (the last window can be partial)
     colN.index, colN.tone            the column's number (1-based), and a colour slot 1-4 that
                                      stays with the column while scrolling
+    colN.pinned                      bool, the user pinned that column there
     colN.group, .grouped             the column's group heading, if any
     colN.group_start, .group_end     bool, a run of same-group columns starts/ends at slot N
     <control>.label, .text           text; controls are dial1-4, mute1-4, mix, page_left, page_right
@@ -39,7 +40,7 @@
   screen, holding the template (data-card="TYPE") for its type. Inside a template, a card.KEY
   placeholder is that card's state, and the wrapper has its numbers and bools as properties
   (--card-KEY, with dots and underscores as dashes: --card-display-chars). Placeholders work in comments too, so this one doesn't write them out:
-    card.type                        ring, knob, button, value, meter, status, media, text, clock,
+    card.type                        ring, knob, list, button, value, meter, status, media, text, clock,
                                      and channel (Mackie Control mode's fixed layout, below)
     card.x, .y, .w, .h               position and size in slots; x is relative to the window
                                      and is negative for a card that starts off the left edge
@@ -51,7 +52,9 @@
     card.label, .text, .value, .active, .bound, .muted, .data.<key>
                                      the control it shows, as for <control> above; a knob's
                                      card is also muted when its column's button is
-    card.pressed                     bool, the knob it shows is held down
+    card.pressed                     bool, the knob it shows is held down (not for its alternate action)
+    card.highlighted                 bool, a knob bound to Select cards is on this card
+    card.controlled                  bool, and that knob controls it for now
     card.colour                      "#rrggbb", the light colour of the button it shows
     card.has_control                 bool, the card shows a control
     card.has_data                    bool, the card shows a value a module publishes
@@ -65,9 +68,16 @@
     card.on, .available              bool: on/active/non-empty, and whether there's a value
                                      at all (when there isn't, display is a dash)
     card.settings.<key>              its settings, with defaults (text: text, size; clock:
-                                     format, date; value, meter, status: label; meter: style;
+                                     format, date; list, value, meter, status: label; meter: style;
                                      status: on_text, off_text, on_colour, off_colour)
     card.time, .ampm, .date          clock cards only
+    card.rows                        list cards only: the "data-rows" template of the same type,
+                                     once per item, with row.label, .number (from 1),
+                                     .highlighted (the knob is on it) and .selected (it's in
+                                     effect, such as the live scene) as placeholders
+    card.count, .highlight, .position, .message
+                                     list cards only: how many items, the highlighted one
+                                     from 0 and from 1, and what to say when there are none
     card.data.<key>                  a channel card's strip, from the mackie module: meter
                                      (0-100), clip, rec, solo, muted, select, colour ("#rrggbb"
                                      or empty) and coloured, present (the DAW shows a track
@@ -78,16 +88,22 @@
                                      current frame), what's wrong or "Loading..." (empty
                                      while playing), and the frame number
   The wrapper also gets data-card, data-x, data-y, data-w, data-h, data-tall, data-tone,
-  data-bound, data-active, data-muted, data-pressed, data-has-control, data-has-data, data-on
-  and data-available.
+  data-bound, data-active, data-muted, data-pressed, data-has-control, data-has-data, data-on,
+  data-available, data-highlighted and data-controlled.
 
   Everything modules publish is also available outside cards, as data.<module>.<key>.
+
+  Plugins can bring cards of their own, with a type of PLUGIN.CARD (such as weather.current),
+  and their styles come before these. To restyle one, use its classes here, which all start
+  with the plugin's id: .weather-temp. To redraw it, add a template with its type as data-card.
 
   Blitz notes: write gradient hard stops with the position repeated (red 30%, #444 30%),
   and use flex gaps or padding instead of horizontal margins on inline elements.
 -->
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
+  /* The colours plugins' cards use, with --lh-accent on each card below. */
+  :root { --lh-text: #eceaf5; --lh-muted: #8f88aa; --lh-track: #2a2638; }
   html, body { width: 800px; height: 480px; overflow: hidden; background: #0b0a12; }
   body {
     position: relative;
@@ -123,6 +139,7 @@
     --slot: 86.25px;
     --top: calc(52px - 38px * var(--card-tall));
     --row: calc((388px + 38px * var(--card-tall)) / 4);
+    --lh-accent: var(--c);
     left: calc(18px + var(--card-col0) * var(--col) + var(--card-half0) * var(--half));
     width: calc((var(--card-col1) - var(--card-col0)) * var(--col) + (var(--card-half1) - var(--card-half0)) * var(--half) + var(--slot));
     top: calc(var(--top) + var(--card-y) * (var(--row) + 8px));
@@ -143,6 +160,9 @@
   .lh-card[data-pressed="true"] { border-color: var(--c); }
   .lh-card[data-muted="true"] { background: linear-gradient(180deg, #3a1420, #22101a); }
   .lh-card[data-has-control="true"][data-bound="false"] { opacity: 0.35; }
+  /* Selecting cards with a knob: the card it's on in violet, then orange while the knob controls it. */
+  .lh-card[data-highlighted="true"] { border-color: #a78bfa; box-shadow: 0 0 0 3px #a78bfa; }
+  .lh-card[data-controlled="true"] { border-color: #ff8c1a; box-shadow: 0 0 0 3px #ff8c1a; }
 
   .fill {
     width: 100%; height: 100%;
@@ -205,6 +225,35 @@
   .lh-card[data-card="knob"][data-h="1"] .value { font-size: 26px; }
   .lh-card[data-card="knob"][data-h="1"] .status { display: none; }
 
+  /* List: rows to scroll through. --n rows fit at each height, and the highlight stays in the
+     middle except near the ends. */
+  .list-card { width: 100%; height: 100%; padding: 8px 8px 8px; display: flex; flex-direction: column; gap: 6px; --n: 3; --half: 1; }
+  .lh-card[data-card="list"][data-h="2"] .list-card { --n: 5; --half: 2; }
+  .lh-card[data-card="list"][data-h="3"] .list-card { --n: 7; --half: 3; }
+  .lh-card[data-card="list"][data-h="4"] .list-card { --n: 9; --half: 4; }
+  .list-card .lhead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; height: 22px; padding: 0 6px; white-space: nowrap; }
+  .list-card .lname { font-size: 16px; font-weight: 600; overflow: hidden; }
+  .list-card .lcount { font-size: 12px; color: #8f88aa; font-variant-numeric: tabular-nums; }
+  .lh-card[data-card="list"][data-h="1"] .lhead { display: none; }
+  .list-card .lview { flex: 1; min-height: 0; position: relative; overflow: hidden; }
+  .list-card .lrows {
+    position: absolute; left: 0; right: 0; height: 100%;
+    top: calc(-100% / var(--n) * max(0, min(var(--card-highlight) - var(--half), var(--card-count) - var(--n))));
+  }
+  .list-card .lrow {
+    height: calc(100% / var(--n)); padding: 0 8px; border-radius: 8px;
+    display: flex; align-items: center; gap: 8px;
+    font-size: 16px; color: #b9b2d6; white-space: nowrap; overflow: hidden;
+  }
+  .list-card .lrow[data-highlighted="true"] { background: #3a3158; color: #ffffff; font-weight: 600; }
+  /* The one in effect, such as the live scene. */
+  .list-card .ldot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+  .list-card .lrow[data-selected="true"] .ldot { background: var(--c); }
+  .list-card .lrow[data-selected="true"] { font-weight: 700; }
+  .list-card .lmessage { display: none; flex: 1; align-items: center; justify-content: center; text-align: center; font-size: 14px; color: #8f88aa; }
+  .list-card[data-empty="0"] .lview, .list-card[data-empty="0"] .lcount { display: none; }
+  .list-card[data-empty="0"] .lmessage { display: flex; }
+
   /* Button */
   .button-card {
     width: 100%; height: 100%;
@@ -215,6 +264,9 @@
     position: absolute; left: 0; right: 0; top: 0; height: 6px;
     background: var(--led);
   }
+  /* How far along it is, for an action that takes a while (a macro). */
+  .button-card .done { position: absolute; left: 0; bottom: 0; height: 5px; background: var(--led); }
+  .lh-card[data-card="button"][data-active="false"] .done { display: none; }
   .button-card .label { font-size: 16px; }
   .button-card .status { font-size: 12px; }
   .lh-card[data-card="button"][data-active="true"] { border-color: var(--led-border); }
@@ -441,11 +493,24 @@
     </div>
   </template>
 
+  <template data-card="list">
+    <div class="list-card" data-empty="{{card.count}}">
+      <div class="lhead"><div class="lname">{{card.label}}</div><div class="lcount">{{card.position}}/{{card.count}}</div></div>
+      <div class="lview"><div class="lrows">{{card.rows}}</div></div>
+      <div class="lmessage">{{card.message}}</div>
+    </div>
+  </template>
+
+  <template data-rows="list">
+    <div class="lrow" data-highlighted="{{row.highlighted}}" data-selected="{{row.selected}}"><div class="ldot"></div>{{row.label}}</div>
+  </template>
+
   <template data-card="button">
     <div class="button-card" style="--led: {{card.colour}}; --led-border: {{card.colour}}">
       <div class="led"></div>
       <div class="label">{{card.label}}</div>
       <div class="status">{{card.text}}</div>
+      <div class="done" style="width: {{card.value}}%"></div>
     </div>
   </template>
 

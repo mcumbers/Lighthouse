@@ -70,6 +70,7 @@ pub fn mackie_config(base: &Config) -> Config {
     let global = |action: &str| ControlConfig { press: Some(BindingConfig { action: action.into(), settings: json!({}) }), ..Default::default() };
     let columns = (0..COLUMNS)
         .map(|i| Column {
+            pin: None,
             group: None,
             dial: Some(ControlConfig { turn: Some(binding("volume", i)), press: Some(binding("solo", i)), ..Default::default() }),
             button: Some(ControlConfig { press: Some(binding("mute", i)), ..Default::default() }),
@@ -77,6 +78,7 @@ pub fn mackie_config(base: &Config) -> Config {
         })
         .collect();
     Config {
+        pinned_alt: Default::default(),
         version: base.version,
         mode: base.mode,
         mackie: base.mackie.clone(),
@@ -92,6 +94,7 @@ pub fn mackie_config(base: &Config) -> Config {
         .into_iter()
         .collect(),
         columns,
+        macros: base.macros.clone(),
         modules: base.modules.clone(),
     }
 }
@@ -560,6 +563,7 @@ pub fn manifest() -> ModuleManifest {
     };
     let lit = FeedbackSpec { label: true, active: true, ..Default::default() };
     ModuleManifest {
+        cards: vec![],
         id: MODULE.into(),
         name: "Mackie Control".into(),
         version: env!("CARGO_PKG_VERSION").into(),
@@ -644,7 +648,7 @@ impl ActionModule for MackieModule {
                     *host = None;
                 }
             }
-            HostMsg::Visible { .. } | HostMsg::Hidden { .. } => {}
+            HostMsg::Visible { .. } | HostMsg::Hidden { .. } | HostMsg::Select { .. } => {}
         }
         Ok(())
     }

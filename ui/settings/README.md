@@ -13,7 +13,7 @@ cargo run --release -p lighthoused                # with the Mix Create
 cargo run --release -p lighthoused -- --no-device # without it: preview only
 ```
 
-Then open the link it prints at startup, `http://127.0.0.1:4747/#key=...` (change the port
+Then open the link it prints at startup, `http://127.0.0.1:4747/?v=...#key=...` (change the port
 with `--port`). The key is new each run, and the API refuses requests without it; the page
 keeps it for the tab, so reloading works, but a new run needs the new link. Opening
 `index.html` straight from disk doesn't work, because the page needs the daemon's API.
@@ -26,11 +26,11 @@ keeps it for the tab, so reloading works, but a new run needs the new link. Open
   the layout editor and the Alternate layer are hidden and the controls can't be remapped;
   the side panel instead shows the DAW connection, the MIDI ports (`GET /api/midi-ports`)
   and setup steps for Reaper, Live and Logic.
-- **Columns.** The device shows four columns at a time. The navigation bar moves by four or
-  by one, and moves the device's own view too, so the live screen matches what you're
+- **Columns.** The device shows four columns at a time. The navigation bar moves by a
+  page (four, less any pinned) or by one, and moves the device's own view too, so the live screen matches what you're
   editing. Above the device, each visible column has a header. Click it to set the
   column's **group** (a heading shared with neighbouring columns of the same group; none
-  means no heading), move it, insert a column next to it, or delete it. **+ Column** adds
+  means no heading), pin it in its place (`pin` in the config), move it, insert a column next to it, or delete it. **+ Column** adds
   one at the end. Mix and the page buttons are global, the same whatever's shown.
 - **Screen layout.** **Edit Screen Layout** (shown while the pointer is over the screen
   preview) switches the preview to the screen's card grid, and the red &times; above its
@@ -42,8 +42,12 @@ keeps it for the tab, so reloading works, but a new run needs the new link. Open
   (any column's knob or button, Mix and the page buttons, or, for value, meter and status
   cards, a value a plugin publishes, listed under the plugin's name), and its settings. The device shows the new layout
   as you make it. Moving, inserting or deleting columns keeps cards showing the same columns.
+- **Whole knob.** An action for the whole knob does its own press unless **Pressing the knob** says
+  otherwise (`press` beside `knob` in the config; `lighthouse.nothing` for none). A column's button
+  bound to **Press knob** (`lighthouse.knob_press`) does the action's own press either way.
 - **Normal / Alternate.** The Alternate layer edits each control's `alt` bindings, which are
-  used while a button bound to **Alternate (hold)** is held. That button is tagged **ALT**.
+  used while a button bound to **Alternate (hold)** is held. One can be pinned to its knob or
+  button (`pinned_alt` in the config), covering the columns' own there. That button is tagged **ALT**.
 - **Editor.** Click a control to choose its action:
   - Knobs can be bound as a **whole knob** (one action for turn, press and display) or as
     separate **Turn** and **Press** actions.
@@ -57,6 +61,15 @@ keeps it for the tab, so reloading works, but a new run needs the new link. Open
   OS keychain and are never shown again; **Forget** removes one. In the editor, a plugin
   action that isn't connected says so under the action picker, and `"options": "dynamic"`
   selects ask the plugin for their choices (e.g. OBS scenes), with **Reload** to ask again.
+- **Macros.** The **Macros** panel records keyboard macros and shows each as a timeline with a
+  named bar for each key press: in order along the top row, with rows below it only for keys
+  pressed at the same time. A dropdown picks the macro or makes a new one. Drag a bar's ends to re-time the key going down or up, or its
+  middle to move it; **Move everything after it too** shifts the rest along. The selected bar can
+  also be moved with the arrow keys, or by typing times. Two events never share a millisecond, and
+  a key can't be pressed again before it's released. Keys are recorded only while the panel is
+  recording: it reads the page's own key events, so nothing typed in other apps is seen. The
+  **Play macro** action's `"options": "macros"` select lists the config's macros.
+- **Plugins' cards** are listed after Lighthouse's own in the layout editor, under the plugin's name.
 - **Live screen.** The device's screen updates about three times a second (`/api/frame.jpg`).
 - **Saving.** Every change is saved as you make it: the page sends the config to the daemon
   half a second after you stop changing things, and the daemon writes it to the config file
@@ -79,6 +92,7 @@ keeps it for the tab, so reloading works, but a new run needs the new link. Open
 | `GET /api/actions` | every module's manifest |
 | `GET /api/config` / `PUT /api/config` | read, or save and apply, the bindings config |
 | `GET /api/themes` | the screen themes (shipped and the user's), the one in use, whether `--theme` fixed it, and the user's themes folder; the Device panel's **Screen theme** list, saved as the config's `theme` |
+| `POST /api/open-folder` | show the user's plugins or themes folder in the system's file manager: `{ "folder": "plugins" }` or `"themes"` |
 | `GET /api/frame.jpg` | the latest screen image |
 | `GET /api/cards` | card types for the screen: default and smallest sizes, what they show, settings form |
 | `GET /api/midi-ports` | MIDI inputs and outputs, and the virtual port's name on macOS, for Mackie Control mode |
@@ -96,6 +110,7 @@ websites can't rebind your buttons. Details are in `crates/lighthoused/src/api.r
 |---|---|
 | `index.html` | Page shell: top bar, tabs, layer switch, device, mappings panel, dialogs |
 | `app.js` | API calls, rendering, the editor, the live preview |
+| `macros.js` | The Macros panel: recording, re-timing and the timeline |
 | `styles.css` | Dark theme and the device drawing |
 
 The device drawing follows the real hardware:

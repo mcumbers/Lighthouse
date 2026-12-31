@@ -22,20 +22,6 @@ Experimental tag. Not tried with a real Mix (the community tester has one).
 - [ ] Both install and run in an Ubuntu Arm VM on the MacBook (the AppImage updates itself
       on the next release).
 
-## Screen updates and DAW Control meters
-
-Checked without the device: the frame planner's tests, and a benchmark of DAW Control mode
-with four meters moving at ~30 fps: no full frames, ~30 ms of estimated device time per frame
-(it was mostly full frames, ~70 ms each).
-- [ ] DAW Control mode with a playing session: the meters move smoothly (rising quickly,
-      falling gently) and keep up; compare with 1.2.0.
-- [ ] Turn on `RUST_LOG=lighthoused=debug` and note a few "frame: N region(s)" lines while
-      meters move: the send times should be well under the ~70 ms of a full frame. If
-      several small regions turn out slower than one box, `DiffSettings` (message_us,
-      pixel_us) in `lighthouse-core/src/frame.rs` needs tuning.
-- [ ] Generic mode: knob turns are as quick as before; a GIF or video card playing while
-      a knob turns elsewhere looks smoother.
-
 ## Plugin catalog
 
 Checked on Windows with a debug build and a local, test-signed catalog: listing (with "needs
@@ -47,3 +33,30 @@ doesn't match, and refusing a catalog edited after signing.
 - [ ] A release build lists it, installs a plugin, and runs it, on Windows, the Mac and Linux.
 - [ ] The On switches in the Plugins panel (only checked through the API so far).
 - [ ] A Rust plugin's download runs on the Mac (unsigned programs from a download).
+- [ ] **Open plugins folder** (Plugins panel) and **Open themes folder** (Device panel) open them on
+      macOS and Linux (checked on Windows).
+
+## Keyboard macros
+
+Checked without sending any real keys: tests of the order, the 1 ms gap and the timing at every
+speed, of stopping, and of the key codes (against Windows); the panel in a browser; renders of
+the idle and playing cards.
+- [ ] Macro list on a whole knob, with a List card: turning scrolls, and pressing plays the
+      highlighted macro into a text editor. The dot shows while it plays, and pressing again stops it.
+- [ ] The highlight stays on that macro afterwards, so pressing again replays it.
+- [ ] macOS: recording Cmd shortcuts (macOS doesn't report other keys' release while Cmd is
+      down, so they end with it), and playing after allowing Accessibility.
+- [ ] Linux: playing on Wayland and on X11.
+
+## Plugins' own cards, and the weather plugin
+
+Checked without the device: tests of the loading, the class names, the styles' order and the
+pictures; live renders in both themes with real weather; restyling from a theme; the layout editor
+and switching the plugin off and on in a browser.
+- [ ] Try the weather plugin from its repo (its README says how): set a place in the Plugins
+      panel, add Current weather and Forecast cards, and check them on the device's screen.
+- [ ] In a copy of a theme, add `.weather-temp { color: red; }` to its styles, choose it, and the
+      temperature turns red.
+- [ ] Turn the network off and on: the weather stays for up to two hours, then the card says "No
+      connection". It comes back by itself, also after the computer has slept.
+- [ ] After the plugin's first release: install it from the catalog on Windows, macOS and Linux.

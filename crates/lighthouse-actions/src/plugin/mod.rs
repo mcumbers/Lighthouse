@@ -22,6 +22,7 @@ pub mod protocol;
 use crate::manifest::{ModuleManifest, Slot};
 use crate::module::{ActionModule, BindingId, HostMsg, ModuleCtx};
 use async_trait::async_trait;
+use lighthouse_core::plugin_cards::PluginCards;
 use protocol::{Message, method};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
@@ -56,7 +57,12 @@ pub struct PluginSpec {
     pub dir: PathBuf,
     /// Program and arguments.
     pub run: Vec<String>,
+    /// Its cards' markup and styles, if it has cards.
+    pub cards: Option<PluginCards>,
 }
+
+/// The folder in a plugin's own that its cards and pictures are in.
+pub const ASSETS: &str = "assets";
 
 #[derive(Deserialize)]
 struct PluginFile {
@@ -83,7 +89,24 @@ pub fn load(dir: &Path) -> anyhow::Result<PluginSpec> {
         protocol::PROTOCOL
     );
     anyhow::ensure!(!file.run.is_empty() && !file.run[0].is_empty(), "\"run\" names no program");
-    Ok(PluginSpec { manifest: file.manifest, dir: dir.to_path_buf(), run: file.run })
+    let cards = load_cards(dir, &file.manifest)?;
+    Ok(PluginSpec { manifest: file.manifest, dir: dir.to_path_buf(), run: file.run, cards })
+}
+
+/// The markup for the cards a plugin declares: a `<template>` for each in `assets/cards.html`.
+fn load_cards(dir: &Path, manifest: &ModuleManifest) -> anyhow::Result<Option<PluginCards>> {
+    if manifest.cards.is_empty() {
+        return Ok(None);
+    }
+    let path = dir.join(ASSETS).join("cards.html");
+    let html = std::fs::read_to_string(&path).map_err(|e| anyhow::anyhow!("reading {}: {e}", path.display()))?;
+    let cards = PluginCards::parse(&manifest.id, &html);
+    for (i, c) in manifest.cards.iter().enumerate() {
+        c.check()?;
+        anyhow::ensure!(cards.has(&c.id), "assets/cards.html has no <template data-card={:?}>", c.id);
+        anyhow::ensure!(!manifest.cards[..i].iter().any(|o| o.id == c.id), "two cards have the id {:?}", c.id);
+    }
+    Ok(Some(cards))
 }
 
 /// Find plugins: each folder in `dirs` that holds a `plugin.json`. A later folder's plugin
@@ -715,6 +738,9 @@ impl Supervisor {
             HostMsg::Turn { binding, delta } if owns(self, &binding) => {
                 Some(Out::Request(method::TURN, json!({ "binding": binding, "delta": delta })))
             }
+            HostMsg::Select { binding, value } if owns(self, &binding) => {
+                Some(Out::Notify(method::SELECT, json!({ "binding": binding, "value": value })))
+            }
             _ => None,
         }
     }
@@ -886,6 +912,36 @@ async fn exit_reason(child: &mut Option<Child>, fallback: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loads_cards_and_says_whats_wrong_with_them() {
+        let dir = std::env::temp_dir().join(format!("lighthouse-cards-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join(ASSETS)).unwrap();
+        let load_with = |cards: Json, html: &str| {
+            let file = json!({ "id": "wx", "name": "Weather", "protocol": 1, "run": ["x"], "actions": [], "cards": cards });
+            std::fs::write(dir.join("plugin.json"), file.to_string()).unwrap();
+            std::fs::write(dir.join(ASSETS).join("cards.html"), html).unwrap();
+            load(&dir).map_err(|e| format!("{e:#}"))
+        };
+        let now = "<template data-card=\"now\">hi</template>";
+        let spec = load_with(json!([{ "id": "now", "name": "Now" }]), now).unwrap();
+        assert_eq!(spec.manifest.cards[0].default_size, (2, 2));
+        assert_eq!(spec.cards.unwrap().cards["wx.now"], "hi");
+        assert!(load_with(json!([]), "").unwrap().cards.is_none());
+        for (cards, wrong) in [
+            (json!([{ "id": "now", "name": "Now" }, { "id": "later", "name": "Later" }]), "later"),
+            (json!([{ "id": "now", "name": "Now" }, { "id": "now", "name": "Again" }]), "two cards"),
+            (json!([{ "id": "a.b", "name": "Now" }]), "card id"),
+            (json!([{ "id": "now", "name": "Now", "default_size": [2, 5] }]), "sizes"),
+            (json!([{ "id": "now", "name": "Now", "default_size": [1, 1], "min_size": [2, 1] }]), "sizes"),
+        ] {
+            let e = load_with(cards, now).unwrap_err();
+            assert!(e.contains(wrong), "{e}");
+        }
+        std::fs::remove_file(dir.join(ASSETS).join("cards.html")).unwrap();
+        assert!(load(&dir).unwrap_err().to_string().contains("cards.html"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     fn write(dir: &Path, name: &str, json: &str) -> PathBuf {
         let d = dir.join(name);

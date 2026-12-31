@@ -6,9 +6,9 @@ use lighthouse_actions::ModuleEvent;
 use lighthouse_actions::config::Config;
 use lighthouse_actions::manifest::{ActionManifest, FeedbackSpec, ModuleManifest, Slot, ValueSpec};
 use lighthouse_actions::plugin::{Launcher, PluginHandle, Transport};
-use lighthouse_core::input::{Dial, InputEvent};
+use lighthouse_core::input::{Button, Dial, InputEvent};
 use lighthouse_core::theme::Value;
-use lighthouse_plugin::{Binding, Feedback, Host as PluginHost, OptionItem, Plugin, async_trait};
+use lighthouse_plugin::{Binding, Feedback, Host as PluginHost, List, OptionItem, Plugin, async_trait};
 use serde_json::{Value as Json, json};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -26,6 +26,11 @@ struct Counter {
 }
 
 impl Counter {
+    fn list(&self, binding: &str, selected: Option<String>, host: &PluginHost) {
+        let items = vec![OptionItem::new("1", "One"), OptionItem::new("2", "Two")];
+        host.feedback(binding, Feedback { list: Some(List { items, selected }), ..Default::default() });
+    }
+
     fn report(&self, binding: &str, host: &PluginHost) {
         let n = self.counts.get(binding).copied().unwrap_or(self.start);
         host.feedback(binding, Feedback { value: Some(n as f64), text: Some(format!("{n}")), ..Default::default() });
@@ -41,7 +46,14 @@ impl Plugin for Counter {
         Ok(())
     }
     async fn binding_added(&mut self, b: Binding, host: &PluginHost) {
-        self.report(&b.id, host);
+        if b.action == "pick" {
+            self.list(&b.id, None, host);
+        } else {
+            self.report(&b.id, host);
+        }
+    }
+    async fn select(&mut self, binding: &str, value: &str, host: &PluginHost) {
+        self.list(binding, Some(value.into()), host);
     }
     async fn turn(&mut self, binding: &str, delta: i32, host: &PluginHost) {
         *self.counts.entry(binding.into()).or_insert(self.start) += delta as i64;
@@ -60,6 +72,7 @@ impl Plugin for Counter {
 
 fn manifest() -> ModuleManifest {
     ModuleManifest {
+        cards: vec![],
         data: vec![serde_json::from_value(json!({ "key": "turns", "label": "Turns", "type": "number" })).unwrap()],
         id: "counter".into(),
         name: "Counter".into(),
@@ -75,6 +88,12 @@ fn manifest() -> ModuleManifest {
                 text: true,
                 ..Default::default()
             },
+        }, ActionManifest {
+            id: "pick".into(),
+            name: "Pick".into(),
+            controls: vec![Slot::Knob],
+            settings: vec![],
+            feedback: FeedbackSpec { list: true, ..Default::default() },
         }],
     }
 }
@@ -167,6 +186,22 @@ async fn bindings_turns_and_feedback_flow_through_a_plugin() {
     host.shutdown().await;
     plugin.stop().await;
     assert!(!plugin.state().running);
+}
+
+#[tokio::test]
+async fn a_plugins_list_is_scrolled_and_picked_from() {
+    let plugin = PluginHandle::with_launcher(manifest(), launcher(0), json!({}));
+    let cfg = Config::parse(r#"{ "version": 3, "columns": [{ "dial": { "knob": { "action": "counter.pick" } } }] }"#).unwrap();
+    let (mut host, mut rx) = Host::start(&cfg, vec![plugin.module()]).unwrap();
+    until(&mut host, &mut rx, |h| text(h, "dial1") == "One").await;
+    host.input(turn(1, 1));
+    assert_eq!(text(&host, "dial1"), "Two");
+    let active = |h: &Host| h.theme_state()["dial1.active"] == Value::from(true);
+    assert!(!active(&host), "highlighted, not picked");
+    host.input(InputEvent::ButtonDown(Button::DialPress(Dial::new(1).unwrap())));
+    until(&mut host, &mut rx, active).await;
+    host.shutdown().await;
+    plugin.stop().await;
 }
 
 #[tokio::test]

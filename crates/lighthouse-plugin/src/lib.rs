@@ -35,7 +35,7 @@
 pub use async_trait::async_trait;
 pub use lighthouse_actions::manifest::Slot;
 pub use lighthouse_actions::plugin::protocol::{self, OptionItem};
-pub use lighthouse_actions::{Colour, Feedback};
+pub use lighthouse_actions::{Colour, Feedback, List};
 
 use protocol::{Message, RpcError, code, method};
 use serde_json::{Value as Json, json};
@@ -127,6 +127,11 @@ pub trait Plugin: Send + 'static {
     /// The knob turned; positive is clockwise. Turns made while you were busy arrive added
     /// together.
     async fn turn(&mut self, _binding: &str, _delta: i32, _host: &Host) {}
+
+    /// An item was picked from the list one of your list actions reports (`"list": true` in its
+    /// `feedback`, and [`Feedback::list`]). Report the list again with the new `selected` once
+    /// it's in effect. List actions get this instead of `press`, `release` and `turn`.
+    async fn select(&mut self, _binding: &str, _value: &str, _host: &Host) {}
 
     /// Choices for one of your `"options": "dynamic"` select fields. `settings` holds the
     /// binding's other fields as currently entered.
@@ -243,6 +248,13 @@ async fn notification<P: Plugin>(plugin: &mut P, host: &Host, method: &str, para
                 plugin.binding_added(b, host).await;
             }
             Err(e) => eprintln!("lighthouse-plugin: bad binding.added: {e}"),
+        }
+        return;
+    }
+    if method == method::SELECT {
+        match serde_json::from_value::<protocol::SelectParams>(params) {
+            Ok(p) => plugin.select(&p.binding, &p.value, host).await,
+            Err(e) => eprintln!("lighthouse-plugin: bad select: {e}"),
         }
         return;
     }

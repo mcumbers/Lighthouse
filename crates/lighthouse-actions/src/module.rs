@@ -31,6 +31,8 @@ pub enum HostMsg {
     Release { binding: BindingId },
     /// Knob movement; positive is clockwise. May be several device events added together.
     Turn { binding: BindingId, delta: i32 },
+    /// An item of the binding's list was picked: its `value`.
+    Select { binding: BindingId, value: String },
     Shutdown,
 }
 
@@ -43,7 +45,8 @@ impl HostMsg {
             | HostMsg::Hidden { binding }
             | HostMsg::Press { binding }
             | HostMsg::Release { binding }
-            | HostMsg::Turn { binding, .. } => Some(binding),
+            | HostMsg::Turn { binding, .. }
+            | HostMsg::Select { binding, .. } => Some(binding),
             HostMsg::Shutdown => None,
         }
     }

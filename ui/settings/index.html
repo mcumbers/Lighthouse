@@ -4,7 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Lighthouse Settings</title>
-  <link rel="stylesheet" href="styles.css">
+  <!-- ?fresh: versions before 1.4.0 let the window cache these files; this gets past old copies -->
+  <link rel="stylesheet" href="styles.css?fresh">
 </head>
 <body>
   <header class="topbar">
@@ -47,7 +48,7 @@
   <div class="update-banner" id="update-banner" role="status" hidden>
     <span id="update-banner-text"></span>
     <span class="spacer"></span>
-    <button type="button" class="primary small" id="update-banner-open">See what's new</button>
+    <button type="button" class="primary small" id="update-banner-open">View Update</button>
     <button type="button" class="ghost small" id="update-banner-later">Later</button>
   </div>
 
@@ -55,11 +56,11 @@
     <section class="device-area" aria-label="Device preview">
       <div class="toolbar">
         <div class="nav" role="group" aria-label="Columns shown">
-          <button type="button" class="ghost small" id="nav-page-prev" title="Previous four columns" aria-label="Previous four columns">&#9664;&#9664;</button>
+          <button type="button" class="ghost small" id="nav-page-prev" title="Previous page of columns" aria-label="Previous page of columns">&#9664;&#9664;</button>
           <button type="button" class="ghost small" id="nav-col-prev" title="Previous column" aria-label="Previous column">&#9664;</button>
           <span class="nav-text" id="nav-text">Columns</span>
           <button type="button" class="ghost small" id="nav-col-next" title="Next column" aria-label="Next column">&#9654;</button>
-          <button type="button" class="ghost small" id="nav-page-next" title="Next four columns" aria-label="Next four columns">&#9654;&#9654;</button>
+          <button type="button" class="ghost small" id="nav-page-next" title="Next page of columns" aria-label="Next page of columns">&#9654;&#9654;</button>
           <button type="button" class="ghost small" id="add-column">+ Column</button>
         </div>
         <div class="layer-control">
@@ -124,15 +125,17 @@
       </div>
     </section>
 
-    <aside class="panel" aria-label="Mapping overview">
-      <div class="panel-head">
-        <h2 id="panel-title">Mappings</h2>
-        <div class="panel-actions">
-          <button type="button" class="ghost" id="open-device">Device</button>
-          <button type="button" class="ghost" id="open-plugins">Plugins</button>
-          <button type="button" class="ghost" id="view-json">View config</button>
-        </div>
+    <aside class="side-panels">
+    <section class="panel" aria-labelledby="settings-title">
+      <div class="panel-head"><h2 id="settings-title">Settings</h2></div>
+      <div class="panel-actions">
+        <button type="button" class="ghost" id="open-device">Device</button>
+        <button type="button" class="ghost" id="open-plugins">Plugins</button>
+        <button type="button" class="ghost" id="open-macros">Macros</button>
       </div>
+    </section>
+    <section class="panel" aria-labelledby="panel-title">
+      <div class="panel-head"><h2 id="panel-title">Mappings</h2></div>
       <div id="mapping-view">
         <ul class="mapping-list" id="mapping-list"><!-- filled by app.js --></ul>
       </div>
@@ -179,7 +182,7 @@
         <h3>Skipped bindings and cards</h3>
         <ul id="problem-list"></ul>
       </div>
-      <p class="footnote" id="config-path"></p>
+    </section>
     </aside>
   </main>
 
@@ -203,10 +206,15 @@
 
         <div class="knob-mode" id="knob-mode" role="radiogroup" aria-label="How this knob is bound">
           <label><input type="radio" name="knob-mode" value="separate" checked> Turn and press separately</label>
-          <label><input type="radio" name="knob-mode" value="knob"> Whole knob (one action)</label>
+          <label><input type="radio" name="knob-mode" value="knob"> Whole knob</label>
         </div>
 
         <div id="editor-sections"><!-- one section per slot --></div>
+
+        <div class="pin-row" id="editor-pin-row" hidden>
+          <label class="field check"><input type="checkbox" class="pin" id="editor-pin"> <span id="editor-pin-text">Pin to this knob, whichever column is there</span></label>
+          <p class="field-note">It stays put as you page and scroll, instead of the columns' own alternate actions here.</p>
+        </div>
       </div>
 
       <footer class="dialog-foot">
@@ -234,6 +242,10 @@
           <input type="text" id="column-group" maxlength="24" list="group-names" placeholder="e.g. Desk">
           <datalist id="group-names"></datalist>
         </label>
+        <div class="pin-row">
+          <label class="field check"><input type="checkbox" class="pin" id="column-pin"> <span>Pin column</span></label>
+          <p class="field-note" id="column-pin-note"></p>
+        </div>
         <div class="column-actions">
           <button type="button" class="ghost" id="column-move-left">&#9664; Move left</button>
           <button type="button" class="ghost" id="column-move-right">Move right &#9654;</button>
@@ -260,11 +272,16 @@
         <button type="button" class="icon-btn" id="device-close" aria-label="Close">&times;</button>
       </header>
       <div class="dialog-body">
-        <label class="field">
-          <span>Screen theme</span>
-          <select id="device-theme"></select>
-          <small class="field-note" id="theme-note"></small>
-        </label>
+        <div class="field">
+          <label class="field">
+            <span>Screen theme</span>
+            <select id="device-theme" aria-describedby="theme-note"></select>
+          </label>
+          <div class="folder-note">
+            <p class="section-note" id="theme-note"></p>
+            <button type="button" class="ghost small" id="open-themes-folder" hidden>Open themes folder</button>
+          </div>
+        </div>
         <label class="field">
           <span>Screen brightness <output id="brightness-out"></output></span>
           <input type="range" id="device-brightness" min="1" max="100" step="1">
@@ -294,7 +311,7 @@
           <small class="field-note">The first touch after that only wakes the screen; it doesn't change anything.</small>
         </label>
         <label class="field check">
-          <input type="checkbox" id="device-lights-off">
+          <input type="checkbox" role="switch" id="device-lights-off">
           <span>Turn the button lights off with the screen</span>
         </label>
         <label class="field">
@@ -326,6 +343,27 @@
     </form>
   </dialog>
 
+  <!-- Macros: recorded and re-timed here (macros.js), played by the Play macro action -->
+  <dialog id="macros-dialog" class="wide" aria-labelledby="macros-title">
+    <form method="dialog">
+      <header class="dialog-head">
+        <div>
+          <p class="eyebrow">Keyboard</p>
+          <h2 id="macros-title">Macros</h2>
+        </div>
+        <button type="button" class="icon-btn" id="macros-close" aria-label="Close">&times;</button>
+      </header>
+      <div class="dialog-body macro-editor" id="macro-editor"><!-- filled by macros.js --></div>
+      <footer class="dialog-foot">
+        <button type="button" class="ghost" id="macro-undo" disabled>Undo</button>
+        <button type="button" class="ghost" id="macro-redo" disabled>Redo</button>
+        <span class="spacer"></span>
+        <span class="field-note">Macros are saved as plain text, so don't record passwords.</span>
+        <button type="button" class="primary" id="macros-done">Done</button>
+      </footer>
+    </form>
+  </dialog>
+
   <!-- Updates -->
   <dialog id="updates-dialog" aria-labelledby="updates-title">
     <form method="dialog">
@@ -346,7 +384,7 @@
         </section>
         <p class="field-note" id="updates-cant" hidden></p>
         <label class="field check">
-          <input type="checkbox" id="updates-auto">
+          <input type="checkbox" role="switch" id="updates-auto">
           <span>Check for updates automatically</span>
         </label>
         <p class="section-note">Lighthouse checks its GitHub releases once a day, and only
@@ -361,22 +399,7 @@
     </form>
   </dialog>
 
-  <!-- Config JSON viewer -->
-  <dialog id="json-view" aria-labelledby="json-title">
-    <form method="dialog">
-      <header class="dialog-head">
-        <div>
-          <p class="eyebrow" id="json-path">Config</p>
-          <h2 id="json-title">config.json</h2>
-        </div>
-        <button type="submit" class="icon-btn" aria-label="Close">&times;</button>
-      </header>
-      <div class="dialog-body">
-        <pre id="json-output"></pre>
-      </div>
-    </form>
-  </dialog>
-
-  <script src="app.js"></script>
+  <script src="macros.js?fresh"></script>
+  <script src="app.js?fresh"></script>
 </body>
 </html>

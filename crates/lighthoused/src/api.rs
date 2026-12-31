@@ -6,9 +6,10 @@
 //! | `GET /api/actions` | every module's manifest (the action catalogue) |
 //! | `GET /api/config` | the bindings config |
 //! | `PUT /api/config` | save and apply a new config; returns `{ "problems": [...] }` |
-//! | `PUT /api/view` | scroll the device: `{ "offset": 4 }` (leftmost visible column, 0-based) |
+//! | `PUT /api/view` | scroll the device: `{ "offset": 4 }` (how far to scroll, counting only columns that aren't pinned) |
 //! | `GET /api/plugins` | each plugin: settings form, saved values, which secrets are set, state |
 //! | `PUT /api/plugins/{id}/settings` | save a plugin's settings and restart it: `{ "values": {...} }` |
+//! | `POST /api/open-folder` | show one of the user's folders in the system's file manager: `{ "folder": "plugins" }` or `"themes"` |
 //! | `GET /api/catalog` | the plugin catalog (signature checked), with what's installed: [`crate::catalog`] |
 //! | `POST /api/plugins/{id}/install` | download a plugin from the catalog (or its update) and start it |
 //! | `DELETE /api/plugins/{id}` | remove a plugin installed from the catalog |
@@ -72,6 +73,7 @@ pub async fn serve(port: u16, ui_dir: PathBuf, shared: Arc<Shared>, commands: mp
         .route("/api/plugins/{id}/settings", axum::routing::put(put_plugin_settings))
         .route("/api/plugins/{id}/install", axum::routing::post(install_plugin))
         .route("/api/plugins/{id}", axum::routing::delete(remove_plugin))
+        .route("/api/open-folder", axum::routing::post(open_folder))
         .route("/api/catalog", get(catalog))
         .route("/api/options", axum::routing::post(options))
         .route("/api/update", axum::routing::post(update))
@@ -135,6 +137,8 @@ async fn guard(State(api): State<Api>, req: Request, next: Next) -> Response {
     }
     let mut response = next.run(req).await;
     let h = response.headers_mut();
+    // Never cached: a page kept from another version may not work with this one.
+    h.insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
     h.insert(header::X_FRAME_OPTIONS, header::HeaderValue::from_static("DENY"));
     h.insert(header::CONTENT_SECURITY_POLICY, header::HeaderValue::from_static("frame-ancestors 'none'"));
     h.insert(header::REFERRER_POLICY, header::HeaderValue::from_static("no-referrer"));
@@ -202,8 +206,42 @@ async fn plugins(State(api): State<Api>) -> Response {
         })
     }));
     list.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
-    let folders: Vec<String> = p.folders.iter().map(|f| f.display().to_string()).collect();
-    Json(json!({ "plugins": list, "problems": p.problems, "folders": folders })).into_response()
+    let folder = p.install_dir.as_ref().map(|f| f.display().to_string());
+    Json(json!({ "plugins": list, "problems": p.problems, "folder": folder })).into_response()
+}
+
+/// The folders the settings page can open (never a path of its choosing).
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum UserFolder {
+    Plugins,
+    Themes,
+}
+
+#[derive(serde::Deserialize)]
+struct OpenFolder {
+    folder: UserFolder,
+}
+
+/// Show the user's plugins or themes folder in the system's file manager.
+async fn open_folder(State(api): State<Api>, Json(body): Json<OpenFolder>) -> Response {
+    let dir = match body.folder {
+        UserFolder::Plugins => api.shared.plugins.read().unwrap().install_dir.clone(),
+        UserFolder::Themes => api.shared.themes.lock().unwrap().user_folder().cloned(),
+    };
+    let Some(dir) = dir else {
+        return (StatusCode::NOT_FOUND, Json(json!({ "error": "there's no such folder here" }))).into_response();
+    };
+    let opened = tokio::task::spawn_blocking(move || {
+        std::fs::create_dir_all(&dir)?; // it may have been deleted since the start
+        // Windows can't open a path with mixed slashes, as `--config C:/…` gives.
+        open::that_detached(std::path::absolute(&dir)?)
+    });
+    match opened.await {
+        Ok(Ok(())) => Json(json!({ "ok": true })).into_response(),
+        Ok(Err(e)) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
+        Err(_) => unavailable(),
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -321,9 +359,12 @@ async fn midi_ports() -> Response {
         .into_response()
 }
 
-/// The card types the screen can show, with their sizes and settings forms.
-async fn cards() -> Response {
-    Json(lighthouse_actions::cards::card_types()).into_response()
+/// The card types the screen can show (Lighthouse's own, then plugins'), with their sizes and settings forms.
+async fn cards(State(api): State<Api>) -> Response {
+    use lighthouse_actions::cards::{card_types, plugin_card_types};
+    let mut types = card_types();
+    types.extend(api.shared.manifests.read().unwrap().iter().flat_map(plugin_card_types));
+    Json(types).into_response()
 }
 
 async fn actions(State(api): State<Api>) -> Response {
@@ -368,7 +409,7 @@ async fn put_view(State(api): State<Api>, Json(view): Json<View>) -> Response {
 async fn themes(State(api): State<Api>) -> Response {
     let picker = api.shared.themes.lock().unwrap();
     let list = crate::themes::discover(&picker.folders);
-    let user_folder = picker.folders.last().map(|p| p.display().to_string());
+    let user_folder = picker.user_folder().map(|p| p.display().to_string());
     Json(json!({
         "themes": list,
         "current": picker.current(),
@@ -418,7 +459,6 @@ async fn frame(State(api): State<Api>, _headers: HeaderMap) -> Response {
     match jpeg {
         Ok(Ok(bytes)) => Response::builder()
             .header(header::CONTENT_TYPE, "image/jpeg")
-            .header(header::CACHE_CONTROL, "no-store")
             .body(Body::from(bytes))
             .expect("valid response"),
         _ => (StatusCode::INTERNAL_SERVER_ERROR, "couldn't encode frame").into_response(),
