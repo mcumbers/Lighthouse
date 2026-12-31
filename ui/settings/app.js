@@ -2251,11 +2251,17 @@
     if (data.problems.length) {
       body.append(el("div", { class: "problems" }, el("h3", { textContent: "Couldn't load" }), el("ul", {}, ...data.problems.map((t) => el("li", { textContent: t })))));
     }
+    const openFolder = async () => {
+      try {
+        await api("/api/open-plugins-folder", { method: "POST", body: "{}" });
+      } catch (e) {
+        toast(`Couldn't open the plugins folder: ${e.message}`, true);
+      }
+    };
     body.append(
-      el("p", {
-        class: "footnote",
-        textContent: `A plugin is a folder with a plugin.json, found in: ${data.folders.join(" · ")}. After adding one by hand, switch any plugin off and on (or restart Lighthouse). Passwords are kept in your system's keychain, not in the config file.`,
-      }),
+      el("div", { class: "plugin-by-hand" },
+        el("p", { class: "section-note", textContent: "A plugin is a folder with a plugin.json. To add one by hand, put it in the plugins folder, then switch any plugin off and on (or restart Lighthouse)." }),
+        data.folder ? el("button", { type: "button", class: "ghost small", title: data.folder, textContent: "Open plugins folder", onclick: openFolder }) : ""),
     );
     const catalog = el("div", { class: "catalog" });
     body.append(

@@ -65,7 +65,8 @@ Lighthouse looks for plugin folders, each holding a `plugin.json`, in:
 1. the `plugins` folder that ships with Lighthouse (`plugins/` in this repo);
 2. `plugins` next to the config: `%APPDATA%\Lighthouse\plugins` on Windows,
    `~/Library/Application Support/Lighthouse/plugins` on macOS, `~/.config/Lighthouse/plugins`
-   on Linux. Plugins installed from [the catalog](#the-plugin-catalog) go here too;
+   on Linux. The Plugins panel's **Open plugins folder** shows it. Plugins installed from
+   [the catalog](#the-plugin-catalog) go here too;
 3. each folder given with `--plugins FOLDER` (it can be repeated).
 
 When two folders have a plugin with the same `id`, the later one wins, so your own copy

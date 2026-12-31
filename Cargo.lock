@@ -3270,6 +3270,7 @@ dependencies = [
  "lighthouse-render-blitz",
  "lighthouse-system",
  "minisign-verify",
+ "open",
  "reqwest",
  "semver",
  "serde",

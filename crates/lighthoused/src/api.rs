@@ -72,6 +72,7 @@ pub async fn serve(port: u16, ui_dir: PathBuf, shared: Arc<Shared>, commands: mp
         .route("/api/plugins/{id}/settings", axum::routing::put(put_plugin_settings))
         .route("/api/plugins/{id}/install", axum::routing::post(install_plugin))
         .route("/api/plugins/{id}", axum::routing::delete(remove_plugin))
+        .route("/api/open-plugins-folder", axum::routing::post(open_plugins_folder))
         .route("/api/catalog", get(catalog))
         .route("/api/options", axum::routing::post(options))
         .route("/api/update", axum::routing::post(update))
@@ -202,8 +203,25 @@ async fn plugins(State(api): State<Api>) -> Response {
         })
     }));
     list.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
-    let folders: Vec<String> = p.folders.iter().map(|f| f.display().to_string()).collect();
-    Json(json!({ "plugins": list, "problems": p.problems, "folders": folders })).into_response()
+    let folder = p.install_dir.as_ref().map(|f| f.display().to_string());
+    Json(json!({ "plugins": list, "problems": p.problems, "folder": folder })).into_response()
+}
+
+/// Show the user's plugins folder in the system's file manager.
+async fn open_plugins_folder(State(api): State<Api>) -> Response {
+    let Some(dir) = api.shared.plugins.read().unwrap().install_dir.clone() else {
+        return (StatusCode::NOT_FOUND, Json(json!({ "error": "there's no plugins folder here" }))).into_response();
+    };
+    let opened = tokio::task::spawn_blocking(move || {
+        std::fs::create_dir_all(&dir)?; // it may have been deleted since the start
+        // Windows can't open a path with mixed slashes, as `--config C:/…` gives.
+        open::that_detached(std::path::absolute(&dir)?)
+    });
+    match opened.await {
+        Ok(Ok(())) => Json(json!({ "ok": true })).into_response(),
+        Ok(Err(e)) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
+        Err(_) => unavailable(),
+    }
 }
 
 #[derive(serde::Deserialize)]
