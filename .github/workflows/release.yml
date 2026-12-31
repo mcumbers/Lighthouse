@@ -223,9 +223,9 @@ jobs:
             echo
             echo "## Before you install"
             echo
-            echo "- You need a **BEACN Mix Create**. On Windows, the BEACN App must be installed (Lighthouse uses its USB driver), but it can't be running at the same time as Lighthouse."
+            echo "- You need a **BEACN Mix Create** or **BEACN Mix**. On Windows, the BEACN App must be installed (Lighthouse uses its USB driver), but it can't be running at the same time as Lighthouse."
             echo "- **These builds aren't code-signed**, so Windows and macOS will warn you the first time you open them. The [README's Install section](https://github.com/${GITHUB_REPOSITORY}#install) has step-by-step instructions to get past the warnings."
-            echo "- **Linux:** [Lighthouse on Linux](https://github.com/${GITHUB_REPOSITORY}/blob/main/docs/linux.md) says what works, and the one-time step the AppImage can need before it can use the Mix Create."
+            echo "- **Linux:** [Lighthouse on Linux](https://github.com/${GITHUB_REPOSITORY}/blob/main/docs/linux.md) says what works, and the one-time step the AppImage can need before it can use the Mix or Mix Create."
             echo "- Optional: ffmpeg (and yt-dlp for YouTube) for video cards, and loopMIDI for DAW Control on Windows."
           } > body.md
           rm notes.md
