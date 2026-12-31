@@ -6,6 +6,7 @@ Committed before being checked on the hardware. Clear this list once it all pass
 
 Checked: a `--no-device --model mix` preview shows only the knobs, the Mix hint and the
 Experimental tag. Not tried with a real Mix (the community tester has one).
+
 - [ ] A Mix connects; the tray says "Mix connected" and the settings page shows the Mix layout.
 - [ ] Knob turns and presses work; screen frames draw; brightness and dimming work.
 - [ ] Note whether any light commands light anything (they're meant for the Mix Create's
@@ -13,7 +14,6 @@ Experimental tag. Not tried with a real Mix (the community tester has one).
 - [ ] A knob press bound to "Next page" reaches columns 5-8.
 - [ ] Unplugged and Lighthouse restarted: the page still shows the Mix layout (last-device).
 - [ ] Linux: the udev rule lets the Mix open without root.
-- [ ] A Mix Create still connects and shows its full layout.
 
 ## Linux Arm64
 
@@ -21,22 +21,3 @@ Experimental tag. Not tried with a real Mix (the community tester has one).
       `_aarch64.AppImage` and its `.sig`; `latest.json` has `linux-aarch64`.
 - [ ] Both install and run in an Ubuntu Arm VM on the MacBook (the AppImage updates itself
       on the next release).
-
-## Plugin catalog
-
-Checked on Windows with a debug build and a local, test-signed catalog: listing (with "needs
-a newer Lighthouse" and "not for this system"), install, switch off and on (actions come and
-go), update 0.1.0 → 0.2.0, remove, refusing to remove OBS, refusing a download whose SHA-256
-doesn't match, and refusing a catalog edited after signing.
-- [ ] A Rust plugin's download runs on the Mac (unsigned programs from a download).
-- [ ] **Open plugins folder** (Plugins panel) and **Open themes folder** (Device panel) open them on
-      macOS and Linux (checked on Windows).
-
-## Keyboard macros
-
-Checked without sending any real keys: tests of the order, the 1 ms gap and the timing at every
-speed, of stopping, and of the key codes (against Windows); the panel in a browser; renders of
-the idle and playing cards.
-- [ ] macOS: recording Cmd shortcuts (macOS doesn't report other keys' release while Cmd is
-      down, so they end with it), and playing after allowing Accessibility.
-- [ ] Linux: playing on Wayland and on X11.
